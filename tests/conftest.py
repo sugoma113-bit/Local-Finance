@@ -1,0 +1,140 @@
+import gzip
+import json
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+# L'interfaccia si prova senza schermo.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+@pytest.fixture(autouse=True)
+def db_temporaneo(tmp_path, monkeypatch):
+    """Ogni test usa un database vuoto e un Ollama irraggiungibile, salvo diversa richiesta."""
+    monkeypatch.setenv("FINANZA_DB", str(tmp_path / "test.db"))
+    monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1:1")  # porta chiusa
+    monkeypatch.setenv("LOCALFINANCE_PREFERENZE", str(tmp_path / "preferenze.ini"))
+    return tmp_path / "test.db"
+
+
+# ------------------------------------------------------------ Ollama finto
+
+class _GestoreOllama(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # silenzia i log
+        pass
+
+    def _rispondi(self, codice, corpo):
+        dati = json.dumps(corpo).encode()
+        self.send_response(codice)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(dati)))
+        self.end_headers()
+        self.wfile.write(dati)
+
+    def do_GET(self):
+        if self.path == "/api/tags":
+            self._rispondi(200, {"models": self.server.modelli})
+        else:
+            self._rispondi(404, {"error": "non trovato"})
+
+    def do_POST(self):
+        lunghezza = int(self.headers.get("Content-Length", 0))
+        corpo = json.loads(self.rfile.read(lunghezza).decode())
+        self.server.richieste.append(corpo)
+        if not self.server.copione:
+            self._rispondi(500, {"error": "copione esaurito"})
+            return
+        voce = self.server.copione.pop(0)
+        if isinstance(voce, tuple):  # (codice, corpo)
+            self._rispondi(*voce)
+        else:
+            self._rispondi(200, voce)
+
+
+@pytest.fixture()
+def ollama_finto(monkeypatch):
+    server = HTTPServer(("127.0.0.1", 0), _GestoreOllama)
+    server.modelli = [{"name": "nomic-embed-text:latest"}, {"name": "qwen3:8b"}, {"name": "llama3.1:8b"}]
+    server.copione = []
+    server.richieste = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("OLLAMA_HOST", f"127.0.0.1:{server.server_address[1]}")
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+# ------------------------------------------------- fonti dati finte (HTTP)
+
+class _GestoreDati(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        self.server.richieste.append(
+            {"percorso": u.path, "parametri": {k: v[0] for k, v in parse_qs(u.query).items()},
+             "intestazioni": {k.lower(): v for k, v in self.headers.items()}}
+        )
+        risposta = None
+        for prefisso, valore in self.server.rotte.items():
+            if u.path == prefisso or u.path.startswith(prefisso.rstrip("*")) and prefisso.endswith("*"):
+                risposta = valore
+                break
+        if risposta is None:
+            risposta = (404, "application/json", b'{"detail": "Not found."}')
+        if callable(risposta):
+            risposta = risposta(self.server.richieste[-1])
+        codice, tipo, corpo = risposta
+        if isinstance(corpo, (dict, list)):
+            corpo = json.dumps(corpo).encode()
+        elif isinstance(corpo, str):
+            corpo = corpo.encode("utf-8")
+        intestazioni = {"Content-Type": tipo}
+        if self.server.comprimi and "gzip" in self.headers.get("Accept-Encoding", ""):
+            corpo = gzip.compress(corpo)
+            intestazioni["Content-Encoding"] = "gzip"
+        self.send_response(codice)
+        for k, v in intestazioni.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(corpo)))
+        self.end_headers()
+        self.wfile.write(corpo)
+
+
+@pytest.fixture()
+def server_dati(monkeypatch):
+    """Server locale che imita BCE, FRED, Tiingo e SEC. Le rotte si impostano nel test."""
+    from finanza.fonti import bce, fred, sec, tiingo
+
+    server = HTTPServer(("127.0.0.1", 0), _GestoreDati)
+    server.rotte = {}
+    server.richieste = []
+    server.comprimi = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    server.base = base
+    monkeypatch.setattr(bce, "BASE", base + "/bce")
+    monkeypatch.setattr(fred, "BASE", base + "/fred")
+    monkeypatch.setattr(tiingo, "BASE", base + "/tiingo-api")
+    monkeypatch.setattr(sec, "BASE_WWW", base + "/sec-www")
+    monkeypatch.setattr(sec, "BASE_DATI", base + "/sec-dati")
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture(autouse=True)
+def niente_rete_vera(monkeypatch):
+    """Nessun test deve poter raggiungere internet: le fonti puntano a una porta chiusa."""
+    from finanza.fonti import bce, fred, sec, tiingo
+
+    chiuso = "http://127.0.0.1:1"
+    monkeypatch.setattr(bce, "BASE", chiuso)
+    monkeypatch.setattr(fred, "BASE", chiuso)
+    monkeypatch.setattr(tiingo, "BASE", chiuso)
+    monkeypatch.setattr(sec, "BASE_WWW", chiuso)
+    monkeypatch.setattr(sec, "BASE_DATI", chiuso)

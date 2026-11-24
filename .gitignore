@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Costruzione
+build/
+dist/
+installer/Output/
+
+# Dati personali: non vanno MAI nel repository
+*.db
+*.db-journal
+*.sqlite
+*.ini
+*.log
+.env
+chiavi*.txt
+dati/
+esportazioni/
+copie-di-sicurezza/
+prova-avvio/
+packaging/versione.txt

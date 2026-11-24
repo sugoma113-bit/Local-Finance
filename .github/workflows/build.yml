@@ -1,0 +1,112 @@
+name: Prove e Setup.exe
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prove-linux:
+    name: Test automatici (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Librerie di sistema per Qt
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Dipendenze
+        run: pip install -e ".[test]"
+      - name: Controllo del codice
+        run: python -m pyflakes localfinance finanza tests strumenti packaging
+      - name: Test
+        run: python -m pytest -q
+
+  windows:
+    name: Windows - test, Setup.exe e prova di installazione
+    runs-on: windows-latest
+    timeout-minutes: 40
+    needs: prove-linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Dipendenze
+        run: pip install -e ".[test,build]"
+      - name: Test su Windows
+        run: python -m pytest -q
+      - name: Versione
+        id: versione
+        shell: pwsh
+        run: |
+          $v = python strumenti/scrivi_versione.py
+          "valore=$v" >> $env:GITHUB_OUTPUT
+      - name: Eseguibile (PyInstaller)
+        run: pyinstaller --noconfirm --clean packaging/LocalFinance.spec
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $p = "${env:ProgramFiles(x86)}\Inno Setup 6"
+            if (-not (Test-Path "$p\ISCC.exe")) { choco install innosetup -y --no-progress }
+            $env:PATH = "$p;$env:PATH"
+          }
+          iscc /DVersione=${{ steps.versione.outputs.valore }} installer\LocalFinance.iss
+          Get-ChildItem installer\Output
+      - name: Prova di installazione, avvio e disinstallazione
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem installer\Output\LocalFinance-Setup-*.exe | Select-Object -First 1
+          $dest = Join-Path $env:LOCALAPPDATA "Programs\Local Finance"
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=`"$dest`"" -Wait
+          if (-not (Test-Path "$dest\LocalFinance.exe")) { throw "Installazione non riuscita: exe mancante" }
+          $prova = Join-Path $env:RUNNER_TEMP "prova-avvio"
+          $proc = Start-Process "$dest\LocalFinance.exe" -ArgumentList "--prova-avvio","`"$prova`"" -PassThru
+          if (-not $proc.WaitForExit(180000)) { $proc.Kill(); throw "L'app non si è chiusa entro 3 minuti" }
+          $esito = Get-Content "$prova\esito.txt" -Raw
+          Write-Host $esito
+          if (-not $esito.StartsWith("OK")) { throw "Prova di avvio fallita" }
+          $n = (Get-ChildItem "$prova\*.png").Count
+          Write-Host "Schermate: $n"
+          if ($n -lt 20) { throw "Schermate mancanti ($n)" }
+          Start-Process "$dest\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          Start-Sleep -Seconds 5
+          if (Test-Path "$dest\LocalFinance.exe") { throw "Disinstallazione non riuscita" }
+          Copy-Item -Recurse $prova schermate-windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalFinance-Setup
+          path: installer/Output/*.exe
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: schermate-windows
+          path: schermate-windows
+          retention-days: 14
+      - name: Versione di prova su GitHub
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          name: Local Finance ${{ github.ref_name }}
+          body: |
+            Versione di prova. Scarica il file `LocalFinance-Setup-...exe` qui sotto e avvialo.
+            Windows può mostrare «Windows ha protetto il PC»: clicca **Ulteriori informazioni** e poi **Esegui comunque** (il programma non è firmato digitalmente).
+          files: installer/Output/*.exe

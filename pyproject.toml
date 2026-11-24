@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-finance"
+dynamic = ["version"]
+description = "Local Finance: analisi finanziaria personale che gira sul tuo computer."
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+license = { text = "Uso personale" }
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "PySide6-Essentials>=6.8,<6.11",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-qt>=4.4", "pyflakes>=3"]
+build = ["pyinstaller>=6.10"]
+
+[project.gui-scripts]
+local-finance = "localfinance.app:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "localfinance.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["localfinance*", "finanza*"]
+
+[tool.setuptools.package-data]
+localfinance = ["risorse/*", "risorse/icone/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"

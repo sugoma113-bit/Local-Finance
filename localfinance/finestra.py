@@ -1,0 +1,322 @@
+"""Finestra principale: striscia di icone, menu completo, barra superiore, pagine e avvisi."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import NOME_APP, __version__
+from .connessione import ControlloConnessione
+from .menu import LARGHEZZA_STRISCIA, MenuCompleto, StrisciaIcone
+from .preferenze import Preferenze
+from .risorse import icona, icona_app
+from .sezioni import SEZIONI, PaginaAiuto, PaginaImpostazioni, PaginaSegnaposto, sezione
+from .temi import Tema, foglio_di_stile, tema
+
+
+class Avviso(QLabel):
+    """Breve messaggio in basso a destra che sparisce da solo."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setObjectName("avviso")
+        self.setWordWrap(True)
+        self.setMaximumWidth(380)
+        self.hide()
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide)
+
+    def mostra(self, testo: str, durata_ms: int = 3500) -> None:
+        self.setText(testo)
+        self.adjustSize()
+        self.riposiziona()
+        self.show()
+        self.raise_()
+        self._timer.start(durata_ms)
+
+    def riposiziona(self) -> None:
+        p = self.parentWidget()
+        if p:
+            self.move(p.width() - self.width() - 20, p.height() - self.height() - 20)
+
+
+class BarraSuperiore(QFrame):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("barraSuperiore")
+        self.setFixedHeight(56)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(24, 0, 16, 0)
+        lay.setSpacing(16)
+        self.titolo = QLabel()
+        self.titolo.setObjectName("titoloSezione")
+        lay.addWidget(self.titolo)
+        lay.addStretch(1)
+        self.icona_stato = QLabel()
+        self.stato = QLabel("Verifico la connessione…")
+        self.stato.setObjectName("statoConnessione")
+        lay.addWidget(self.icona_stato)
+        lay.addWidget(self.stato)
+        self.data = QLabel("Dati: nessun aggiornamento")
+        self.data.setObjectName("dataDati")
+        lay.addWidget(self.data)
+        self.aggiorna = QPushButton("Aggiorna dati")
+        self.aggiorna.setObjectName("principale")
+        self.aggiorna.setCursor(Qt.CursorShape.PointingHandCursor)
+        lay.addWidget(self.aggiorna)
+        self._online: bool | None = None
+        self._tema: Tema | None = None
+
+    def imposta_online(self, online: bool | None) -> None:
+        self._online = online
+        if online is None:
+            self.stato.setText("Verifico la connessione…")
+        else:
+            self.stato.setText("Online" if online else "Offline · lavori sui dati salvati")
+        self._ridisegna_icona()
+
+    def _ridisegna_icona(self) -> None:
+        if not self._tema:
+            return
+        t = self._tema
+        if self._online is None:
+            nome, colore = "wifi", t.testo_secondario
+        elif self._online:
+            nome, colore = "wifi", t.verde
+        else:
+            nome, colore = "wifi-off", t.giallo
+        self.icona_stato.setPixmap(icona(nome, colore, lato=16).pixmap(16, 16))
+
+    def applica_tema(self, t: Tema) -> None:
+        self._tema = t
+        self.aggiorna.setIcon(icona("refresh", t.su_principale, lato=16))
+        self._ridisegna_icona()
+
+
+class FinestraPrincipale(QMainWindow):
+    def __init__(self, preferenze: Preferenze | None = None, controllo_connessione: bool = True):
+        super().__init__()
+        self.preferenze = preferenze or Preferenze()
+        self.setWindowTitle(NOME_APP)
+        self.setWindowIcon(icona_app())
+        self.setMinimumSize(980, 640)
+        self.resize(1280, 800)
+
+        centrale = QWidget()
+        centrale.setObjectName("centrale")
+        self.setCentralWidget(centrale)
+        self._centrale = centrale
+        riga = QHBoxLayout(centrale)
+        riga.setContentsMargins(0, 0, 0, 0)
+        riga.setSpacing(0)
+        self._riga = riga
+
+        self.striscia = StrisciaIcone()
+        riga.addWidget(self.striscia)
+
+        self.menu = MenuCompleto(self.preferenze.larghezza_menu)
+        self.menu.hide()
+
+        destra = QVBoxLayout()
+        destra.setContentsMargins(0, 0, 0, 0)
+        destra.setSpacing(0)
+        self.barra = BarraSuperiore()
+        destra.addWidget(self.barra)
+        self.pagine = QStackedWidget()
+        destra.addWidget(self.pagine, 1)
+        riga.addLayout(destra, 1)
+
+        self.pagina: dict[str, QWidget] = {}
+        for s in SEZIONI:
+            if s.chiave == "impostazioni":
+                p = PaginaImpostazioni(self.preferenze.tema, self.preferenze.menu_fisso, self.preferenze.larghezza_menu)
+                p.temaScelto.connect(self.imposta_tema)
+                p.menuFissoCambiato.connect(self.imposta_menu_fisso)
+                p.ripristinaLarghezza.connect(self.ripristina_larghezza_menu)
+                self.pagina_impostazioni = p
+            elif s.chiave == "aiuto":
+                p = PaginaAiuto()
+            else:
+                p = PaginaSegnaposto(s)
+            self.pagina[s.chiave] = p
+            self.pagine.addWidget(p)
+
+        self.avviso = Avviso(centrale)
+
+        # collegamenti
+        self.striscia.sezioneScelta.connect(self.vai_a)
+        self.striscia.menuRichiesto.connect(self.alterna_menu)
+        self.menu.sezioneScelta.connect(self.vai_a)
+        self.menu.puntinaCambiata.connect(self.imposta_menu_fisso)
+        self.menu.larghezzaCambiata.connect(self._larghezza_in_corso)
+        self.menu.larghezzaConfermata.connect(self._larghezza_confermata)
+        self.barra.aggiorna.clicked.connect(
+            lambda: self.avviso.mostra("L'aggiornamento dei dati arriva con la tappa 3."))
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._esc)
+        QApplication.instance().installEventFilter(self)
+
+        self._menu_fisso = False
+        self._chiave_tema = self.preferenze.tema
+        self.imposta_tema(self._chiave_tema, salva=False)
+        geometria = self.preferenze.geometria
+        if geometria is not None:
+            self.restoreGeometry(geometria)
+        self.imposta_menu_fisso(self.preferenze.menu_fisso, salva=False)
+        self.vai_a(self.preferenze.sezione, salva=False)
+
+        self.connessione = ControlloConnessione(self)
+        self.connessione.stato.connect(self.barra.imposta_online)
+        if controllo_connessione:
+            self.connessione.avvia()
+
+    # ---------------------------------------------------------------- sezioni
+    @property
+    def sezione_corrente(self) -> str:
+        return self._sezione
+
+    def vai_a(self, chiave: str, salva: bool = True) -> None:
+        s = sezione(chiave)
+        self._sezione = s.chiave
+        self.pagine.setCurrentWidget(self.pagina[s.chiave])
+        self.barra.titolo.setText(s.titolo)
+        self.striscia.segna(s.chiave)
+        self.menu.segna(s.chiave)
+        self.setWindowTitle(f"{s.titolo} · {NOME_APP}")
+        if not self._menu_fisso:
+            self.chiudi_menu()
+        if salva:
+            self.preferenze.sezione = s.chiave
+
+    # ------------------------------------------------------------------- menu
+    @property
+    def menu_aperto(self) -> bool:
+        return self.menu.isVisible()
+
+    @property
+    def menu_fisso(self) -> bool:
+        return self._menu_fisso
+
+    def alterna_menu(self) -> None:
+        if self._menu_fisso:
+            # fissato: il ☰ lo sblocca e lo richiude
+            self.imposta_menu_fisso(False)
+            self.chiudi_menu()
+        elif self.menu_aperto:
+            self.chiudi_menu()
+        else:
+            self.apri_menu()
+
+    def apri_menu(self) -> None:
+        if self._menu_fisso:
+            return
+        self.menu.setParent(self._centrale)
+        self._posiziona_menu_sovrapposto()
+        self.menu.show()
+        self.menu.raise_()
+        self.avviso.raise_()
+        self.striscia.pulsante_menu.setChecked(True)
+
+    def chiudi_menu(self) -> None:
+        if self._menu_fisso:
+            return
+        self.menu.hide()
+        self.striscia.pulsante_menu.setChecked(False)
+
+    def _posiziona_menu_sovrapposto(self) -> None:
+        self.menu.setGeometry(LARGHEZZA_STRISCIA, 0, self.menu.width(), self._centrale.height())
+
+    def imposta_menu_fisso(self, fisso: bool, salva: bool = True) -> None:
+        fisso = bool(fisso)
+        self._menu_fisso = fisso
+        if fisso:
+            self.menu.setParent(self._centrale)
+            self._riga.insertWidget(1, self.menu)
+            self.menu.show()
+            self.striscia.pulsante_menu.setChecked(True)
+        else:
+            self._riga.removeWidget(self.menu)
+            self.menu.setParent(self._centrale)
+            self.menu.hide()
+            self.striscia.pulsante_menu.setChecked(False)
+        for widget, valore in ((self.menu.puntina, fisso), (self.pagina_impostazioni.casella_fisso, fisso)):
+            if widget.isChecked() != valore:
+                widget.blockSignals(True)
+                widget.setChecked(valore)
+                widget.blockSignals(False)
+        self.menu._aggiorna_puntina()
+        if salva:
+            self.preferenze.menu_fisso = fisso
+
+    def _larghezza_in_corso(self, larghezza: int) -> None:
+        if self.menu_aperto and not self._menu_fisso:
+            self._posiziona_menu_sovrapposto()
+        self.pagina_impostazioni.mostra_larghezza(larghezza)
+
+    def _larghezza_confermata(self, larghezza: int) -> None:
+        self.preferenze.larghezza_menu = larghezza
+        self.pagina_impostazioni.mostra_larghezza(self.preferenze.larghezza_menu)
+
+    def ripristina_larghezza_menu(self) -> None:
+        self.menu._ripristina()
+
+    def _esc(self) -> None:
+        if self.menu_aperto and not self._menu_fisso:
+            self.chiudi_menu()
+
+    def eventFilter(self, oggetto: QObject, evento: QEvent) -> bool:
+        # clic fuori dal menu sovrapposto: si richiude
+        if (evento.type() == QEvent.Type.MouseButtonPress and self.menu_aperto and not self._menu_fisso
+                and isinstance(oggetto, QWidget) and oggetto.window() is self):
+            if not (self.menu.isAncestorOf(oggetto) or oggetto is self.menu
+                    or oggetto is self.striscia.pulsante_menu):
+                self.chiudi_menu()
+        return False
+
+    # ------------------------------------------------------------------- tema
+    @property
+    def tema_corrente(self) -> str:
+        return self._chiave_tema
+
+    def imposta_tema(self, chiave: str, salva: bool = True) -> None:
+        t = tema(chiave)
+        self._chiave_tema = t.chiave
+        app = QApplication.instance()
+        app.setStyleSheet(foglio_di_stile(t))
+        self.striscia.applica_tema(t)
+        self.menu.applica_tema(t)
+        self.barra.applica_tema(t)
+        for p in self.pagina.values():
+            p.applica_tema(t)
+        self.pagina_impostazioni.segna_tema(t.chiave)
+        if salva:
+            self.preferenze.tema = t.chiave
+
+    # ----------------------------------------------------------------- eventi
+    def resizeEvent(self, evento) -> None:
+        super().resizeEvent(evento)
+        if self.menu_aperto and not self._menu_fisso:
+            self._posiziona_menu_sovrapposto()
+        self.avviso.riposiziona()
+
+    def closeEvent(self, evento: QCloseEvent) -> None:
+        self.connessione.ferma()
+        QApplication.instance().removeEventFilter(self)
+        self.preferenze.geometria = self.saveGeometry()
+        self.preferenze.salva()
+        super().closeEvent(evento)
+
+
+def descrizione_versione() -> str:
+    return f"{NOME_APP} {__version__}"
