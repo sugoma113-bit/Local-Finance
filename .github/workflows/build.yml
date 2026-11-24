@@ -2,8 +2,7 @@ name: Prove e Setup.exe
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches: [main, "rilascio/**"]
   pull_request:
   workflow_dispatch:
 
@@ -114,12 +113,22 @@ jobs:
           name: schermate-windows
           path: schermate-windows
           retention-days: 14
+      - name: Nome della versione di prova
+        # Un ramo «rilascio/<nome>» pubblica la versione di prova con quel nome (es. rilascio/v0.1.0-tappa1).
+        if: startsWith(github.ref, 'refs/heads/rilascio/')
+        id: rilascio
+        shell: pwsh
+        run: |
+          $nome = "${{ github.ref_name }}".Substring("rilascio/".Length)
+          "nome=$nome" >> $env:GITHUB_OUTPUT
       - name: Versione di prova su GitHub
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/heads/rilascio/')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.rilascio.outputs.nome }}
+          target_commitish: ${{ github.sha }}
           prerelease: true
-          name: Local Finance ${{ github.ref_name }}
+          name: Local Finance ${{ steps.rilascio.outputs.nome }}
           body: |
             Versione di prova. Scarica il file `LocalFinance-Setup-...exe` qui sotto e avvialo.
             Windows può mostrare «Windows ha protetto il PC»: clicca **Ulteriori informazioni** e poi **Esegui comunque** (il programma non è firmato digitalmente).
