@@ -89,6 +89,20 @@ jobs:
           Start-Sleep -Seconds 5
           if (Test-Path "$dest\LocalFinance.exe") { throw "Disinstallazione non riuscita" }
           Copy-Item -Recurse $prova schermate-windows
+      - name: Schermate sul ramo «schermate» (per il controllo visivo)
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $cartella = Join-Path $env:RUNNER_TEMP "ramo-schermate"
+          New-Item -ItemType Directory -Force $cartella | Out-Null
+          Copy-Item schermate-windows\* $cartella
+          Set-Location $cartella
+          git init -q -b schermate
+          git config user.name "github-actions"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Schermate Windows di ${{ github.sha }} (${{ github.ref_name }})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" schermate
       - uses: actions/upload-artifact@v4
         with:
           name: LocalFinance-Setup
