@@ -50,14 +50,11 @@ class Istanza(QObject):
         return self.server.listen(self.nome)
 
     def _nuova(self) -> None:
+        # ogni collegamento è una richiesta di mostrarsi: non serve leggere il messaggio, che con le
+        # «named pipe» di Windows può andare perso se l'altra parte si scollega subito
         while self.server.hasPendingConnections():
             c = self.server.nextPendingConnection()
-            c.readyRead.connect(self._leggi)
             c.disconnected.connect(c.deleteLater)
-
-    def _leggi(self) -> None:
-        c = self.sender()
-        if isinstance(c, QLocalSocket) and b"mostra" in bytes(c.readAll()):
             self.richiestaMostra.emit()
 
     def chiudi(self) -> None:
