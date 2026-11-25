@@ -246,3 +246,41 @@ def test_impostazioni_dei_segnali(finestra):
 def test_prezzi_rimasti_alla_data_giusta(finestra):
     a = finestra.pagina_analisi.analisi_segnali()
     assert a["ultimo_giorno"] == db.ultimo_giorno("VWCE.DE") and isinstance(a["ultimo_giorno"], date)
+
+
+def test_spiegazioni_dell_affidabilita():
+    st = s.statistiche(np.r_[np.full(30, 0.01), np.full(20, -0.01)], np.full(100, 0.01))
+    testo = s.spiega_affidabilita(st)
+    assert testo.startswith("Affidabilità buona: 50 casi.") and "Tra 40 e 79" in testo
+    assert f"±{s.margine(st):.0f} punti" in testo and s.margine(st) == pytest.approx(196 * (0.6 * 0.4 / 50) ** 0.5)
+    incr = dict(s.statistiche(np.full(85, 0.01), np.full(100, 0.01)), casi_altri=70, strumenti=["B.DE", "C.DE"])
+    incr["affidabilita"] = s.affidabilita(85, incrociati=True)
+    t2 = s.spiega_affidabilita(incr, "incrociati", "A.DE", 15)
+    assert "Affidabilità buona: 85 casi" in t2 and "15 sono di A.DE e 70 di altri" in t2 and "scende da molto buona a buona" in t2
+    assert "niente da misurare" in s.spiega_affidabilita(s.statistiche(np.array([]), np.array([0.01])))
+    for livello in ("scarsa", "bassa", "media", "buona", "molto buona"):
+        assert s._SIGNIFICATO[livello]
+    assert s.spiegazioni_attive()
+    s.imposta_spiegazioni(False)
+    assert not s.spiegazioni_attive()
+
+
+def test_riquadri_e_impostazione_per_spegnerli(finestra):
+    p = finestra.pagina_analisi
+    imp = finestra.pagina_impostazioni
+    p.pulsante_dettagli.setChecked(True)
+    p.pulsante_tutti_segnali.setChecked(True)
+    t = p.tabella_segnali
+    assert all(t.item(i, 6).toolTip().startswith(("Affidabilità ", "Nessun caso", "Servono"))
+               or t.item(i, 6).toolTip() for i in range(t.rowCount()))
+    assert "Affidabilità" in t.item(0, 6).toolTip()
+    if p._spiegazioni_schede:
+        chiave = next(iter(p._spiegazioni_schede))
+        assert f"href='{chiave}'" in p.testo_segnali.text()
+    assert imp.casella_spiegazioni.isChecked()
+    imp.casella_spiegazioni.setChecked(False)
+    assert not s.spiegazioni_attive()
+    assert all(t.item(i, 6).toolTip() == "" for i in range(t.rowCount()))
+    assert "href=" not in p.testo_segnali.text() and not p._spiegazioni_schede
+    imp.casella_spiegazioni.setChecked(True)
+    assert t.item(0, 6).toolTip()

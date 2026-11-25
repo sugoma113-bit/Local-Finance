@@ -17,6 +17,7 @@ Sono percentuali storiche, non previsioni né consulenza.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from typing import Callable
 
@@ -35,6 +36,7 @@ CASI_MINIMI = 10
 LIVELLI = ((80, "molto buona"), (40, "buona"), (20, "media"), (10, "bassa"), (0, "scarsa"))
 IMPOSTAZIONE_SPENTI = "segnali_spenti"
 IMPOSTAZIONE_ORIZZONTE = "segnali_orizzonte"
+IMPOSTAZIONE_SPIEGAZIONI = "segnali_spiegazioni"
 
 
 @dataclass(frozen=True)
@@ -341,6 +343,59 @@ def imposta_orizzonte(n: int, percorso=None) -> None:
     db.scrivi_impostazione(IMPOSTAZIONE_ORIZZONTE, str(n if n in ORIZZONTI else ORIZZONTE_PREDEFINITO), percorso)
 
 
+def spiegazioni_attive(percorso=None) -> bool:
+    """Riquadro con la spiegazione dell'affidabilità al passaggio del mouse (acceso se mai scelto)."""
+    return str(db.leggi_impostazione(IMPOSTAZIONE_SPIEGAZIONI, "1", percorso)) != "0"
+
+
+def imposta_spiegazioni(attive: bool, percorso=None) -> None:
+    db.scrivi_impostazione(IMPOSTAZIONE_SPIEGAZIONI, "1" if attive else "0", percorso)
+
+
+_SIGNIFICATO = {
+    "scarsa": "Meno di 10 casi: bastano pochi casi in più per cambiare molto la percentuale. "
+              "Prendila come un indizio, non come un dato.",
+    "bassa": "Tra 10 e 19 casi: la percentuale dà un'idea, ma è ancora molto incerta.",
+    "media": "Tra 20 e 39 casi: la percentuale è indicativa, con un margine di errore ancora ampio.",
+    "buona": "Tra 40 e 79 casi: la percentuale è abbastanza stabile.",
+    "molto buona": "80 casi o più: la percentuale è stabile, pochi casi in più quasi non la cambierebbero.",
+}
+
+
+def margine(st: dict) -> float | None:
+    """Margine di errore approssimato (in punti) della percentuale «in rialzo», al 95%."""
+    n, p = st.get("casi") or 0, st.get("in_rialzo")
+    if not n or p is None:
+        return None
+    return 196 * math.sqrt(p * (1 - p) / n)
+
+
+def spiega_affidabilita(st: dict | None, origine: str = "propri", ticker: str = "",
+                        casi_propri: int | None = None) -> str:
+    """Testo del riquadro che spiega perché l'affidabilità è quella (testo semplice, più righe)."""
+    if not st or not st.get("casi"):
+        return "Nessun caso nella storia dei prezzi: non c'è niente da misurare, quindi l'affidabilità è scarsa."
+    livello = st["affidabilita"]
+    da_casi = affidabilita(st["casi"])
+    righe = [f"Affidabilità {livello}: {st['casi']} {'caso' if st['casi'] == 1 else 'casi'}.",
+             _SIGNIFICATO.get(da_casi, "")]
+    m = margine(st)
+    if m is not None:
+        righe.append(f"La percentuale «in rialzo» può scostarsi di circa ±{m:.0f} punti da quella vera.")
+    if origine == "incrociati":
+        altri = st.get("strumenti") or []
+        propri = casi_propri if casi_propri is not None else st["casi"] - st.get("casi_altri", 0)
+        nomi = ", ".join(altri[:4]) + ("…" if len(altri) > 4 else "")
+        scende = (f"il livello scende da {da_casi} a {livello}" if da_casi != livello
+                  else "il livello resta scarsa, il più basso")
+        righe.append(f"Di questi, {propri} sono di {ticker or 'questo strumento'} e {st.get('casi_altri', 0)} di "
+                     f"altri strumenti dello stesso tipo ({nomi}): poiché strumenti diversi non si comportano "
+                     f"del tutto allo stesso modo, {scende}.")
+    righe.append("L'affidabilità dice quanto fidarti della percentuale, non se il segnale funziona: "
+                  "per quello guarda la differenza con un giorno qualsiasi.")
+    return "\n".join(r for r in righe if r)
+
+
 # ----------------------------------------------------------------- analisi
 
 def _tabella(ticker: str, percorso=None) -> pd.DataFrame:
@@ -479,7 +534,7 @@ def frase(voce: dict, orizzonte_giorni: int, ticker: str) -> str:
     if st["base_in_rialzo"] is not None and st["vantaggio"] is not None:
         punti = round(st["vantaggio"] * 100)
         testo += (f" In un giorno qualsiasi la percentuale era {_pct(st['base_in_rialzo'], False)}: "
-                  f"{'vantaggio' if punti >= 0 else 'svantaggio'} di {abs(punti)} punti")
+                  f"{'vantaggio' if punti >= 0 else 'svantaggio'} di {abs(punti)} {'punto' if abs(punti) == 1 else 'punti'}")
         testo += ("." if st["oltre_il_caso"] else
                   ", una differenza troppo piccola per escludere che sia dovuta al caso.")
     testo += f" Affidabilità: {st['affidabilita']}."

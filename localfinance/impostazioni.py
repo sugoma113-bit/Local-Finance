@@ -788,6 +788,11 @@ class PaginaImpostazioni(PaginaBase):
             self.caselle_segnali[sg.chiave] = c
             griglia.addWidget(c, i // 2, i % 2)
         lay.addLayout(griglia)
+        self.casella_spiegazioni = QCheckBox("Spiega l'affidabilità (da scarsa a molto buona) con un riquadro "
+                                             "quando ci passi sopra con il mouse")
+        self.casella_spiegazioni.setChecked(motore_segnali.spiegazioni_attive())
+        self.casella_spiegazioni.toggled.connect(self._spiegazioni_segnali)
+        lay.addWidget(self.casella_spiegazioni)
         tutti = QPushButton("Accendi tutti")
         tutti.clicked.connect(self._accendi_tutti_segnali)
         lay.addLayout(_riga(tutti))
@@ -800,6 +805,10 @@ class PaginaImpostazioni(PaginaBase):
     def _segnali_accesi(self, *_):
         spenti = {k for k, c in self.caselle_segnali.items() if not c.isChecked()}
         motore_segnali.imposta_spenti(spenti)
+        self.segnaliCambiati.emit()
+
+    def _spiegazioni_segnali(self, attive: bool) -> None:
+        motore_segnali.imposta_spiegazioni(attive)
         self.segnaliCambiati.emit()
 
     def _accendi_tutti_segnali(self) -> None:
@@ -816,6 +825,9 @@ class PaginaImpostazioni(PaginaBase):
         self.campo_orizzonte.blockSignals(True)
         self.campo_orizzonte.setCurrentIndex(max(0, self.campo_orizzonte.findData(motore_segnali.orizzonte())))
         self.campo_orizzonte.blockSignals(False)
+        self.casella_spiegazioni.blockSignals(True)
+        self.casella_spiegazioni.setChecked(motore_segnali.spiegazioni_attive())
+        self.casella_spiegazioni.blockSignals(False)
 
     # ============================================================== versione 2
     def _costruisci_versione2(self) -> None:

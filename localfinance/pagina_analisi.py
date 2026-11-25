@@ -9,9 +9,10 @@ from datetime import date
 import numpy as np
 import pandas as pd
 from PySide6.QtCore import QDate, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
     QHeaderView,
+    QToolTip,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -336,6 +337,11 @@ class PaginaAnalisi(PaginaBase):
         l.addWidget(self.riepilogo_segnali)
         self.testo_segnali = _etichetta("", None)
         self.testo_segnali.setTextFormat(Qt.TextFormat.RichText)
+        self.testo_segnali.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.testo_segnali.setOpenExternalLinks(False)
+        self.testo_segnali.linkHovered.connect(self._spiegazione_su_parola)
+        self.testo_segnali.linkActivated.connect(self._spiegazione_su_parola)
+        self._spiegazioni_schede: dict[str, str] = {}
         l.addWidget(self.testo_segnali)
         self.pulsante_tutti_segnali = QPushButton("Mostra tutti i segnali")
         self.pulsante_tutti_segnali.setCheckable(True)
@@ -359,7 +365,8 @@ class PaginaAnalisi(PaginaBase):
                                        "dello strumento erano pochi. «caso?»: differenza troppo piccola per "
                                        "escludere la fortuna. Affidabilità, secondo i casi: scarsa (meno di 10), "
                                        "bassa (10-19), media (20-39), buona (40-79), molto buona (80 o più); "
-                                       "con i casi degli altri strumenti scende di un livello.", "testoSecondario")
+                                       "con i casi degli altri strumenti scende di un livello. Passa il mouse sull'affidabilità per "
+                                       "la spiegazione.", "testoSecondario")
         self.nota_segnali.setWordWrap(True)
         self.nota_segnali.setVisible(False)
         l.addWidget(self.nota_segnali)
@@ -853,12 +860,24 @@ class PaginaAnalisi(PaginaBase):
         n = a["orizzonte"]
         self.riepilogo_segnali.setText(a["riepilogo"])
         blocchi = []
-        for v in a["attivi"]:
+        spiega = motore_segnali.spiegazioni_attive()
+        self._spiegazioni_schede = {}
+        for k, v in enumerate(a["attivi"]):
             freccia, colore = self._freccia(v["direzione"])
             quando = "oggi" if v["giorni_fa"] == 0 else "ieri" if v["giorni_fa"] == 1 else f"{v['giorni_fa']} giorni fa"
+            testo = motore_segnali.frase(v, n, self.ticker)
+            st, origine = motore_segnali.statistiche_da_mostrare(v)
+            if spiega and st:
+                chiave = f"affidabilita:{k}"
+                self._spiegazioni_schede[chiave] = self.spiegazione_affidabilita(v)
+                aff = st["affidabilita"]
+                testo = testo.replace(
+                    f"Affidabilità: {aff}.",
+                    f"Affidabilità: <a href='{chiave}' style='color:{self._tema.testo}; "
+                    f"text-decoration:underline'>{aff}</a>.")
             blocchi.append(
                 f"<p style='margin-bottom:10px'><span style='color:{colore}; font-size:15px'>{freccia}</span> "
-                f"<b>{v['nome']}</b> · {quando}<br>{motore_segnali.frase(v, n, self.ticker)}"
+                f"<b>{v['nome']}</b> · {quando}<br>{testo}"
                 f"<br><span style='color:{self._tema.testo_secondario}'>{v['spiegazione']}</span></p>")
         self.testo_segnali.setText("".join(blocchi))
         self.testo_segnali.setVisible(bool(blocchi))
@@ -887,6 +906,8 @@ class PaginaAnalisi(PaginaBase):
                     it.setToolTip(f"{v['nome']}: {v['spiegazione']}")
                 if j == 5 and v["disponibile"] and st["vantaggio"] is not None and st["oltre_il_caso"]:
                     it.setForeground(QColor(self._tema.verde if st["vantaggio"] > 0 else self._tema.rosso))
+                if j == 6 and spiega:
+                    it.setToolTip(self.spiegazione_affidabilita(v))
                 if j == 6 and v["disponibile"]:
                     colore_aff = {"scarsa": self._tema.rosso, "bassa": self._tema.giallo,
                                   "molto buona": self._tema.verde}.get(st["affidabilita"])
@@ -897,6 +918,20 @@ class PaginaAnalisi(PaginaBase):
         self.tabella_segnali.horizontalHeaderItem(4).setToolTip("Quante volte il prezzo saliva in un giorno qualsiasi, "
                                                                 "segnale o no: il termine di paragone.")
         adatta_altezza(self.tabella_segnali, massimo_righe=25)
+
+    def spiegazione_affidabilita(self, voce: dict) -> str:
+        if not voce.get("disponibile", True):
+            return voce.get("motivo", "")
+        st, origine = motore_segnali.statistiche_da_mostrare(voce)
+        propri = (voce.get("propri") or {}).get("casi")
+        return motore_segnali.spiega_affidabilita(st, origine, self.ticker or "", propri)
+
+    def _spiegazione_su_parola(self, collegamento: str) -> None:
+        testo = self._spiegazioni_schede.get(collegamento)
+        if testo:
+            QToolTip.showText(QCursor.pos(), testo, self.testo_segnali)
+        else:
+            QToolTip.hideText()
 
     def segni_per_grafico(self) -> list[tuple]:
         a = self.analisi_segnali()
