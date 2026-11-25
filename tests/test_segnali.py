@@ -284,3 +284,11 @@ def test_riquadri_e_impostazione_per_spegnerli(finestra):
     assert "href=" not in p.testo_segnali.text() and not p._spiegazioni_schede
     imp.casella_spiegazioni.setChecked(True)
     assert t.item(0, 6).toolTip()
+
+
+def test_i_casi_incrociati_non_mescolano_dati_dimostrativi():
+    from finanza import operazioni
+    _salva("VERO.DE", casuale(1200, 7), "ETF")
+    operazioni.crea_demo()
+    assert "DEMO.MONDO" not in s.gruppo_di("VERO.DE")
+    assert "VERO.DE" not in s.gruppo_di("DEMO.EUROPA") and "DEMO.MONDO" in s.gruppo_di("DEMO.EUROPA")

@@ -412,6 +412,9 @@ def gruppo_di(ticker: str, percorso=None) -> list[str]:
     mio = db.strumento(ticker, percorso) or {}
     tipo = (mio.get("tipo") or "").strip()
     altri = strumenti[strumenti["ticker"] != db.normalizza_ticker(ticker)]
+    # i prezzi dimostrativi sono inventati: non si mescolano mai con quelli veri (e viceversa)
+    demo = altri["fonte"].fillna("") == "demo"
+    altri = altri[demo] if mio.get("fonte") == "demo" else altri[~demo]
     if tipo:
         stesso = altri[altri["tipo"].fillna("").str.strip() == tipo]
         if len(stesso):
