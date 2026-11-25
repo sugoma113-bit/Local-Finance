@@ -8,13 +8,17 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QLocale, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from finanza import db
+
 from . import NOME_APP, ORGANIZZAZIONE, __version__
 from .finestra import FinestraPrincipale
+from .istanza import Istanza, avvisa_istanza_attiva
 from .preferenze import Preferenze
+from .servizi import cartella as srv_cartella
 from .sezioni import SEZIONI
 
 log = logging.getLogger("localfinance")
@@ -55,28 +59,134 @@ def crea_app(argv: list[str]) -> QApplication:
     app.setOrganizationName(ORGANIZZAZIONE)
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
+    QLocale.setDefault(QLocale(QLocale.Language.Italian, QLocale.Country.Italy))
     font = QFont("Segoe UI" if sys.platform == "win32" else app.font().family(), 10)
     app.setFont(font)
     return app
 
 
-def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
-    """Apre ogni sezione nei due temi, con il menu chiuso, aperto e fissato, e salva le immagini.
+def scegli_cartella_dati(preferenze: Preferenze) -> Path | None:
+    """Cartella dei dati da usare. Se quella salvata non si trova (per esempio un disco esterno
+    scollegato) chiede cosa fare; None se l'utente sceglie di uscire."""
+    from .dialoghi import Dialoghi
 
-    Scrive `esito.txt` con OK oppure con l'errore, poi chiude l'app.
-    """
+    salvata = preferenze.cartella_dati
+    if salvata is None:
+        # in attesa del primo avvio guidato (tappa 10): cartella predefinita
+        c = srv_cartella.cartella_predefinita()
+        preferenze.cartella_dati = c
+        preferenze.salva()
+        return c
+    while srv_cartella.stato(salvata) != "ok":
+        problema = ("non si trova" if srv_cartella.stato(salvata) == "mancante"
+                    else "non permette di salvare")
+        m = QMessageBox(QMessageBox.Icon.Warning, NOME_APP,
+                        f"La cartella dei dati {problema}:\n{salvata}\n\n"
+                        "Se è su un disco esterno o in rete, ricollegalo e scegli «Riprova».")
+        riprova = m.addButton("Riprova", QMessageBox.ButtonRole.AcceptRole)
+        altra = m.addButton("Scegli un'altra cartella…", QMessageBox.ButtonRole.ActionRole)
+        nuova = m.addButton("Crea una cartella nuova e vuota…", QMessageBox.ButtonRole.ActionRole)
+        m.addButton("Esci", QMessageBox.ButtonRole.RejectRole)
+        m.exec()
+        cliccato = m.clickedButton()
+        if cliccato is riprova:
+            continue
+        if cliccato in (altra, nuova):
+            scelta = Dialoghi(preferenze).scegli_cartella(None, "Cartella dei dati")
+            if not scelta:
+                continue
+            if cliccato is altra and not srv_cartella.percorso_archivio(scelta).exists():
+                QMessageBox.information(None, NOME_APP, "In quella cartella non c'è un archivio di Local Finance.")
+                continue
+            preferenze.cartella_dati = scelta
+            preferenze.salva()
+            salvata = scelta
+            continue
+        return None
+    return Path(salvata)
+
+
+def controlla_archivio(finestra_padre=None) -> bool:
+    """Apre l'archivio (aggiornandolo se serve) e ne verifica l'integrità. False se non si può usare."""
+    archivio = db.percorso_db()
+    try:
+        with db.connessione():
+            pass
+    except db.ArchivioPiuRecente as e:
+        QMessageBox.critical(finestra_padre, NOME_APP, str(e))
+        return False
+    esito = db.verifica_integrita(archivio)
+    if esito != "ok":
+        log.error("Archivio danneggiato: %s", esito)
+        QMessageBox.warning(
+            finestra_padre, NOME_APP,
+            "L'archivio dei dati sembra danneggiato.\n\nPuoi ripristinare una copia di sicurezza da "
+            "Impostazioni → Copia di sicurezza (le copie automatiche sono nella cartella dei dati, "
+            "sottocartella «copie-automatiche»).\n\nDettagli: " + esito)
+    return True
+
+
+def controlli_funzionali(cartella: Path) -> str:
+    """Nell'eseguibile verifica che i componenti inclusi funzionino davvero: cassaforte delle
+    credenziali, esportazione Excel e CSV, copia con password e ripristino. Solleva un errore se no."""
+    import pandas as pd
+
+    from .servizi import chiavi, copie, esporta
+
+    righe = []
+    db.salva_posizioni(pd.DataFrame([{"ticker": "PROVA", "quantita": 1, "prezzo_carico": 10}]))
+    if chiavi.disponibile():
+        chiavi.salva("prova_avvio", "valore-di-prova")
+        letta = chiavi.leggi("prova_avvio")
+        chiavi.elimina("prova_avvio")
+        if letta != "valore-di-prova" or chiavi.leggi("prova_avvio") is not None:
+            raise RuntimeError("cassaforte delle credenziali: lettura o eliminazione non riuscita")
+        righe.append("cassaforte: ok")
+    elif sys.platform == "win32":
+        raise RuntimeError("cassaforte delle credenziali di Windows non disponibile")
+    else:
+        righe.append("cassaforte: non disponibile (non Windows)")
+    esporta.esporta_excel(cartella / "prova-esportazione.xlsx")
+    esporta.esporta_csv(cartella / "prova-esportazione-csv.zip")
+    righe.append("esportazione Excel e CSV: ok")
+    file = cartella / "prova-copia.zip"
+    copie.crea(file, db.percorso_db(), password="prova-password")
+    if not copie.leggi_scheda(file, "prova-password").protetta:
+        raise RuntimeError("copia con password non protetta")
+    copie.ripristina(file, db.percorso_db(), "prova-password")
+    if db.carica_posizioni()["ticker"].tolist() != ["PROVA"]:
+        raise RuntimeError("ripristino non riuscito")
+    righe.append("copia con password e ripristino: ok")
+    return "\n".join(righe) + "\n"
+
+
+def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
+    """Apre ogni sezione nei temi B, A e Personalizzato, con il menu chiuso, aperto e fissato, e salva
+    le immagini (la pagina Impostazioni anche per intero). Scrive `esito.txt` e chiude l'app."""
     cartella.mkdir(parents=True, exist_ok=True)
     passi: list = []
+    p = finestra.preferenze
 
     def foto(nome: str) -> None:
         QApplication.processEvents()
         finestra.grab().save(str(cartella / f"{nome}.png"))
 
-    for chiave_tema in ("B", "A"):
-        passi.append(lambda k=chiave_tema: finestra.imposta_tema(k, salva=False))
+    def foto_impostazioni_intera(nome: str) -> None:
+        QApplication.processEvents()
+        finestra.pagina_impostazioni.widget().grab().save(str(cartella / f"{nome}.png"))
+
+    def personalizza() -> None:
+        p.colore_personalizzato = "#A78BFA"
+        p.sfondo_personalizzato = "nero"
+
+    for chiave_tema in ("B", "A", "P"):
+        if chiave_tema == "P":
+            passi.append(personalizza)
+        passi.append(lambda k=chiave_tema: finestra.imposta_tema(k, salva=True))  # preferenze di prova
         for s in SEZIONI:
             passi.append(lambda c=s.chiave: finestra.vai_a(c, salva=False))
             passi.append(lambda n=f"{chiave_tema}_{s.chiave}": foto(n))
+        passi.append(lambda n=f"{chiave_tema}_impostazioni_intera": foto_impostazioni_intera(n))
         passi.append(lambda: finestra.vai_a("panoramica", salva=False))
         passi.append(finestra.apri_menu)
         passi.append(lambda n=f"{chiave_tema}_menu_aperto": foto(n))
@@ -84,6 +194,12 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
         passi.append(lambda: finestra.menu.imposta_larghezza(320))
         passi.append(lambda n=f"{chiave_tema}_menu_fisso": foto(n))
         passi.append(lambda: finestra.imposta_menu_fisso(False, salva=False))
+    # testo grande e colori per daltonici
+    passi.append(lambda: setattr(p, "dimensione_testo", "grande"))
+    passi.append(lambda: setattr(p, "daltonici", True))
+    passi.append(lambda: finestra.imposta_tema("B", salva=True))
+    passi.append(lambda: finestra.vai_a("impostazioni", salva=False))
+    passi.append(lambda: foto("B_impostazioni_testo_grande_daltonici"))
 
     def esegui(indice: int = 0) -> None:
         try:
@@ -91,7 +207,8 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
                 passi[indice]()
                 QTimer.singleShot(60, lambda: esegui(indice + 1))
                 return
-            (cartella / "esito.txt").write_text("OK\n", encoding="utf-8")
+            controlli = controlli_funzionali(cartella)
+            (cartella / "esito.txt").write_text("OK\n" + controlli, encoding="utf-8")
         except Exception:
             (cartella / "esito.txt").write_text("ERRORE\n" + traceback.format_exc(), encoding="utf-8")
         finestra.close()
@@ -114,12 +231,29 @@ def main(argv: list[str] | None = None) -> int:
     if opzioni.prova_avvio:
         cartella = Path(opzioni.prova_avvio)
         prefs = Preferenze(str(cartella / "preferenze-prova.ini"))
-        finestra = FinestraPrincipale(prefs, controllo_connessione=False)
+        srv_cartella.attiva(cartella / "dati-prova")
+        if not controlla_archivio():
+            return 1
+        finestra = FinestraPrincipale(prefs, controllo_connessione=False, copie_automatiche=False)
         finestra.resize(1280, 800)
         finestra.show()
         prova_avvio(finestra, cartella)
     else:
-        finestra = FinestraPrincipale()
+        if avvisa_istanza_attiva():
+            log.info("App già aperta: porto in primo piano la finestra esistente")
+            return 0
+        istanza = Istanza(parent=app)
+        istanza.avvia()
+        prefs = Preferenze()
+        cartella_dati = scegli_cartella_dati(prefs)
+        if cartella_dati is None:
+            return 0
+        srv_cartella.attiva(cartella_dati)
+        log.info("Cartella dei dati: %s", cartella_dati)
+        if not controlla_archivio():
+            return 1
+        finestra = FinestraPrincipale(prefs)
+        istanza.richiestaMostra.connect(finestra.mostra_in_primo_piano)
         finestra.show()
     codice = app.exec()
     log.info("Chiusura con codice %s", codice)

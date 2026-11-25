@@ -1,12 +1,16 @@
-"""Archivio locale (SQLite): posizioni, strumenti, prezzi, serie macro, documenti, impostazioni.
+"""Archivio locale (SQLite): posizioni, strumenti, prezzi, serie macro, documenti, impostazioni,
+simulazioni salvate e, per il Bilancio, conti, categorie, movimenti, abbonamenti, regole e profili.
 
-Il file si trova in  dati/finanza.db  dentro la cartella dell'app, quindi resta
-sul tuo disco. Per usare un altro percorso imposta la variabile d'ambiente
-FINANZA_DB.
+Il percorso del file si imposta con la variabile d'ambiente FINANZA_DB (l'app la imposta sulla
+cartella dei dati scelta dall'utente).
 
-Versione 2 dello schema: rispetto alla 1 aggiunge la valuta delle posizioni,
-l'anagrafica degli strumenti, le serie macroeconomiche e una cache di documenti.
-Un database della versione 1 viene aggiornato automaticamente senza perdere dati.
+Versioni dello schema:
+  1  posizioni e prezzi
+  2  valuta delle posizioni, anagrafica degli strumenti, serie macro, documenti
+  3  codice unico e date di creazione/modifica per i dati dell'utente (sincronizzazione futura),
+     simulazioni salvate, tabelle del Bilancio (importi in centesimi), registro degli aggiornamenti.
+Un archivio di una versione precedente viene aggiornato in automatico, dopo averne fatto una copia
+nella stessa cartella.
 """
 
 from __future__ import annotations
@@ -15,13 +19,14 @@ import json
 import math
 import os
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
 
-VERSIONE_SCHEMA = 2
+VERSIONE_SCHEMA = 3
 
 COLONNE_POSIZIONI = [
     "ticker",
@@ -90,26 +95,247 @@ CREATE TABLE IF NOT EXISTS documenti (
 );
 """
 
-_PRONTI: set[str] = set()
+# Tabelle con i dati inseriti dall'utente: hanno un codice unico (uuid), le date di creazione e di
+# modifica e la data di eliminazione (le righe eliminate restano come «segnaposto» per la
+# sincronizzazione futura). Prezzi e serie macro sono copie riscaricabili e non ne hanno bisogno.
+_SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS registro_versioni (
+    versione INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    nota TEXT
+);
+CREATE TABLE IF NOT EXISTS simulazioni (
+    uuid TEXT PRIMARY KEY,
+    nome TEXT NOT NULL,
+    tipo TEXT NOT NULL,
+    parametri TEXT NOT NULL,
+    risultato TEXT,
+    creato TEXT NOT NULL,
+    modificato TEXT NOT NULL,
+    eliminato TEXT
+);
+CREATE TABLE IF NOT EXISTS conti (
+    uuid TEXT PRIMARY KEY,
+    nome TEXT NOT NULL,
+    istituto TEXT,
+    tipo TEXT NOT NULL DEFAULT 'corrente',
+    valuta TEXT NOT NULL DEFAULT 'EUR',
+    saldo_iniziale_cent INTEGER NOT NULL DEFAULT 0,
+    data_saldo_iniziale TEXT,
+    colore TEXT,
+    ordine INTEGER NOT NULL DEFAULT 0,
+    archiviato INTEGER NOT NULL DEFAULT 0,
+    creato TEXT NOT NULL,
+    modificato TEXT NOT NULL,
+    eliminato TEXT
+);
+CREATE TABLE IF NOT EXISTS categorie (
+    uuid TEXT PRIMARY KEY,
+    nome TEXT NOT NULL,
+    tipo TEXT NOT NULL DEFAULT 'uscita',
+    colore TEXT,
+    icona TEXT,
+    genitore TEXT REFERENCES categorie(uuid),
+    ordine INTEGER NOT NULL DEFAULT 0,
+    predefinita INTEGER NOT NULL DEFAULT 0,
+    creato TEXT NOT NULL,
+    modificato TEXT NOT NULL,
+    eliminato TEXT
+);
+CREATE TABLE IF NOT EXISTS movimenti (
+    uuid TEXT PRIMARY KEY,
+    conto TEXT NOT NULL REFERENCES conti(uuid),
+    data TEXT NOT NULL,
+    importo_cent INTEGER NOT NULL,
+    valuta TEXT NOT NULL DEFAULT 'EUR',
+    descrizione TEXT,
+    controparte TEXT,
+    categoria TEXT REFERENCES categorie(uuid),
+    stato_categoria TEXT NOT NULL DEFAULT 'da_controllare',
+    tipo TEXT NOT NULL DEFAULT 'normale',
+    collegato TEXT,
+    nota TEXT,
+    origine TEXT NOT NULL DEFAULT 'manuale',
+    impronta TEXT,
+    abbonamento TEXT,
+    creato TEXT NOT NULL,
+    modificato TEXT NOT NULL,
+    eliminato TEXT
+);
+CREATE INDEX IF NOT EXISTS movimenti_conto_data ON movimenti(conto, data);
+CREATE UNIQUE INDEX IF NOT EXISTS movimenti_impronta ON movimenti(conto, impronta) WHERE impronta IS NOT NULL;
+CREATE TABLE IF NOT EXISTS abbonamenti (
+    uuid TEXT PRIMARY KEY,
+    nome TEXT NOT NULL,
+    importo_cent INTEGER NOT NULL,
+    valuta TEXT NOT NULL DEFAULT 'EUR',
+    frequenza TEXT NOT NULL DEFAULT 'mensile',
+    prossimo_rinnovo TEXT,
+    conto TEXT REFERENCES conti(uuid),
+    categoria TEXT REFERENCES categorie(uuid),
+    fine_prova TEXT,
+    disdetta TEXT,
+    nota TEXT,
+    attivo INTEGER NOT NULL DEFAULT 1,
+    creato TEXT NOT NULL,
+    modificato TEXT NOT NULL,
+    eliminato TEXT
+);
+CREATE TABLE IF NOT EXISTS regole_categorie (
+    uuid TEXT PRIMARY KEY,
+    testo TEXT NOT NULL,
+    categoria TEXT NOT NULL REFERENCES categorie(uuid),
+    origine TEXT NOT NULL DEFAULT 'utente',
+    creato TEXT NOT NULL,
+    modificato TEXT NOT NULL,
+    eliminato TEXT
+);
+CREATE TABLE IF NOT EXISTS profili_banca (
+    uuid TEXT PRIMARY KEY,
+    nome TEXT NOT NULL,
+    configurazione TEXT NOT NULL,
+    creato TEXT NOT NULL,
+    modificato TEXT NOT NULL,
+    eliminato TEXT
+);
+"""
+
+# Categorie iniziali del Bilancio (nome, tipo, colore). L'utente può modificarle.
+CATEGORIE_PREDEFINITE: tuple[tuple[str, str, str], ...] = (
+    ("Alimentari", "uscita", "#4ADE80"),
+    ("Ristoranti e bar", "uscita", "#FB923C"),
+    ("Svago", "uscita", "#C084FC"),
+    ("Casa", "uscita", "#60A5FA"),
+    ("Bollette", "uscita", "#38BDF8"),
+    ("Trasporti", "uscita", "#FBBF24"),
+    ("Carburante", "uscita", "#F59E0B"),
+    ("Salute", "uscita", "#F87171"),
+    ("Abbonamenti", "uscita", "#A78BFA"),
+    ("Shopping", "uscita", "#F472B6"),
+    ("Viaggi", "uscita", "#2DD4BF"),
+    ("Istruzione", "uscita", "#818CF8"),
+    ("Regali", "uscita", "#FDA4AF"),
+    ("Altre uscite", "uscita", "#94A3B8"),
+    ("Stipendio", "entrata", "#22C55E"),
+    ("Altre entrate", "entrata", "#86EFAC"),
+    ("Investimenti", "neutro", "#0EA5E9"),
+    ("Giroconti", "neutro", "#64748B"),
+)
 
 
-def _prepara(conn: sqlite3.Connection) -> None:
-    """Crea le tabelle mancanti e aggiorna un database della versione precedente."""
-    # Un database v1 ha la tabella posizioni senza la colonna "valuta".
-    esistenti = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "posizioni" in esistenti:
-        colonne = {r[1] for r in conn.execute("PRAGMA table_info(posizioni)")}
-        if "valuta" not in colonne:
-            conn.execute("ALTER TABLE posizioni ADD COLUMN valuta TEXT NOT NULL DEFAULT 'EUR'")
+def nuovo_uuid() -> str:
+    return str(uuid.uuid4())
+
+
+def _colonne(conn: sqlite3.Connection, tabella: str) -> set[str]:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({tabella})")}
+
+
+def _a_v1(conn: sqlite3.Connection) -> None:
     conn.executescript(_SCHEMA)
+
+
+def _a_v2(conn: sqlite3.Connection) -> None:
+    if "valuta" not in _colonne(conn, "posizioni"):
+        conn.execute("ALTER TABLE posizioni ADD COLUMN valuta TEXT NOT NULL DEFAULT 'EUR'")
+    conn.executescript(_SCHEMA)
+    # I prezzi scaricati con la versione 1 provenivano tutti da Yahoo Finance.
+    conn.execute("INSERT OR IGNORE INTO strumenti (ticker, fonte) SELECT DISTINCT ticker, 'yahoo' FROM prezzi")
+
+
+def _a_v3(conn: sqlite3.Connection) -> None:
+    ora = adesso()
+    colonne = _colonne(conn, "posizioni")
+    for nome in ("uuid", "creato", "modificato"):
+        if nome not in colonne:
+            conn.execute(f"ALTER TABLE posizioni ADD COLUMN {nome} TEXT")
+    for (rid,) in conn.execute("SELECT id FROM posizioni WHERE uuid IS NULL").fetchall():
+        conn.execute("UPDATE posizioni SET uuid = ?, creato = ?, modificato = ? WHERE id = ?",
+                     (nuovo_uuid(), ora, ora, rid))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS posizioni_uuid ON posizioni(uuid)")
+    conn.executescript(_SCHEMA_V3)
+    if conn.execute("SELECT COUNT(*) FROM categorie").fetchone()[0] == 0:
+        for i, (nome, tipo, colore) in enumerate(CATEGORIE_PREDEFINITE):
+            conn.execute(
+                "INSERT INTO categorie (uuid, nome, tipo, colore, ordine, predefinita, creato, modificato) "
+                "VALUES (?,?,?,?,?,1,?,?)", (nuovo_uuid(), nome, tipo, colore, i, ora, ora))
+
+
+# Passaggi di aggiornamento: l'elemento i porta l'archivio dalla versione i alla i+1.
+_PASSAGGI = (_a_v1, _a_v2, _a_v3)
+assert len(_PASSAGGI) == VERSIONE_SCHEMA
+
+
+class ArchivioPiuRecente(RuntimeError):
+    """L'archivio è stato creato da una versione più recente dell'app."""
+
+
+def versione_archivio(percorso: str | Path) -> int:
+    conn = sqlite3.connect(Path(percorso))
+    try:
+        return int(conn.execute("PRAGMA user_version").fetchone()[0])
+    finally:
+        conn.close()
+
+
+def copia_archivio(sorgente: str | Path, destinazione: str | Path) -> Path:
+    """Copia coerente dell'archivio (anche mentre è in uso), con l'API di copia di SQLite."""
+    destinazione = Path(destinazione)
+    destinazione.parent.mkdir(parents=True, exist_ok=True)
+    src = sqlite3.connect(Path(sorgente))
+    dst = sqlite3.connect(destinazione)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    return destinazione
+
+
+def verifica_integrita(percorso: str | Path | None = None) -> str:
+    """'ok' se l'archivio è integro, altrimenti la descrizione del problema."""
+    p = Path(percorso) if percorso else percorso_db()
+    try:
+        conn = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
+        try:
+            righe = conn.execute("PRAGMA quick_check").fetchall()
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as e:
+        return str(e)
+    testo = "; ".join(str(r[0]) for r in righe)
+    return "ok" if testo == "ok" else testo
+
+
+def _prepara(conn: sqlite3.Connection, percorso: Path | None = None) -> None:
+    """Crea l'archivio o lo porta all'ultima versione, un passaggio alla volta."""
     versione = conn.execute("PRAGMA user_version").fetchone()[0]
-    if versione < VERSIONE_SCHEMA:
-        # I prezzi scaricati con la versione 1 provenivano tutti da Yahoo Finance.
-        conn.execute(
-            "INSERT OR IGNORE INTO strumenti (ticker, fonte) SELECT DISTINCT ticker, 'yahoo' FROM prezzi"
-        )
-        conn.execute(f"PRAGMA user_version = {VERSIONE_SCHEMA}")
+    esistenti = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if versione == 0 and "posizioni" in esistenti:
+        # archivi delle prime versioni senza numero: 1 se manca la valuta, altrimenti 2 senza numero
+        versione = 1
+    if versione > VERSIONE_SCHEMA:
+        raise ArchivioPiuRecente(
+            f"L'archivio è della versione {versione}, più recente di questa app ({VERSIONE_SCHEMA}): "
+            "aggiorna Local Finance.")
+    if versione == VERSIONE_SCHEMA:
+        return
+    if esistenti and percorso is not None:
+        conn.commit()
+        copia = percorso.with_name(f"{percorso.stem}-prima-della-v{VERSIONE_SCHEMA}-{date.today().isoformat()}"
+                                   f"{percorso.suffix or '.db'}")
+        if not copia.exists():
+            copia_archivio(percorso, copia)
+    for i in range(versione, VERSIONE_SCHEMA):
+        _PASSAGGI[i](conn)
+        conn.execute(f"PRAGMA user_version = {i + 1}")
+        conn.execute("CREATE TABLE IF NOT EXISTS registro_versioni (versione INTEGER NOT NULL, data TEXT NOT NULL, nota TEXT)")
+        conn.execute("INSERT INTO registro_versioni (versione, data, nota) VALUES (?,?,?)",
+                     (i + 1, adesso(), "creazione" if not esistenti else "aggiornamento"))
     conn.commit()
+
+
+_PRONTI: set[str] = set()
 
 
 @contextmanager
@@ -118,10 +344,11 @@ def connessione(percorso: str | Path | None = None):
     p.parent.mkdir(parents=True, exist_ok=True)
     nuovo = not p.exists()
     conn = sqlite3.connect(p, timeout=30)
+    conn.execute("PRAGMA foreign_keys = ON")
     try:
         chiave = str(p.resolve())
         if nuovo or chiave not in _PRONTI:
-            _prepara(conn)
+            _prepara(conn, None if nuovo else p)
             _PRONTI.add(chiave)
         yield conn
         conn.commit()
@@ -130,6 +357,11 @@ def connessione(percorso: str | Path | None = None):
         raise
     finally:
         conn.close()
+
+
+def dimentica_preparazione() -> None:
+    """Dopo uno spostamento o un ripristino l'archivio va ricontrollato al prossimo accesso."""
+    _PRONTI.clear()
 
 
 def adesso() -> str:
@@ -172,20 +404,27 @@ def normalizza_valuta(valuta, predefinita: str = "EUR") -> str:
 
 # --------------------------------------------------------------- posizioni
 
-def carica_posizioni(percorso=None) -> pd.DataFrame:
+def carica_posizioni(percorso=None, con_codice: bool = False) -> pd.DataFrame:
+    """Le posizioni salvate; con_codice=True aggiunge la colonna «uuid» (codice unico)."""
+    colonne = COLONNE_POSIZIONI + (["uuid"] if con_codice else [])
     with connessione(percorso) as c:
         df = pd.read_sql_query(
-            f"SELECT {', '.join(COLONNE_POSIZIONI)} FROM posizioni ORDER BY id", c
+            f"SELECT {', '.join(colonne)} FROM posizioni ORDER BY id", c
         )
     for col in ("quantita", "prezzo_carico", "prezzo_attuale", "stop_pct", "massimo"):
         df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
-    for col in ("ticker", "nome", "tipo", "valuta"):
+    for col in [c for c in ("ticker", "nome", "tipo", "valuta", "uuid") if c in df.columns]:
         df[col] = df[col].fillna("").astype(object)
     return df
 
 
 def salva_posizioni(df: pd.DataFrame, percorso=None, stop_predefinito: float = STOP_PREDEFINITO) -> int:
-    """Sostituisce l'elenco delle posizioni. Le righe senza ticker vengono scartate."""
+    """Sostituisce l'elenco delle posizioni. Le righe senza ticker vengono scartate.
+
+    Il codice unico di ogni posizione resta lo stesso: viene preso dalla colonna «uuid» se c'è,
+    altrimenti dalla posizione già salvata con lo stesso simbolo. La data di modifica cambia solo
+    per le posizioni davvero modificate.
+    """
     righe = []
     for r in df.to_dict("records"):
         ticker = normalizza_ticker(r.get("ticker"))
@@ -208,16 +447,43 @@ def salva_posizioni(df: pd.DataFrame, percorso=None, stop_predefinito: float = S
                 _num(r.get("prezzo_attuale")),
                 stop,
                 _num(r.get("massimo")),
+                _testo(r.get("uuid")),
             )
         )
+    ora = adesso()
     with connessione(percorso) as c:
+        precedenti = c.execute(
+            f"SELECT uuid, creato, modificato, {', '.join(COLONNE_POSIZIONI)} FROM posizioni ORDER BY id"
+        ).fetchall()
+        per_uuid = {p[0]: p for p in precedenti}
+        liberi_per_ticker: dict[str, list] = {}
+        for p in precedenti:
+            liberi_per_ticker.setdefault(p[3], []).append(p)
+        usati: set[str] = set()
+        finali = []
+        for riga in righe:
+            valori, codice = riga[:9], riga[9]
+            prec = per_uuid.get(codice) if codice and codice not in usati else None
+            if prec is None:
+                for cand in liberi_per_ticker.get(valori[0], []):
+                    if cand[0] not in usati and not any(cand[0] == x[0] for x in righe if x[9]):
+                        prec = cand
+                        break
+            if prec is not None:
+                codice, creato = prec[0], prec[1]
+                modificato = prec[2] if tuple(prec[3:]) == tuple(valori) else ora
+            else:
+                codice = codice if codice and codice not in usati else nuovo_uuid()
+                creato = modificato = ora
+            usati.add(codice)
+            finali.append((*valori, codice, creato, modificato))
         c.execute("DELETE FROM posizioni")
         c.executemany(
             "INSERT INTO posizioni (ticker, nome, tipo, valuta, quantita, prezzo_carico, "
-            "prezzo_attuale, stop_pct, massimo) VALUES (?,?,?,?,?,?,?,?,?)",
-            righe,
+            "prezzo_attuale, stop_pct, massimo, uuid, creato, modificato) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            finali,
         )
-    return len(righe)
+    return len(finali)
 
 
 # ---------------------------------------------------------------- strumenti
@@ -442,7 +708,8 @@ def scrivi_impostazione(chiave: str, valore, percorso=None) -> None:
 # ------------------------------------------------------------------ pulizia
 
 def svuota(tabelle=("posizioni", "prezzi", "strumenti", "serie_macro", "documenti"), percorso=None) -> None:
-    ammesse = {"posizioni", "prezzi", "strumenti", "serie_macro", "documenti", "impostazioni"}
+    ammesse = {"posizioni", "prezzi", "strumenti", "serie_macro", "documenti", "impostazioni", "simulazioni",
+               "movimenti", "abbonamenti", "regole_categorie", "profili_banca", "conti"}
     with connessione(percorso) as c:
         for t in tabelle:
             if t in ammesse:

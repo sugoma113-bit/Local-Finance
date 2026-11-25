@@ -62,3 +62,16 @@ def icona_app() -> QIcon:
 
 
 LATO_ICONA = QSize(22, 22)
+
+
+def file_icona_colorata(nome: str, colore: str) -> str:
+    """Salva l'icona già colorata in una cartella temporanea e ne restituisce il percorso (con «/»),
+    per i fogli di stile che vogliono un file (frecce dei campi numerici e delle tendine)."""
+    import tempfile
+
+    cartella = Path(tempfile.gettempdir()) / "LocalFinance-icone"
+    cartella.mkdir(parents=True, exist_ok=True)
+    file = cartella / f"{nome}-{colore.lstrip('#').lower()}.svg"
+    if not file.exists():
+        file.write_text(_svg(nome).replace("currentColor", colore), encoding="utf-8")
+    return file.as_posix()

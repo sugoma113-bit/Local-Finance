@@ -15,20 +15,29 @@ Uso personale, nessun abbonamento a pagamento.
 
 La disinstallazione (da *Impostazioni → App* di Windows) toglie il programma e **non tocca i tuoi dati**.
 
+## Dove stanno i dati
+
+- **Archivio**: `%LOCALAPPDATA%\Local Finance\Dati\archivio.db` (la cartella si cambia da *Impostazioni → Cartella dei dati*).
+- **Copie automatiche**: una a settimana, le ultime 5, nella sottocartella `copie-automatiche`.
+- **Chiavi delle fonti**: nella cassaforte delle credenziali di Windows (*Gestione credenziali*, voce «Local Finance»), mai nei file.
+- **Preferenze dell'interfaccia**: `%APPDATA%\LocalFinance\LocalFinance.ini`.
+
 ## Stato del lavoro
 
 | Tappa | Contenuto | Stato |
 |---|---|---|
 | 1 | Scheletro dell'app, temi scuri, menu, installatore | ✅ |
-| 2 | Archivio e Impostazioni (cartelle, esportazione, copia di sicurezza, chiavi) | in arrivo |
+| 2 | Archivio e Impostazioni: cartella dei dati, esportazione, copie di sicurezza (anche con password e automatiche), chiavi nella cassaforte di Windows, tema personalizzato | ✅ |
 | 3 | Fonti dati (BCE, FRED, SEC, Tiingo, Stooq…) | in arrivo |
-| 4 | Analisi | in arrivo |
+| 4 | Analisi, con grafici personalizzabili | in arrivo |
 | 5 | Motore dei segnali | in arrivo |
-| 6 | Portafoglio e Panoramica | in arrivo |
+| 6 | Portafoglio e Panoramica (con dati dimostrativi) | in arrivo |
 | 7 | Pianifica e Mercati | in arrivo |
-| 8 | Primo avvio e Aiuto | in arrivo |
-| 9 | Collaudo 1.0 | in arrivo |
-| 10 | Assistente IA locale (Ollama) | in arrivo |
+| 8 | Bilancio A: conti, movimenti, abbonamenti | in arrivo |
+| 9 | Bilancio B: importazione degli estratti conto e Piano del mese | in arrivo |
+| 10 | Primo avvio, Aiuto e aggiornamenti automatici | in arrivo |
+| 11 | Collaudo 1.0 | in arrivo |
+| 12 | Assistente IA locale (Ollama) | in arrivo |
 
 ## Per chi sviluppa
 

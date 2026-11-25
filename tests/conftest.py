@@ -5,10 +5,42 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import keyring
 import pytest
+from keyring.backend import KeyringBackend
 
 # L'interfaccia si prova senza schermo.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+class CassaforteInMemoria(KeyringBackend):
+    """Cassaforte finta per i test: le chiavi vere di Windows non vengono mai toccate."""
+    priority = 1
+
+    def __init__(self):
+        super().__init__()
+        self.dati = {}
+
+    def get_password(self, servizio, nome):
+        return self.dati.get((servizio, nome))
+
+    def set_password(self, servizio, nome, valore):
+        self.dati[(servizio, nome)] = valore
+
+    def delete_password(self, servizio, nome):
+        from keyring.errors import PasswordDeleteError
+        if (servizio, nome) not in self.dati:
+            raise PasswordDeleteError("assente")
+        del self.dati[(servizio, nome)]
+
+
+@pytest.fixture(autouse=True)
+def cassaforte(monkeypatch):
+    from localfinance.servizi import chiavi
+    c = CassaforteInMemoria()
+    keyring.set_keyring(c)
+    monkeypatch.setattr(chiavi, "_preparata", True)
+    return c
 
 
 @pytest.fixture(autouse=True)
@@ -17,6 +49,11 @@ def db_temporaneo(tmp_path, monkeypatch):
     monkeypatch.setenv("FINANZA_DB", str(tmp_path / "test.db"))
     monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1:1")  # porta chiusa
     monkeypatch.setenv("LOCALFINANCE_PREFERENZE", str(tmp_path / "preferenze.ini"))
+    # niente scritture nelle cartelle vere dell'utente
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    from finanza import db
+    db.dimentica_preparazione()
     return tmp_path / "test.db"
 
 

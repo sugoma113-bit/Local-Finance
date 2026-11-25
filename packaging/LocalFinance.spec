@@ -9,7 +9,8 @@ a = Analysis(
     [str(RADICE / "packaging" / "avvio.py")],
     pathex=[str(RADICE)],
     datas=[(str(RISORSE), "localfinance/risorse")],
-    hiddenimports=["PySide6.QtSvg"],
+    hiddenimports=["PySide6.QtSvg", "PySide6.QtNetwork", "keyring.backends.Windows", "win32ctypes.core",
+                   "openpyxl", "pyzipper"],
     excludes=["tkinter", "yfinance", "matplotlib", "PySide6.QtWebEngineCore", "PySide6.QtQml", "PySide6.QtQuick"],
     noarchive=False,
 )

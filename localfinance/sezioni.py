@@ -4,24 +4,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QButtonGroup,
-    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
-    QRadioButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from . import NOME_APP, __version__
-from .preferenze import LARGHEZZA_MENU_PREDEFINITA
 from .risorse import pixmap_icona
-from .temi import TEMI, Tema
+from .temi import Tema
 
 
 @dataclass(frozen=True)
@@ -129,80 +124,6 @@ class PaginaSegnaposto(PaginaBase):
         self._icona.setPixmap(pixmap_icona(self.sezione.icona, tema.principale, 40, self.devicePixelRatioF()))
 
 
-class PaginaImpostazioni(PaginaBase):
-    """In questa tappa: aspetto (tema) e menu laterale. Il resto arriva con la tappa 2."""
-
-    temaScelto = Signal(str)
-    menuFissoCambiato = Signal(bool)
-    ripristinaLarghezza = Signal()
-
-    def __init__(self, tema_attuale: str, menu_fisso: bool, larghezza: int):
-        super().__init__()
-        self.corpo.addWidget(_etichetta("Impostazioni", "titoloPagina"))
-
-        f, lay = _riquadro()
-        lay.addWidget(_etichetta("Aspetto", "titoloRiquadro"))
-        lay.addWidget(_etichetta("Il tema cambia subito, senza riavviare l'app.", "testoSecondario"))
-        self._gruppo = QButtonGroup(self)
-        self.scelte_tema: dict[str, QRadioButton] = {}
-        for chiave in ("B", "A"):
-            t = TEMI[chiave]
-            testo = f"{t.nome}" + ("  (predefinito)" if chiave == "B" else "")
-            rb = QRadioButton(testo)
-            rb.setObjectName(f"tema{chiave}")
-            rb.setMinimumWidth(280)  # campioni di colore allineati
-            rb.setChecked(chiave == tema_attuale)
-            self._gruppo.addButton(rb)
-            self.scelte_tema[chiave] = rb
-            riga = QHBoxLayout()
-            riga.addWidget(rb)
-            riga.addSpacing(8)
-            for colore in (t.sfondo, t.superficie, t.principale, t.verde, t.rosso, t.giallo):
-                c = QLabel()
-                c.setFixedSize(18, 18)
-                c.setStyleSheet(f"background:{colore}; border:1px solid {t.bordo}; border-radius:4px;")
-                riga.addWidget(c)
-            riga.addStretch(1)
-            lay.addLayout(riga)
-            rb.toggled.connect(lambda attivo, k=chiave: attivo and self.temaScelto.emit(k))
-        self.corpo.addWidget(f)
-
-        f, lay = _riquadro()
-        lay.addWidget(_etichetta("Menu laterale", "titoloRiquadro"))
-        self.casella_fisso = QCheckBox("Tieni il menu sempre aperto")
-        self.casella_fisso.setChecked(menu_fisso)
-        self.casella_fisso.toggled.connect(self.menuFissoCambiato.emit)
-        lay.addWidget(self.casella_fisso)
-        self.etichetta_larghezza = _etichetta("", "testoSecondario")
-        self.mostra_larghezza(larghezza)
-        lay.addWidget(self.etichetta_larghezza)
-        riga = QHBoxLayout()
-        pulsante = QPushButton("Ripristina larghezza")
-        pulsante.clicked.connect(self.ripristinaLarghezza.emit)
-        riga.addWidget(pulsante)
-        riga.addStretch(1)
-        lay.addLayout(riga)
-        self.corpo.addWidget(f)
-
-        f, lay = _riquadro()
-        lay.addWidget(_etichetta("In arrivo con la tappa 2", "titoloRiquadro"))
-        lay.addWidget(_etichetta(
-            "Cartella dei dati, chiavi delle fonti, stop-loss predefinito, rischio per operazione, "
-            "esportazione (Excel o CSV) e copia di sicurezza.", "testoSecondario"))
-        self.corpo.addWidget(f)
-        self.corpo.addStretch(1)
-
-    def mostra_larghezza(self, larghezza: int) -> None:
-        self.etichetta_larghezza.setText(
-            f"Larghezza del menu: {larghezza} px. Si regola trascinando il bordo destro del menu aperto; "
-            f"doppio clic sul bordo per tornare a {LARGHEZZA_MENU_PREDEFINITA} px.")
-
-    def segna_tema(self, chiave: str) -> None:
-        rb = self.scelte_tema.get(chiave)
-        if rb and not rb.isChecked():
-            rb.setChecked(True)
-
-
 class PaginaAiuto(PaginaBase):
     """Versione e crediti; il glossario arriva con la tappa 8."""
 
@@ -227,7 +148,9 @@ class PaginaAiuto(PaginaBase):
         crediti = QLabel(
             "Icone: Tabler Icons, licenza MIT (tabler.io/icons)<br>"
             "Interfaccia: Qt for Python (PySide6), licenza LGPL v3<br>"
-            "Installatore: Inno Setup (jrsoftware.org)")
+            "Installatore: Inno Setup (jrsoftware.org)<br>"
+            "Excel: openpyxl (licenza MIT) · Cassaforte delle chiavi: keyring (licenza MIT) · "
+            "Copie con password: pyzipper (licenza MIT)")
         crediti.setObjectName("testoSecondario")
         crediti.setTextFormat(Qt.TextFormat.RichText)
         crediti.setWordWrap(True)

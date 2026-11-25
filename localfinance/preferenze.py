@@ -1,17 +1,28 @@
-"""Preferenze dell'interfaccia (tema, menu, finestra), ricordate tra un avvio e l'altro.
+"""Preferenze dell'interfaccia (aspetto, menu, finestra, cartelle), ricordate tra un avvio e l'altro.
 
 Sono salvate in un piccolo file INI nella cartella dell'utente (su Windows in %APPDATA%).
-I dati finanziari non stanno qui: hanno un archivio a parte (tappa 2).
+I dati finanziari non stanno qui: sono nell'archivio, nella cartella dei dati.
 """
 
 from __future__ import annotations
 
 import os
+from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QSettings
 
 from . import ORGANIZZAZIONE
-from .temi import TEMA_PREDEFINITO, TEMI
+from .temi import (
+    CHIAVI_TEMA,
+    COLORE_PREDEFINITO,
+    SCALE_TESTO,
+    SFONDI,
+    SFONDO_PREDEFINITO,
+    TEMA_PREDEFINITO,
+    TESTO_PREDEFINITO,
+    valido,
+)
 
 LARGHEZZA_MENU_MIN = 180
 LARGHEZZA_MENU_MAX = 360
@@ -44,11 +55,107 @@ class Preferenze:
     @property
     def tema(self) -> str:
         valore = str(self._s.value("aspetto/tema", TEMA_PREDEFINITO))
-        return valore if valore in TEMI else TEMA_PREDEFINITO
+        return valore if valore in CHIAVI_TEMA else TEMA_PREDEFINITO
 
     @tema.setter
     def tema(self, chiave: str) -> None:
-        self._s.setValue("aspetto/tema", chiave if chiave in TEMI else TEMA_PREDEFINITO)
+        self._s.setValue("aspetto/tema", chiave if chiave in CHIAVI_TEMA else TEMA_PREDEFINITO)
+
+    @property
+    def colore_personalizzato(self) -> str:
+        v = str(self._s.value("aspetto/colore", COLORE_PREDEFINITO))
+        return v.upper() if valido(v) else COLORE_PREDEFINITO
+
+    @colore_personalizzato.setter
+    def colore_personalizzato(self, v: str) -> None:
+        self._s.setValue("aspetto/colore", v.upper() if valido(v) else COLORE_PREDEFINITO)
+
+    @property
+    def sfondo_personalizzato(self) -> str:
+        v = str(self._s.value("aspetto/sfondo", SFONDO_PREDEFINITO))
+        return v if v in SFONDI else SFONDO_PREDEFINITO
+
+    @sfondo_personalizzato.setter
+    def sfondo_personalizzato(self, v: str) -> None:
+        self._s.setValue("aspetto/sfondo", v if v in SFONDI else SFONDO_PREDEFINITO)
+
+    @property
+    def daltonici(self) -> bool:
+        return self._bool("aspetto/daltonici", False)
+
+    @daltonici.setter
+    def daltonici(self, v: bool) -> None:
+        self._s.setValue("aspetto/daltonici", "true" if v else "false")
+
+    @property
+    def dimensione_testo(self) -> str:
+        v = str(self._s.value("aspetto/testo", TESTO_PREDEFINITO))
+        return v if v in SCALE_TESTO else TESTO_PREDEFINITO
+
+    @dimensione_testo.setter
+    def dimensione_testo(self, v: str) -> None:
+        self._s.setValue("aspetto/testo", v if v in SCALE_TESTO else TESTO_PREDEFINITO)
+
+    def ripristina_aspetto(self) -> None:
+        for k in ("tema", "colore", "sfondo", "daltonici", "testo"):
+            self._s.remove(f"aspetto/{k}")
+
+    # cartelle
+    def _percorso(self, chiave: str) -> Path | None:
+        v = self._s.value(chiave)
+        return Path(str(v)) if v not in (None, "") else None
+
+    @property
+    def cartella_dati(self) -> Path | None:
+        return self._percorso("dati/cartella")
+
+    @cartella_dati.setter
+    def cartella_dati(self, v) -> None:
+        self._s.setValue("dati/cartella", str(v) if v else "")
+
+    @property
+    def cartella_esportazioni(self) -> Path | None:
+        """Cartella fissa per esportazioni e copie: se c'è, si salva lì senza chiedere."""
+        return self._percorso("esportazioni/predefinita")
+
+    @cartella_esportazioni.setter
+    def cartella_esportazioni(self, v) -> None:
+        self._s.setValue("esportazioni/predefinita", str(v) if v else "")
+
+    @property
+    def ultima_cartella(self) -> Path | None:
+        return self._percorso("esportazioni/ultima")
+
+    @ultima_cartella.setter
+    def ultima_cartella(self, v) -> None:
+        self._s.setValue("esportazioni/ultima", str(v) if v else "")
+
+    # copie automatiche
+    @property
+    def copie_automatiche(self) -> bool:
+        return self._bool("copie/automatiche", True)
+
+    @copie_automatiche.setter
+    def copie_automatiche(self, v: bool) -> None:
+        self._s.setValue("copie/automatiche", "true" if v else "false")
+
+    @property
+    def ultima_copia_automatica(self) -> datetime | None:
+        v = self._s.value("copie/ultima")
+        try:
+            return datetime.fromisoformat(str(v)) if v else None
+        except ValueError:
+            return None
+
+    @ultima_copia_automatica.setter
+    def ultima_copia_automatica(self, v: datetime | None) -> None:
+        self._s.setValue("copie/ultima", v.isoformat(timespec="seconds") if v else "")
+
+    def _bool(self, chiave: str, predefinito: bool) -> bool:
+        v = self._s.value(chiave)
+        if v is None or v == "":
+            return predefinito
+        return str(v).lower() in ("true", "1")
 
     # menu
     @property
@@ -86,4 +193,5 @@ class Preferenze:
         self._s.setValue("finestra/geometria", valore)
 
     def salva(self) -> None:
+        """Scrive su disco e rilegge eventuali modifiche fatte da fuori (per esempio un ripristino)."""
         self._s.sync()

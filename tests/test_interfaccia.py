@@ -23,7 +23,7 @@ from localfinance.temi import TEMI, foglio_di_stile, tema
 
 @pytest.fixture()
 def finestra(qtbot):
-    f = FinestraPrincipale(controllo_connessione=False)
+    f = FinestraPrincipale(controllo_connessione=False, copie_automatiche=False)
     qtbot.addWidget(f)
     f.resize(1280, 800)
     f.show()
@@ -33,7 +33,7 @@ def finestra(qtbot):
 
 
 def nuova_finestra(qtbot):
-    f = FinestraPrincipale(controllo_connessione=False)
+    f = FinestraPrincipale(controllo_connessione=False, copie_automatiche=False)
     qtbot.addWidget(f)
     f.show()
     return f
@@ -42,7 +42,8 @@ def nuova_finestra(qtbot):
 # ---------------------------------------------------------------- risorse e temi
 
 def test_ogni_icona_esiste_e_si_disegna(qapp):
-    nomi = {s.icona for s in SEZIONI} | {"menu-2", "pin", "pinned", "refresh", "wifi", "wifi-off"}
+    nomi = {s.icona for s in SEZIONI} | {"menu-2", "pin", "pinned", "refresh", "wifi", "wifi-off",
+                                         "chevron-up", "chevron-down"}
     for nome in nomi:
         assert risorse.percorso("icone", f"{nome}.svg").exists(), nome
         assert not risorse.pixmap_icona(nome, "#60A5FA", 22).isNull(), nome
@@ -51,7 +52,7 @@ def test_ogni_icona_esiste_e_si_disegna(qapp):
 
 
 def test_temi_completi_e_ripiego_sul_predefinito():
-    assert set(TEMI) == {"A", "B"}
+    assert set(TEMI) == {"A", "B"}  # il personalizzato si costruisce a parte
     assert tema("X").chiave == "B" and tema(None).chiave == "B"
     for t in TEMI.values():
         qss = foglio_di_stile(t)
@@ -254,7 +255,7 @@ def test_geometria_della_finestra_salvata_e_riletta(finestra, qtbot):
 # ------------------------------------------------------------- prova di avvio
 
 def test_prova_di_avvio_salva_le_schermate(qtbot, tmp_path):
-    f = FinestraPrincipale(Preferenze(str(tmp_path / "pp.ini")), controllo_connessione=False)
+    f = FinestraPrincipale(Preferenze(str(tmp_path / "pp.ini")), controllo_connessione=False, copie_automatiche=False)
     qtbot.addWidget(f)
     f.resize(1280, 800)
     f.show()
@@ -262,7 +263,8 @@ def test_prova_di_avvio_salva_le_schermate(qtbot, tmp_path):
     prova_avvio(f, cartella)
     qtbot.waitUntil(lambda: (cartella / "esito.txt").exists(), timeout=20000)
     assert (cartella / "esito.txt").read_text().startswith("OK")
-    attese = {f"{t}_{s.chiave}.png" for t in "AB" for s in SEZIONI} | {
-        f"{t}_menu_{m}.png" for t in "AB" for m in ("aperto", "fisso")}
+    attese = {f"{t}_{s.chiave}.png" for t in "ABP" for s in SEZIONI} | {
+        f"{t}_menu_{m}.png" for t in "ABP" for m in ("aperto", "fisso")} | {
+        f"{t}_impostazioni_intera.png" for t in "ABP"} | {"B_impostazioni_testo_grande_daltonici.png"}
     assert attese <= {p.name for p in cartella.iterdir()}
     assert all(Path(cartella / n).stat().st_size > 5000 for n in attese)

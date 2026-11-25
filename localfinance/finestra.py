@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import datetime
+
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QCloseEvent, QColor, QFont, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -16,13 +19,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from finanza import db
+
 from . import NOME_APP, __version__
 from .connessione import ControlloConnessione
+from .dialoghi import Dialoghi
+from .impostazioni import PaginaImpostazioni
 from .menu import LARGHEZZA_STRISCIA, MenuCompleto, StrisciaIcone
 from .preferenze import Preferenze
-from .risorse import icona, icona_app
-from .sezioni import SEZIONI, PaginaAiuto, PaginaImpostazioni, PaginaSegnaposto, sezione
-from .temi import Tema, foglio_di_stile, tema
+from .risorse import file_icona_colorata, icona, icona_app
+from .servizi import copie as srv_copie
+from .sezioni import SEZIONI, PaginaAiuto, PaginaSegnaposto, sezione
+from .temi import CHIAVE_PERSONALIZZATO, SCALE_TESTO, Tema, con_daltonici, foglio_di_stile, tema, tema_personalizzato
+
+log = logging.getLogger(__name__)
+DIMENSIONE_TESTO_BASE = 10
 
 
 class Avviso(QLabel):
@@ -106,9 +117,12 @@ class BarraSuperiore(QFrame):
 
 
 class FinestraPrincipale(QMainWindow):
-    def __init__(self, preferenze: Preferenze | None = None, controllo_connessione: bool = True):
+    def __init__(self, preferenze: Preferenze | None = None, controllo_connessione: bool = True,
+                 dialoghi: Dialoghi | None = None, copie_automatiche: bool = True):
         super().__init__()
         self.preferenze = preferenze or Preferenze()
+        self.dialoghi = dialoghi or Dialoghi(self.preferenze)
+        self._copie_automatiche = copie_automatiche
         self.setWindowTitle(NOME_APP)
         self.setWindowIcon(icona_app())
         self.setMinimumSize(980, 640)
@@ -141,10 +155,11 @@ class FinestraPrincipale(QMainWindow):
         self.pagina: dict[str, QWidget] = {}
         for s in SEZIONI:
             if s.chiave == "impostazioni":
-                p = PaginaImpostazioni(self.preferenze.tema, self.preferenze.menu_fisso, self.preferenze.larghezza_menu)
-                p.temaScelto.connect(self.imposta_tema)
+                p = PaginaImpostazioni(self.preferenze, self.dialoghi)
+                p.aspettoCambiato.connect(self.applica_aspetto)
                 p.menuFissoCambiato.connect(self.imposta_menu_fisso)
                 p.ripristinaLarghezza.connect(self.ripristina_larghezza_menu)
+                p.preferenzeRipristinate.connect(self._dopo_ripristino)
                 self.pagina_impostazioni = p
             elif s.chiave == "aiuto":
                 p = PaginaAiuto()
@@ -154,6 +169,7 @@ class FinestraPrincipale(QMainWindow):
             self.pagine.addWidget(p)
 
         self.avviso = Avviso(centrale)
+        self.pagina_impostazioni.avviso.connect(self.avviso.mostra)
 
         # collegamenti
         self.striscia.sezioneScelta.connect(self.vai_a)
@@ -169,7 +185,7 @@ class FinestraPrincipale(QMainWindow):
 
         self._menu_fisso = False
         self._chiave_tema = self.preferenze.tema
-        self.imposta_tema(self._chiave_tema, salva=False)
+        self.applica_aspetto()
         geometria = self.preferenze.geometria
         if geometria is not None:
             self.restoreGeometry(geometria)
@@ -289,19 +305,69 @@ class FinestraPrincipale(QMainWindow):
     def tema_corrente(self) -> str:
         return self._chiave_tema
 
-    def imposta_tema(self, chiave: str, salva: bool = True) -> None:
-        t = tema(chiave)
+    def tema_attivo(self, chiave: str | None = None) -> Tema:
+        """Il tema con tutte le scelte dell'utente (colori personalizzati, daltonici)."""
+        p = self.preferenze
+        chiave = chiave or p.tema
+        t = (tema_personalizzato(p.colore_personalizzato, p.sfondo_personalizzato)
+             if chiave == CHIAVE_PERSONALIZZATO else tema(chiave))
+        return con_daltonici(t) if p.daltonici else t
+
+    def applica_aspetto(self, chiave: str | None = None) -> None:
+        """Applica a tutta l'app il tema (quello salvato, o «chiave» solo per questa volta)."""
+        t = self.tema_attivo(chiave)
+        scala = SCALE_TESTO.get(self.preferenze.dimensione_testo, 1.0)
         self._chiave_tema = t.chiave
+        self._tema = t
         app = QApplication.instance()
-        app.setStyleSheet(foglio_di_stile(t))
+        font = QFont(app.font())
+        font.setPointSizeF(DIMENSIONE_TESTO_BASE * scala)
+        app.setFont(font)
+        tavolozza = app.palette()
+        tavolozza.setColor(QPalette.ColorRole.Link, QColor(t.principale))
+        tavolozza.setColor(QPalette.ColorRole.LinkVisited, QColor(t.principale))
+        app.setPalette(tavolozza)
+        app.setStyleSheet(foglio_di_stile(t, scala, file_icona_colorata("chevron-up", t.testo_secondario),
+                                          file_icona_colorata("chevron-down", t.testo_secondario)))
         self.striscia.applica_tema(t)
         self.menu.applica_tema(t)
         self.barra.applica_tema(t)
         for p in self.pagina.values():
             p.applica_tema(t)
-        self.pagina_impostazioni.segna_tema(t.chiave)
+
+    def imposta_tema(self, chiave: str, salva: bool = True) -> None:
         if salva:
-            self.preferenze.tema = t.chiave
+            self.preferenze.tema = chiave
+            self.applica_aspetto()
+        else:
+            self.applica_aspetto(chiave)
+        self.pagina_impostazioni._aggiorna_aspetto()
+
+    def _dopo_ripristino(self) -> None:
+        self.applica_aspetto()
+        self.imposta_menu_fisso(self.preferenze.menu_fisso, salva=False)
+        self.menu.imposta_larghezza(self.preferenze.larghezza_menu)
+        self.pagina_impostazioni.aggiorna_tutto()
+
+    def mostra_in_primo_piano(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def copia_automatica(self) -> None:
+        """Alla chiusura: copia settimanale, se attiva. Un errore non blocca la chiusura."""
+        if not (self._copie_automatiche and self.preferenze.copie_automatiche):
+            return
+        try:
+            fatta = srv_copie.copia_automatica_se_serve(
+                db.percorso_db(), self.preferenze.ultima_copia_automatica, self.preferenze.file)
+            if fatta:
+                self.preferenze.ultima_copia_automatica = datetime.now()
+                log.info("Copia automatica: %s", fatta)
+        except Exception:
+            log.exception("Copia automatica non riuscita")
 
     # ----------------------------------------------------------------- eventi
     def resizeEvent(self, evento) -> None:
@@ -314,6 +380,7 @@ class FinestraPrincipale(QMainWindow):
         self.connessione.ferma()
         QApplication.instance().removeEventFilter(self)
         self.preferenze.geometria = self.saveGeometry()
+        self.copia_automatica()
         self.preferenze.salva()
         super().closeEvent(evento)
 
