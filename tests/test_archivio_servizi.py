@@ -220,7 +220,7 @@ def test_esporta_excel_leggibile_e_senza_chiavi(tmp_path):
     conteggi = esporta.esporta_excel(dest)
     assert conteggi["Posizioni"] == 1 and conteggi["Movimenti"] == 1
     fogli = pd.read_excel(dest, sheet_name=None)
-    assert list(fogli)[:3] == ["Leggimi", "Posizioni", "Strumenti"]
+    assert list(fogli)[:4] == ["Leggimi", "Posizioni", "Operazioni", "Strumenti"]
     assert {"Conti", "Movimenti", "Abbonamenti", "Categorie", "Simulazioni"} <= set(fogli)
     mov = fogli["Movimenti"]
     assert mov.loc[0, "Importo"] == pytest.approx(-12.5) and mov.loc[0, "Conto"] == "Revolut"

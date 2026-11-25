@@ -19,7 +19,7 @@ IMPOSTAZIONE_ULTIMO = "ultimo_aggiornamento"
 def aggiorna_tutto(percorso=None, avanzamento=None, annullato=None, oggi: date | None = None) -> dict:
     """Strumenti (con riserve e verifica incrociata) e poi indicatori macro e cambi."""
     strumenti = db.carica_strumenti(percorso)
-    n_strumenti = int((strumenti["fonte"] != "csv").sum()) if len(strumenti) else 0
+    n_strumenti = int((~strumenti["fonte"].isin(["csv", "demo"])).sum()) if len(strumenti) else 0
     totale = n_strumenti + 1
 
     def passo_strumento(i, n, ticker):

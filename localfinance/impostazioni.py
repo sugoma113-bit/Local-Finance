@@ -97,6 +97,7 @@ class PaginaImpostazioni(PaginaBase):
     preferenzeRipristinate = Signal()
     fontiCambiate = Signal()
     segnaliCambiati = Signal()
+    archivioCambiato = Signal()  # dati ripristinati, importati o spostati: le pagine si ricaricano
     avviso = Signal(str)
 
     def __init__(self, preferenze: Preferenze, dialoghi: Dialoghi | None = None):
@@ -392,6 +393,7 @@ class PaginaImpostazioni(PaginaBase):
         os.environ["FINANZA_DB"] = str(Path(nuova) / nome_archivio)
         db.dimentica_preparazione()
         self._aggiorna_cartella()
+        self.archivioCambiato.emit()
         self.avviso.emit("Dati spostati nella nuova cartella.")
 
     # ============================================================== esporta
@@ -400,7 +402,7 @@ class PaginaImpostazioni(PaginaBase):
         lay.addWidget(_etichetta("Esporta i dati", "titoloRiquadro"))
         lay.addWidget(_etichetta(
             "Per leggere o rielaborare i tuoi dati in Excel, LibreOffice o Google Fogli. Un foglio (o un file) "
-            "per argomento: posizioni, strumenti, prezzi, simulazioni, conti, movimenti, abbonamenti. "
+            "per argomento: posizioni, operazioni, strumenti, prezzi, simulazioni, conti, movimenti, abbonamenti. "
             "Le chiavi delle fonti non vengono mai esportate.", "testoSecondario"))
         self.pulsante_excel = QPushButton("Esporta in Excel…")
         self.pulsante_excel.clicked.connect(lambda: self.esporta("excel"))
@@ -534,7 +536,7 @@ class PaginaImpostazioni(PaginaBase):
             return False
         c = scheda.conteggi
         riepilogo = (f"Copia del {scheda.creata_leggibile} (Local Finance {scheda.versione_app}).\n\n"
-                     f"Contiene: {c.get('posizioni', 0)} posizioni, {c.get('strumenti', 0)} strumenti, "
+                     f"Contiene: {c.get('posizioni', 0)} posizioni, {c.get('operazioni', 0)} operazioni, {c.get('strumenti', 0)} strumenti, "
                      f"{c.get('prezzi', 0)} prezzi, {c.get('conti', 0)} conti, {c.get('movimenti', 0)} movimenti, "
                      f"{c.get('abbonamenti', 0)} abbonamenti.\n\n"
                      "I dati attuali verranno sostituiti; prima ne salvo una copia nella cartella dei dati.")
@@ -550,6 +552,7 @@ class PaginaImpostazioni(PaginaBase):
             return False
         self.aggiorna_tutto()
         self.preferenzeRipristinate.emit()
+        self.archivioCambiato.emit()
         extra = f"\n\nI dati di prima sono salvati in:\n{salvataggio}" if salvataggio else ""
         self.dialoghi.informa(self, "Ripristino completato", "Dati ripristinati e verificati." + extra)
         return True
@@ -856,7 +859,10 @@ class PaginaImpostazioni(PaginaBase):
             self, "Importazione completata",
             f"Aggiunti: {esito['posizioni']} posizioni, {esito['strumenti']} strumenti, {esito['prezzi']} prezzi, "
             f"{esito['serie_macro']} valori macro, {esito['chiavi']} chiavi.")
+        from finanza import operazioni
+        operazioni.sincronizza()
         self.aggiorna_tutto()
+        self.archivioCambiato.emit()
         return esito
 
     # ================================================================ comune

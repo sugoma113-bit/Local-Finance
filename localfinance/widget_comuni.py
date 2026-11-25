@@ -1,0 +1,227 @@
+"""Componenti usati da più pagine: selettore del periodo, barre della ripartizione, numeri grandi."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from PySide6.QtCore import QDate, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QDateEdit,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QWidget,
+)
+
+from finanza import grafici as calcoli
+
+from .sezioni import _etichetta, _riquadro
+from .temi import TEMI, Tema
+
+
+def euro(x, decimali: int = 2, segno: bool = False) -> str:
+    if x is None or x != x:
+        return "—"
+    testo = f"{x:+,.{decimali}f}" if segno else f"{x:,.{decimali}f}"
+    return testo.replace(",", "X").replace(".", ",").replace("X", ".") + " €"
+
+
+def pct(x, segno: bool = True, decimali: int = 1) -> str:
+    if x is None or x != x:
+        return "—"
+    return (f"{x * 100:+.{decimali}f}%" if segno else f"{x * 100:.{decimali}f}%").replace(".", ",")
+
+
+def quantita(x) -> str:
+    if x is None or x != x:
+        return "—"
+    testo = f"{x:,.6f}".rstrip("0").rstrip(".")
+    return testo.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def prezzo(x) -> str:
+    if x is None or x != x:
+        return "—"
+    decimali = 2 if abs(x) >= 1 else 4
+    return f"{x:,.{decimali}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def senza_scorrimento_laterale(tabella, colonna_elastica: int = 0) -> None:
+    """La tabella si adatta alla larghezza: la colonna indicata si accorcia (con «…») invece di far
+    comparire la barra di scorrimento orizzontale."""
+    from PySide6.QtWidgets import QHeaderView
+
+    h = tabella.horizontalHeader()
+    h.setStretchLastSection(False)
+    h.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    h.setSectionResizeMode(colonna_elastica, QHeaderView.ResizeMode.Stretch)
+    h.setMinimumSectionSize(60)
+    tabella.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    tabella.setTextElideMode(Qt.TextElideMode.ElideRight)
+
+
+def riquadro_numero(titolo: str) -> tuple[QFrame, QLabel, QLabel]:
+    f, lay = _riquadro()
+    lay.setSpacing(2)
+    lay.addWidget(_etichetta(titolo, "testoSecondario"))
+    valore = QLabel("—")
+    valore.setObjectName("numeroGrande")
+    lay.addWidget(valore)
+    sotto = _etichetta("", "testoSecondario")
+    lay.addWidget(sotto)
+    return f, valore, sotto
+
+
+def colora(etichetta: QLabel, x, tema: Tema) -> None:
+    """Verde se positivo, rosso se negativo, colore normale se zero o mancante."""
+    if x is None or x != x or abs(x) < 1e-12:
+        etichetta.setStyleSheet("")
+    else:
+        etichetta.setStyleSheet(f"color: {tema.verde if x > 0 else tema.rosso};")
+
+
+class SelettorePeriodo(QWidget):
+    """Pulsanti 1G…Max più le date «dal/al»; emette periodoCambiato(inizio, fine)."""
+
+    periodoCambiato = Signal(object, object)
+
+    def __init__(self, predefinito: str = "1A", parent=None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        self._gruppo = QButtonGroup(self)
+        self._gruppo.setExclusive(True)
+        self.pulsanti: dict[str, QPushButton] = {}
+        for p in calcoli.PERIODI_RAPIDI:
+            b = QPushButton(p.etichetta)
+            b.setCheckable(True)
+            b.setToolTip(p.spiegazione)
+            b.setObjectName("pulsantePeriodo")
+            b.clicked.connect(lambda _=False, k=p.chiave: self.scegli(k))
+            self._gruppo.addButton(b)
+            self.pulsanti[p.chiave] = b
+            lay.addWidget(b)
+        lay.addSpacing(12)
+        self.dal, self.al = QDateEdit(), QDateEdit()
+        for campo in (self.dal, self.al):
+            campo.setCalendarPopup(True)
+            campo.setDisplayFormat("dd/MM/yyyy")
+            campo.dateChanged.connect(self._date_cambiate)
+        lay.addWidget(QLabel("dal"))
+        lay.addWidget(self.dal)
+        lay.addWidget(QLabel("al"))
+        lay.addWidget(self.al)
+        lay.addStretch(1)
+        self.chiave: str | None = predefinito
+        self.primo: date | None = None
+        self.ultimo: date | None = None
+        self.inizio: date | None = None
+        self.fine: date | None = None
+        self._muto = False
+
+    def imposta_limiti(self, primo: date | None, ultimo: date | None) -> None:
+        """Nuovi dati: riapplica il periodo rapido scelto (o tiene le date se erano libere)."""
+        self.primo, self.ultimo = primo, ultimo
+        if primo is None or ultimo is None:
+            self.inizio = self.fine = None
+            return
+        self._muto = True
+        for campo in (self.dal, self.al):
+            campo.setDateRange(QDate(primo.year, primo.month, primo.day), QDate(ultimo.year, ultimo.month, ultimo.day))
+        self._muto = False
+        if self.chiave or self.inizio is None:
+            self.scegli(self.chiave or "MAX", emetti=False)
+        else:
+            self.inizio = max(self.inizio, primo)
+            self.fine = min(max(self.fine, self.inizio), ultimo)
+            self._mostra()
+
+    def scegli(self, chiave: str, emetti: bool = True) -> None:
+        self.chiave = chiave
+        if self.primo is None:
+            return
+        self.inizio, self.fine = calcoli.intervallo(chiave, self.primo, self.ultimo)
+        self.inizio = max(self.inizio, self.primo)
+        self._mostra()
+        if emetti:
+            self.periodoCambiato.emit(self.inizio, self.fine)
+
+    def _mostra(self) -> None:
+        self._muto = True
+        self.dal.setDate(QDate(self.inizio.year, self.inizio.month, self.inizio.day))
+        self.al.setDate(QDate(self.fine.year, self.fine.month, self.fine.day))
+        self._muto = False
+        for k, b in self.pulsanti.items():
+            b.setChecked(k == self.chiave)
+        if self.chiave is None:
+            self._gruppo.setExclusive(False)
+            for b in self.pulsanti.values():
+                b.setChecked(False)
+            self._gruppo.setExclusive(True)
+
+    def _date_cambiate(self, *_):
+        if self._muto or self.primo is None:
+            return
+        inizio, fine = self.dal.date().toPython(), self.al.date().toPython()
+        if inizio > fine:
+            inizio, fine = fine, inizio
+        self.chiave = None
+        self.inizio, self.fine = inizio, fine
+        self._mostra()
+        self.periodoCambiato.emit(self.inizio, self.fine)
+
+
+class BarreRipartizione(QWidget):
+    """Barre orizzontali con etichetta, percentuale e valore in euro."""
+
+    ALTEZZA_RIGA = 30
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._righe: list[tuple[str, float, float]] = []
+        self._tema: Tema = TEMI["B"]
+        self.setMinimumHeight(self.ALTEZZA_RIGA)
+
+    def applica_tema(self, t: Tema) -> None:
+        self._tema = t
+        self.update()
+
+    def imposta(self, righe: list[tuple[str, float, float]]) -> None:
+        """righe: (etichetta, peso 0–1, valore in euro)."""
+        self._righe = righe
+        self.setFixedHeight(max(1, len(righe)) * self.ALTEZZA_RIGA + 4)
+        self.update()
+
+    def paintEvent(self, _evento) -> None:
+        t = self._tema
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        larghezza = self.width()
+        colonna_testo = min(240, int(larghezza * 0.32))
+        colonna_numeri = 170
+        area = max(40, larghezza - colonna_testo - colonna_numeri - 16)
+        colori = [t.principale, t.giallo, "#C084FC", "#F472B6", t.verde, "#FB923C", "#38BDF8", t.rosso]
+        f = QFont(self.font())
+        p.setFont(f)
+        for i, (etichetta, peso, valore) in enumerate(self._righe):
+            y = i * self.ALTEZZA_RIGA + 2
+            p.setPen(QColor(t.testo))
+            metrica = p.fontMetrics()
+            testo = metrica.elidedText(etichetta, Qt.TextElideMode.ElideRight, colonna_testo - 8)
+            p.drawText(QRectF(0, y, colonna_testo, self.ALTEZZA_RIGA - 4),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, testo)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(t.bordo))
+            p.drawRoundedRect(QRectF(colonna_testo, y + 8, area, self.ALTEZZA_RIGA - 20), 4, 4)
+            p.setBrush(QColor(colori[i % len(colori)]))
+            p.drawRoundedRect(QRectF(colonna_testo, y + 8, max(3.0, area * max(0.0, min(1.0, peso))),
+                                     self.ALTEZZA_RIGA - 20), 4, 4)
+            p.setPen(QColor(t.testo_secondario))
+            p.drawText(QRectF(colonna_testo + area + 12, y, colonna_numeri, self.ALTEZZA_RIGA - 4),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       f"{pct(peso, segno=False)}  ·  {euro(valore, 0)}")
+        p.end()

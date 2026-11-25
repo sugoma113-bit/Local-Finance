@@ -302,4 +302,10 @@ QPushButton#pulsantePeriodo:checked {{ background: {t.principale}; color: {t.su_
 QDateEdit {{ background: {t.sfondo}; border: 1px solid {t.bordo}; border-radius: 6px; padding: 4px 6px; }}
 QCalendarWidget QWidget {{ background: {t.superficie}; color: {t.testo}; }}
 QCalendarWidget QAbstractItemView:enabled {{ selection-background-color: {t.principale}; selection-color: {t.su_principale}; }}
+#bandaDemo {{ background: {con_trasparenza(t.giallo, 0.12)}; border: 1px solid {con_trasparenza(t.giallo, 0.6)}; border-radius: 10px; }}
+#etichettaDemo {{ background: {t.giallo}; color: #1A1A1A; border-radius: 8px; padding: 2px 10px; font-weight: 700; }}
+#avvisoRosso, #avvisoGiallo, #avvisoBlu {{ background: {t.sfondo}; border: 1px solid {t.bordo}; border-radius: 8px; }}
+#avvisoRosso {{ border-left: 4px solid {t.rosso}; }}
+#avvisoGiallo {{ border-left: 4px solid {t.giallo}; }}
+#avvisoBlu {{ border-left: 4px solid {t.principale}; }}
 {frecce}"""

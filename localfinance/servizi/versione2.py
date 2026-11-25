@@ -62,6 +62,7 @@ def importa(file_v2: str | Path, percorso=None) -> dict[str, int]:
                       AND NOT EXISTS (SELECT 1 FROM main.posizioni m WHERE m.uuid = p.uuid)
                     ORDER BY p.id""")
                 esito["posizioni"] = c.total_changes - prima
+                db.converti_posizioni_senza_operazioni(c)  # le posizioni importate diventano operazioni «iniziali»
                 for tabella, colonne in (("strumenti", "ticker, nome, valuta, fonte, tipo, aggiornato"),
                                          ("prezzi", "ticker, data, chiusura"),
                                          ("serie_macro", "codice, data, valore"),

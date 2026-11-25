@@ -1,0 +1,115 @@
+"""Panoramica: gli avvisi da guardare oggi, in ordine di importanza, e i titoli migliori e peggiori."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+from . import segnali as motore_segnali
+from .operazioni import Valutazione
+
+MASSIMO_AVVISI = 3
+GIORNI_VECCHI = 5  # prezzi più vecchi di così (giorni di borsa) vanno aggiornati
+
+# priorità: più è bassa, più l'avviso è importante
+_PRIORITA = {"stop": 0, "pac": 1, "vicino": 2, "segnale": 3, "vecchi": 4, "senza_prezzi": 5, "cambio": 6, "demo": 7}
+
+
+def _nome(r) -> str:
+    return f"{r['nome']} ({r['ticker']})" if r.get("nome") else r["ticker"]
+
+
+def _e(x: float) -> str:
+    return f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dict]] | None = None) -> list[dict]:
+    """Elenco ordinato di avvisi: tipo, livello (rosso, giallo, blu), testo, ticker (o None).
+
+    «segnali» = segnali comparsi di recente per titolo; se manca si calcolano (senza casi incrociati,
+    servono solo i nomi)."""
+    oggi = oggi or date.today()
+    esito: list[dict] = []
+    pos = v.posizioni
+    for r in pos.to_dict("records"):
+        if r["codice_stop"] == "stop":
+            esito.append({"tipo": "stop", "livello": "rosso", "ticker": r["ticker"],
+                          "testo": f"{_nome(r)} è sotto lo stop: prezzo {_e(r['prezzo'])}, stop a "
+                                   f"{_e(r['livello_stop'])}. Decidi se vendere: l'app non esegue ordini."})
+        elif r["codice_stop"] == "avviso":
+            esito.append({"tipo": "pac", "livello": "giallo", "ticker": r["ticker"],
+                          "testo": f"{_nome(r)} (piano di accumulo) è sotto la soglia di controllo del "
+                                   f"{r['stop_pct']:.0f}%: nessuno stop automatico, solo da tenere d'occhio."})
+        elif r["codice_stop"] == "vicino":
+            sopra = f"{r['scarto_stop'] * 100:.1f}".replace(".", ",")
+            esito.append({"tipo": "vicino", "livello": "giallo", "ticker": r["ticker"],
+                          "testo": f"{_nome(r)} è vicino allo stop: {_e(r['prezzo'])}, stop a "
+                                   f"{_e(r['livello_stop'])} ({sopra}% sopra)."})
+    if segnali is None:
+        segnali = {}
+        for t in pos["ticker"]:
+            try:
+                a = motore_segnali.analizza(t, incrocia=False)
+            except Exception:  # noqa: BLE001 - un titolo senza storico non deve fermare gli avvisi
+                continue
+            segnali[t] = a["attivi"]
+    nomi = {r["ticker"]: r for r in pos.to_dict("records")}
+    for t, attivi in segnali.items():  # un avviso per titolo, con i suoi segnali dal più recente
+        if not attivi:
+            continue
+        attivi = sorted(attivi, key=lambda s: s.get("giorni_fa", 9))
+        parti = []
+        for s in attivi:
+            quando = ("oggi" if s.get("giorni_fa") == 0 else "ieri" if s.get("giorni_fa") == 1
+                      else f"{s.get('giorni_fa')} giorni fa")
+            freccia = "▲" if s["direzione"] > 0 else "▼" if s["direzione"] < 0 else "●"
+            parti.append(f"{freccia} {s['nome']} ({quando})")
+        su = sum(1 for s in attivi if s["direzione"] > 0)
+        giu = sum(1 for s in attivi if s["direzione"] < 0)
+        verso = ("al rialzo" if su and not giu else "al ribasso" if giu and not su else "contrastanti" if su and giu
+                 else "neutri")
+        titolo = _nome(nomi.get(t, {"ticker": t, "nome": ""}))
+        esito.append({"tipo": "segnale", "livello": "blu", "ticker": t, "giorni_fa": attivi[0].get("giorni_fa", 9),
+                      "testo": f"{'Segnale' if len(attivi) == 1 else str(len(attivi)) + ' segnali'} {verso} su "
+                               f"{titolo}: " + "; ".join(parti) + ". In Analisi vedi cosa è successo dopo nella storia."})
+    limite = (pd.Timestamp(oggi) - pd.tseries.offsets.BDay(GIORNI_VECCHI)).date()
+    vecchi = [r for r in pos.to_dict("records") if not r["prezzo_da_operazione"] and not r["demo"]
+              and r["data_prezzo"] is not None and r["data_prezzo"] < limite]
+    if vecchi:
+        esito.append({"tipo": "vecchi", "livello": "giallo", "ticker": None,
+                      "testo": f"Prezzi vecchi per {len(vecchi)} titoli (il più vecchio al "
+                               f"{min(r['data_prezzo'] for r in vecchi):%d/%m/%Y}): premi «Aggiorna dati»."})
+    if v.senza_prezzi:
+        esito.append({"tipo": "senza_prezzi", "livello": "giallo", "ticker": v.senza_prezzi[0],
+                      "testo": "Senza storico dei prezzi: " + ", ".join(v.senza_prezzi) +
+                               ". Uso il prezzo dell'ultima operazione: aggiungili nella pagina Dati."})
+    if v.senza_cambio:
+        esito.append({"tipo": "cambio", "livello": "giallo", "ticker": None,
+                      "testo": "Manca il cambio BCE per " + ", ".join(v.senza_cambio) +
+                               ": quei valori sono contati 1:1 in euro finché non aggiorni i dati."})
+    if v.totali.get("demo"):
+        esito.append({"tipo": "demo", "livello": "blu", "ticker": None,
+                      "testo": "Stai guardando anche dati dimostrativi (DEMO): sono inventati. Li togli dalla "
+                               "pagina Portafoglio con «Cancella dati dimostrativi»."})
+    esito.sort(key=lambda a: (_PRIORITA[a["tipo"]], a.get("giorni_fa", 0)))
+    return esito
+
+
+def migliori_peggiori(v: Valutazione) -> dict:
+    """Titolo migliore e peggiore per guadagno dall'acquisto e per variazione di oggi."""
+    pos = v.posizioni
+    esito = {"migliore": None, "peggiore": None, "oggi_migliore": None, "oggi_peggiore": None}
+    if len(pos) == 0:
+        return esito
+    g = pos.dropna(subset=["guadagno_pct"])
+    if len(g):
+        esito["migliore"] = g.loc[g["guadagno_pct"].idxmax()].to_dict()
+        esito["peggiore"] = g.loc[g["guadagno_pct"].idxmin()].to_dict()
+    o = pos.dropna(subset=["oggi_pct"])
+    o = o[np.isfinite(o["oggi_pct"].astype(float))]
+    if len(o):
+        esito["oggi_migliore"] = o.loc[o["oggi_pct"].idxmax()].to_dict()
+        esito["oggi_peggiore"] = o.loc[o["oggi_pct"].idxmin()].to_dict()
+    return esito

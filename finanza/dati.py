@@ -501,7 +501,7 @@ def aggiorna_tutti(oggi: date | None = None, percorso=None, avanzamento=None, an
     «avanzamento(i, n, ticker)» viene chiamata prima di ogni strumento; se «annullato()» diventa
     vera ci si ferma. Al massimo «verifiche_max» verifiche incrociate per volta."""
     esiti = []
-    strumenti = [r for r in db.carica_strumenti(percorso).to_dict("records") if r.get("fonte") != "csv"]
+    strumenti = [r for r in db.carica_strumenti(percorso).to_dict("records") if r.get("fonte") not in ("csv", "demo")]
     verifiche = 0
     for i, r in enumerate(strumenti):
         if annullato and annullato():

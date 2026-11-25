@@ -12,7 +12,7 @@ from PySide6.QtCore import QLocale, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from finanza import db
+from finanza import db, operazioni
 
 from . import NOME_APP, ORGANIZZAZIONE, __version__
 from .finestra import FinestraPrincipale
@@ -298,6 +298,34 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     passi.append(crea_grafico)
     passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_crea_grafico.png")))
     passi.append(lambda: prova_avvio.dialogo.close())
+    # portafoglio e panoramica con i dati dimostrativi
+    po, pn = finestra.pagina_portafoglio, finestra.pagina_panoramica
+    passi.append(po.crea_demo)
+    passi.append(lambda: finestra.vai_a("panoramica", salva=False))
+    passi.append(lambda: foto("B_panoramica_demo"))
+    passi.append(lambda: pn.widget().grab().save(str(cartella / "B_panoramica_intera.png")))
+    passi.append(lambda: finestra.vai_a("portafoglio", salva=False))
+    passi.append(lambda: foto("B_portafoglio_demo"))
+    passi.append(lambda: po.widget().grab().save(str(cartella / "B_portafoglio_intera.png")))
+    passi.append(lambda: po.vista.setCurrentIndex(po.vista.findData("indice")))
+    passi.append(lambda: po.confronto.setCurrentIndex(po.confronto.findData("VWCE.DE")))
+    passi.append(lambda: po.contenuto.layout().itemAt(2).widget().grab().save(
+        str(cartella / "B_portafoglio_rendimento.png")))
+    passi.append(lambda: po.vista.setCurrentIndex(po.vista.findData("valore")))
+
+    def dialogo_operazione():
+        from .pagina_portafoglio import DialogoOperazione
+        d = DialogoOperazione(finestra, ticker="DEMO.MONDO")
+        d.campo_quantita.setText("2,5")
+        d.campo_prezzo.setText("101,30")
+        d.campo_costi.setText("1")
+        d.show()
+        prova_avvio.dialogo = d
+
+    passi.append(dialogo_operazione)
+    passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_dialogo_operazione.png")))
+    passi.append(lambda: prova_avvio.dialogo.close())
+    passi.append(lambda: (operazioni.elimina_demo(), finestra.ricarica_pagine()))
     # testo grande e colori per daltonici
     passi.append(lambda: setattr(p, "dimensione_testo", "grande"))
     passi.append(lambda: setattr(p, "daltonici", True))

@@ -33,6 +33,7 @@ SEZIONI_LOCALI = ("dati", "finestra", "esportazioni", "copie")
 
 _CONTEGGI = {
     "posizioni": "SELECT COUNT(*) FROM posizioni",
+    "operazioni": "SELECT COUNT(*) FROM operazioni WHERE eliminato IS NULL",
     "strumenti": "SELECT COUNT(*) FROM strumenti",
     "prezzi": "SELECT COUNT(*) FROM prezzi",
     "simulazioni": "SELECT COUNT(*) FROM simulazioni WHERE eliminato IS NULL",

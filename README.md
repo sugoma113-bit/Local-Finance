@@ -31,7 +31,7 @@ La disinstallazione (da *Impostazioni → App* di Windows) toglie il programma e
 | 3 | Fonti dati: BCE, FRED, SEC, Tiingo, Stooq, con riserve (Alpha Vantage, EODHD, Yahoo facoltativo), limiti gratuiti rispettati, verifica tra fonti, ricerca per ISIN (OpenFIGI), file degli emittenti | ✅ |
 | 4 | Analisi: numeri chiave, periodo libero e periodi salvati, linea, area, candele, barre OHLC, Heikin-Ashi, perdita dal massimo, rendimenti mensili, distribuzione, volumi, medie mobili, confronto, «Crea grafico» con grafici salvati | ✅ |
 | 5 | Segnali: 21 segnali tecnici e di candela, cosa è successo dopo nella storia (5, 20 o 60 giorni) confrontato con un giorno qualsiasi, casi incrociati con strumenti dello stesso tipo, affidabilità, segnali sul grafico, scelta in Impostazioni | ✅ |
-| 6 | Portafoglio e Panoramica (con dati dimostrativi) | in arrivo |
+| 6 | Portafoglio e Panoramica: operazioni (acquisti, vendite, dividendi, già posseduti) a mano o da CSV/Excel, prezzo medio, guadagni realizzati e dividendi, cambi BCE del giorno, andamento con rendimento ponderato per il tempo e confronto, ripartizione, stop che sale col massimo, avvisi da guardare oggi, dati dimostrativi DEMO | ✅ |
 | 7 | Pianifica e Mercati | in arrivo |
 | 8 | Bilancio A: conti, movimenti, abbonamenti | in arrivo |
 | 9 | Bilancio B: importazione degli estratti conto e Piano del mese | in arrivo |

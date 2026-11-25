@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import aggiornamento, db
+from finanza import aggiornamento, db, operazioni
 
 from . import NOME_APP, __version__
 from .connessione import ControlloConnessione
@@ -28,6 +28,8 @@ from .impostazioni import PaginaImpostazioni
 from .lavori import Lavoro
 from .pagina_analisi import PaginaAnalisi
 from .pagina_dati import PaginaDati, quando_leggibile
+from .pagina_panoramica import PaginaPanoramica
+from .pagina_portafoglio import PaginaPortafoglio
 from .menu import LARGHEZZA_STRISCIA, MenuCompleto, StrisciaIcone
 from .preferenze import Preferenze
 from .risorse import file_icona_colorata, icona, icona_app
@@ -188,6 +190,12 @@ class FinestraPrincipale(QMainWindow):
             elif s.chiave == "analisi":
                 p = PaginaAnalisi(self.preferenze, self.dialoghi)
                 self.pagina_analisi = p
+            elif s.chiave == "portafoglio":
+                p = PaginaPortafoglio(self.preferenze, self.dialoghi)
+                self.pagina_portafoglio = p
+            elif s.chiave == "panoramica":
+                p = PaginaPanoramica(self.preferenze)
+                self.pagina_panoramica = p
             else:
                 p = PaginaSegnaposto(s)
             self.pagina[s.chiave] = p
@@ -201,6 +209,20 @@ class FinestraPrincipale(QMainWindow):
         self.pagina_analisi.datiCambiati.connect(self.pagina_dati.aggiorna_vista)
         self.pagina_impostazioni.segnaliCambiati.connect(self.pagina_analisi.segnali_cambiati)
         self.pagina_impostazioni.fontiCambiate.connect(self.pagina_dati.aggiorna_vista)
+        self.pagina_impostazioni.archivioCambiato.connect(self.ricarica_pagine)
+        self.pagina_impostazioni.segnaliCambiati.connect(self.pagina_panoramica.aggiorna)
+        po, pa = self.pagina_portafoglio, self.pagina_panoramica
+        po.avviso.connect(self.avviso.mostra)
+        po.datiCambiati.connect(pa.aggiorna)
+        po.datiCambiati.connect(self.pagina_analisi.ricarica_strumenti)
+        po.datiCambiati.connect(self.pagina_dati.aggiorna_vista)
+        po.apriAnalisi.connect(self.apri_in_analisi)
+        pa.vaiA.connect(self.vai_a)
+        pa.apriAnalisi.connect(self.apri_in_analisi)
+        pa.aggiungiOperazione.connect(self._prima_operazione)
+        pa.creaDemo.connect(po.crea_demo)
+        self.pagina_dati.datiCambiati.connect(self._prezzi_cambiati)
+        self.pagina_analisi.datiCambiati.connect(self._prezzi_cambiati)
         self._aggiornamento: Lavoro | None = None
 
         # collegamenti
@@ -409,12 +431,37 @@ class FinestraPrincipale(QMainWindow):
     def _fine_aggiornamento(self, esito: dict) -> None:
         self.pagina_dati.registra_esiti(esito["strumenti"])
         self.pagina_analisi.ricarica_strumenti()
+        self._prezzi_cambiati()
         self.avviso.mostra(esito["riepilogo"], 8000)
 
     def _lavoro_aggiornamento_finito(self) -> None:
         self._aggiornamento = None
         self.barra.in_aggiornamento(False)
         self.barra.mostra_ultimo_aggiornamento(aggiornamento.ultimo_aggiornamento())
+
+    def _prezzi_cambiati(self) -> None:
+        """Nuovi prezzi o strumenti: portafoglio e panoramica si ricalcolano."""
+        operazioni.sincronizza()
+        self.pagina_portafoglio.aggiorna()
+        self.pagina_panoramica.aggiorna()
+
+    def ricarica_pagine(self) -> None:
+        """Archivio sostituito (ripristino, importazione, nuova cartella): tutte le pagine rileggono i dati."""
+        self.pagina_dati.aggiorna_vista()
+        self.pagina_analisi.ricarica_strumenti()
+        self._prezzi_cambiati()
+
+    def apri_in_analisi(self, ticker: str) -> None:
+        self.pagina_analisi.ricarica_strumenti()
+        if not db.ultimo_giorno(ticker):
+            self.avviso.mostra(f"Per {ticker} non ci sono ancora prezzi: aggiungilo nella pagina Dati per analizzarlo.")
+            return
+        self.vai_a("analisi")
+        self.pagina_analisi.mostra(ticker)
+
+    def _prima_operazione(self) -> None:
+        self.vai_a("portafoglio")
+        self.pagina_portafoglio.aggiungi_operazione()
 
     def mostra_in_primo_piano(self) -> None:
         if self.isMinimized():

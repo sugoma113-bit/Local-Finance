@@ -40,6 +40,14 @@ def raccogli(percorso=None) -> dict[str, pd.DataFrame]:
                    prezzo_carico AS 'Prezzo di carico', prezzo_attuale AS 'Prezzo attuale',
                    stop_pct AS 'Stop %', massimo AS 'Massimo raggiunto', modificato AS 'Ultima modifica'
             FROM posizioni ORDER BY id""")
+        operazioni = _leggi(c, """
+            SELECT data AS Data, CASE tipo WHEN 'acquisto' THEN 'Acquisto' WHEN 'vendita' THEN 'Vendita'
+                   WHEN 'dividendo' THEN 'Dividendo' ELSE 'Già posseduto' END AS Tipo, ticker AS Simbolo,
+                   quantita AS Quantità, prezzo AS Prezzo, importo AS Importo,
+                   costi AS 'Commissioni e tasse', valuta AS Valuta, conto AS Conto, nota AS Nota,
+                   CASE demo WHEN 1 THEN 'sì' ELSE '' END AS Dimostrativa
+            FROM operazioni WHERE eliminato IS NULL ORDER BY data, creato""")
+        fogli["Operazioni"] = operazioni
         fogli["Strumenti"] = _leggi(c, """
             SELECT s.ticker AS Simbolo, s.nome AS Nome, s.valuta AS Valuta, s.tipo AS Tipo, s.fonte AS Fonte,
                    s.aggiornato AS Aggiornato, MIN(p.data) AS 'Primo giorno', MAX(p.data) AS 'Ultimo giorno',

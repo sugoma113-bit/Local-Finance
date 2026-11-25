@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 
-VERSIONE_SCHEMA = 5
+VERSIONE_SCHEMA = 6
 
 COLONNE_POSIZIONI = [
     "ticker",
@@ -324,8 +324,51 @@ def _a_v5(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _a_v6(conn: sqlite3.Connection) -> None:
+    """Operazioni sui titoli (acquisti, vendite, dividendi): da qui si calcolano le posizioni.
+    Le posizioni già salvate diventano una operazione «iniziale» (titoli già posseduti, data non nota)."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS operazioni (
+            uuid TEXT PRIMARY KEY,
+            data TEXT NOT NULL,
+            ticker TEXT NOT NULL,
+            tipo TEXT NOT NULL,
+            quantita REAL,
+            prezzo REAL,
+            importo REAL,
+            costi REAL NOT NULL DEFAULT 0,
+            valuta TEXT NOT NULL DEFAULT 'EUR',
+            conto TEXT,
+            nota TEXT,
+            demo INTEGER NOT NULL DEFAULT 0,
+            creato TEXT NOT NULL,
+            modificato TEXT NOT NULL,
+            eliminato TEXT
+        );
+        CREATE INDEX IF NOT EXISTS operazioni_ticker ON operazioni (ticker, data);
+    """)
+    converti_posizioni_senza_operazioni(conn)
+
+
+def converti_posizioni_senza_operazioni(conn: sqlite3.Connection) -> int:
+    """Per ogni posizione con quantità e prezzo di carico ma senza operazioni crea l'operazione «iniziale»."""
+    righe = conn.execute(
+        "SELECT ticker, valuta, quantita, prezzo_carico, creato FROM posizioni "
+        "WHERE quantita > 0 AND prezzo_carico > 0 AND ticker NOT IN "
+        "(SELECT ticker FROM operazioni WHERE eliminato IS NULL)").fetchall()
+    ora = adesso()
+    for ticker, valuta, quantita, carico, creato in righe:
+        giorno = (creato or ora)[:10]
+        conn.execute(
+            "INSERT INTO operazioni (uuid, data, ticker, tipo, quantita, prezzo, costi, valuta, nota, creato, "
+            "modificato) VALUES (?,?,?,?,?,?,0,?,?,?,?)",
+            (nuovo_uuid(), giorno, ticker, "iniziale", quantita, carico, valuta or "EUR",
+             "Posizione già presente prima del registro delle operazioni", ora, ora))
+    return len(righe)
+
+
 # Passaggi di aggiornamento: l'elemento i porta l'archivio dalla versione i alla i+1.
-_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5)
+_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6)
 assert len(_PASSAGGI) == VERSIONE_SCHEMA
 
 
@@ -881,7 +924,7 @@ def scrivi_impostazione(chiave: str, valore, percorso=None) -> None:
 def svuota(tabelle=("posizioni", "prezzi", "strumenti", "serie_macro", "documenti"), percorso=None) -> None:
     ammesse = {"posizioni", "prezzi", "strumenti", "serie_macro", "documenti", "impostazioni", "simulazioni",
                "movimenti", "abbonamenti", "regole_categorie", "profili_banca", "conti", "uso_fonti", "verifiche",
-               "viste_grafici", "periodi_salvati"}
+               "viste_grafici", "periodi_salvati", "operazioni"}
     with connessione(percorso) as c:
         for t in tabelle:
             if t in ammesse:
