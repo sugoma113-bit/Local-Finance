@@ -1,0 +1,834 @@
+"""Sezione Analisi: ricerca dello strumento, 4 numeri chiave con una frase, grafico grande con periodo
+libero (pulsanti rapidi, date, periodi salvati, barra di navigazione) e otto tipi di grafico;
+su richiesta rischio e stop-loss, fondamentali USA, confronto, grafici salvati."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import numpy as np
+import pandas as pd
+from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDateEdit,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+)
+
+from finanza import db, fondamentali
+from finanza import grafici as calcoli
+from finanza.indicatori import pulisci
+
+from .crea_grafico import DialogoCreaGrafico
+from .grafici_widget import GraficoPrezzi, GraficoSemplice, TabellaMensile, numero, periodo_rapido_per
+from .lavori import Lavoro
+from .pagina_dati import DialogoAggiungi
+from .sezioni import PaginaBase, _etichetta, _riquadro
+from .temi import TEMI, Tema
+
+TIPI = {
+    "linea": "Linea",
+    "area": "Area",
+    "candele": "Candele",
+    "ohlc": "Barre OHLC",
+    "heikin": "Heikin-Ashi",
+    "perdita": "Perdita dal massimo",
+    "mensili": "Rendimenti mensili",
+    "distribuzione": "Distribuzione dei rendimenti",
+}
+CANDELE = ("candele", "ohlc", "heikin")
+SPIEGAZIONI = {
+    "linea": "Il prezzo di chiusura giorno per giorno.",
+    "area": "Come la linea, con l'area sotto colorata per leggerla a colpo d'occhio.",
+    "candele": "Ogni candela è un giorno (o una settimana, un mese): il corpo va dall'apertura alla chiusura, "
+               "verde se è salito e rosso se è sceso; le linee sottili arrivano al massimo e al minimo.",
+    "ohlc": "Come le candele, in forma più sottile: tacca a sinistra = apertura, a destra = chiusura.",
+    "heikin": "Candele «mediate»: filtrano il rumore, così le serie di candele dello stesso colore mostrano la tendenza.",
+    "perdita": "Quanto si era sotto il punto più alto raggiunto fino a quel giorno: mostra cali e recuperi.",
+    "mensili": "Il rendimento di ogni mese e di ogni anno: verde guadagno, rosso perdita, più intenso = più grande.",
+    "distribuzione": "Quante volte il titolo ha fatto +1%, −2%… in un giorno: più è larga, più è rischioso.",
+}
+
+
+def _pct(x, segno: bool = True) -> str:
+    if x is None or not np.isfinite(x):
+        return "—"
+    return (f"{x * 100:+.1f}%" if segno else f"{x * 100:.1f}%").replace(".", ",")
+
+
+def _riquadro_numero(titolo: str) -> tuple[QFrame, QLabel, QLabel]:
+    f, lay = _riquadro()
+    lay.setSpacing(2)
+    lay.addWidget(_etichetta(titolo, "testoSecondario"))
+    valore = QLabel("—")
+    valore.setObjectName("numeroGrande")
+    lay.addWidget(valore)
+    sotto = _etichetta("", "testoSecondario")
+    lay.addWidget(sotto)
+    return f, valore, sotto
+
+
+class PaginaAnalisi(PaginaBase):
+    avviso = Signal(str)
+    datiCambiati = Signal()
+
+    def __init__(self, preferenze, dialoghi):
+        super().__init__()
+        self.preferenze = preferenze
+        self.dialoghi = dialoghi
+        self._tema: Tema = TEMI["B"]
+        self.ticker: str | None = None
+        self._ohlc = pd.DataFrame()
+        self._chiusure = pd.Series(dtype=float)
+        self.inizio: date | None = None
+        self.fine: date | None = None
+        self.periodo_rapido: str | None = str(preferenze.valore("analisi/periodo", calcoli.PERIODO_PREDEFINITO))
+        self._lavoro: Lavoro | None = None
+        self._costruisci()
+        self.ricarica_strumenti()
+
+    # ============================================================ struttura
+    def _costruisci(self) -> None:
+        self.corpo.addWidget(_etichetta("Analisi", "titoloPagina"))
+        riga = QHBoxLayout()
+        self.scelta = QComboBox()
+        self.scelta.setEditable(True)
+        self.scelta.setMinimumWidth(380)
+        self.scelta.lineEdit().setPlaceholderText("Cerca tra gli strumenti salvati…")
+        self.scelta.activated.connect(self._scelto_da_elenco)
+        self.scelta.lineEdit().returnPressed.connect(self._invio_ricerca)
+        self.pulsante_aggiungi = QPushButton("Aggiungi strumento…")
+        self.pulsante_aggiungi.clicked.connect(self.aggiungi)
+        riga.addWidget(self.scelta)
+        riga.addWidget(self.pulsante_aggiungi)
+        riga.addStretch(1)
+        self.corpo.addLayout(riga)
+
+        self.vuoto = _etichetta("Nessuno strumento ancora: aggiungine uno con il simbolo (es. VWCE.DE) o con l'ISIN.",
+                                "testoSecondario")
+        self.corpo.addWidget(self.vuoto)
+
+        # 4 numeri chiave
+        self.contenuto = QFrame()
+        c = QVBoxLayout(self.contenuto)
+        c.setContentsMargins(0, 0, 0, 0)
+        c.setSpacing(14)
+        numeri = QHBoxLayout()
+        numeri.setSpacing(14)
+        f1, self.valore_prezzo, self.sotto_prezzo = _riquadro_numero("Prezzo")
+        f2, self.valore_rendimento, self.sotto_rendimento = _riquadro_numero("Rendimento nel periodo")
+        f3, self.valore_rischio, self.sotto_rischio = _riquadro_numero("Rischio (oscillazioni in un anno)")
+        f4, self.valore_perdita, self.sotto_perdita = _riquadro_numero("Perdita massima nel periodo")
+        for f in (f1, f2, f3, f4):
+            numeri.addWidget(f, 1)
+        c.addLayout(numeri)
+        self.frase = _etichetta("", "sottotitolo")
+        c.addWidget(self.frase)
+
+        # grafico con i comandi
+        riquadro, g = _riquadro()
+        periodi = QHBoxLayout()
+        periodi.setSpacing(4)
+        self._gruppo_periodi = QButtonGroup(self)
+        self._gruppo_periodi.setExclusive(True)
+        self.pulsanti_periodo: dict[str, QPushButton] = {}
+        for p in calcoli.PERIODI_RAPIDI:
+            b = QPushButton(p.etichetta)
+            b.setCheckable(True)
+            b.setToolTip(p.spiegazione)
+            b.setObjectName("pulsantePeriodo")
+            b.clicked.connect(lambda _=False, k=p.chiave: self.scegli_periodo(k))
+            self._gruppo_periodi.addButton(b)
+            self.pulsanti_periodo[p.chiave] = b
+            periodi.addWidget(b)
+        periodi.addSpacing(12)
+        self.dal = QDateEdit()
+        self.al = QDateEdit()
+        for campo in (self.dal, self.al):
+            campo.setCalendarPopup(True)
+            campo.setDisplayFormat("dd/MM/yyyy")
+            campo.editingFinished.connect(self._date_scritte)
+            campo.dateChanged.connect(self._date_dal_calendario)
+        periodi.addWidget(QLabel("dal"))
+        periodi.addWidget(self.dal)
+        periodi.addWidget(QLabel("al"))
+        periodi.addWidget(self.al)
+        periodi.addStretch(1)
+        g.addLayout(periodi)
+
+        miei = QHBoxLayout()
+        miei.addWidget(QLabel("I tuoi periodi"))
+        self.periodi_salvati = QComboBox()
+        self.periodi_salvati.setMinimumWidth(220)
+        self.periodi_salvati.activated.connect(self._periodo_salvato_scelto)
+        self.pulsante_salva_periodo = QPushButton("Salva periodo…")
+        self.pulsante_salva_periodo.clicked.connect(self.salva_periodo)
+        self.pulsante_elimina_periodo = QPushButton("Elimina")
+        self.pulsante_elimina_periodo.clicked.connect(self.elimina_periodo)
+        miei.addWidget(self.periodi_salvati)
+        miei.addWidget(self.pulsante_salva_periodo)
+        miei.addWidget(self.pulsante_elimina_periodo)
+        miei.addStretch(1)
+        g.addLayout(miei)
+
+        opzioni = QHBoxLayout()
+        opzioni.addWidget(QLabel("Grafico"))
+        self.tipo = QComboBox()
+        for k, v in TIPI.items():
+            self.tipo.addItem(v, k)
+        self.tipo.setCurrentIndex(max(0, self.tipo.findData(self.preferenze.valore("analisi/tipo", "linea"))))
+        self.tipo.currentIndexChanged.connect(self._tipo_cambiato)
+        opzioni.addWidget(self.tipo)
+        self.etichetta_raggruppa = QLabel("Ogni candela è")
+        opzioni.addWidget(self.etichetta_raggruppa)
+        self.raggruppa = QComboBox()
+        self.raggruppa.addItem("Automatico", "auto")
+        self.raggruppa.addItem("un giorno", "G")
+        self.raggruppa.addItem("una settimana", "S")
+        self.raggruppa.addItem("un mese", "M")
+        self.raggruppa.currentIndexChanged.connect(lambda *_: self.aggiorna_grafico())
+        opzioni.addWidget(self.raggruppa)
+        opzioni.addStretch(1)
+        g.addLayout(opzioni)
+        opzioni = QHBoxLayout()
+        self.casella_medie = QCheckBox("Medie mobili 50 e 200 giorni")
+        self.casella_stop = QCheckBox("Linea dello stop")
+        self.casella_volumi = QCheckBox("Volumi")
+        self.casella_log = QCheckBox("Scala logaritmica")
+        for casella, chiave in ((self.casella_medie, "medie"), (self.casella_stop, "stop"),
+                                (self.casella_volumi, "volumi"), (self.casella_log, "log")):
+            casella.setChecked(self.preferenze.booleano(f"analisi/{chiave}", False))
+            casella.toggled.connect(lambda v, k=chiave: self._opzione(k, v))
+            opzioni.addWidget(casella)
+        opzioni.addStretch(1)
+        g.addLayout(opzioni)
+        self.spiegazione = _etichetta("", "testoSecondario")
+        g.addWidget(self.spiegazione)
+
+        self.pila = QStackedWidget()
+        self.grafico = GraficoPrezzi()
+        self.grafico.intervalloCambiato.connect(self._intervallo_dal_grafico)
+        self.grafico.ripristinoRichiesto.connect(self._ripristina_periodo)
+        self.grafico_semplice = GraficoSemplice()
+        self.grafico_distribuzione = GraficoSemplice(date_in_basso=False)
+        self.tabella_mensile = TabellaMensile()
+        for w in (self.grafico, self.grafico_semplice, self.grafico_distribuzione, self.tabella_mensile):
+            self.pila.addWidget(w)
+        self.pila.setMinimumHeight(470)
+        g.addWidget(self.pila)
+        self.nota = _etichetta("", "notaAttenzione")
+        g.addWidget(self.nota)
+
+        azioni = QHBoxLayout()
+        self.pulsante_crea = QPushButton("Crea grafico…")
+        self.pulsante_crea.setObjectName("principale")
+        self.pulsante_crea.clicked.connect(lambda: self.apri_crea_grafico())
+        self.pulsante_png = QPushButton("Esporta immagine…")
+        self.pulsante_png.clicked.connect(self.esporta_immagine)
+        self.pulsante_csv = QPushButton("Esporta dati…")
+        self.pulsante_csv.clicked.connect(self.esporta_dati)
+        self.pulsante_ia = QPushButton("Analizza con l'IA")
+        self.pulsante_ia.setEnabled(False)
+        self.pulsante_ia.setToolTip("Arriva con la tappa 12: il modello scelto leggerà questo grafico.")
+        for b in (self.pulsante_crea, self.pulsante_png, self.pulsante_csv, self.pulsante_ia):
+            azioni.addWidget(b)
+        azioni.addStretch(1)
+        g.addLayout(azioni)
+        c.addWidget(riquadro)
+
+        # dettagli
+        self.pulsante_dettagli = QPushButton("Mostra dettagli")
+        self.pulsante_dettagli.setCheckable(True)
+        self.pulsante_dettagli.toggled.connect(self._mostra_dettagli)
+        r = QHBoxLayout()
+        r.addWidget(self.pulsante_dettagli)
+        r.addStretch(1)
+        c.addLayout(r)
+        self.dettagli = QFrame()
+        d = QVBoxLayout(self.dettagli)
+        d.setContentsMargins(0, 0, 0, 0)
+        d.setSpacing(14)
+        self._costruisci_rischio(d)
+        self._costruisci_fondamentali(d)
+        self._costruisci_confronto(d)
+        self._costruisci_segnali(d)
+        self._costruisci_viste(d)
+        self.dettagli.setVisible(False)
+        c.addWidget(self.dettagli)
+        self.corpo.addWidget(self.contenuto)
+        self.corpo.addStretch(1)
+        self._aggiorna_controlli_tipo()
+
+    def _costruisci_rischio(self, lay) -> None:
+        f, l = _riquadro()
+        l.addWidget(_etichetta("Rischio e stop-loss", "titoloRiquadro"))
+        self.testo_rischio = _etichetta("", None)
+        self.testo_rischio.setTextFormat(Qt.TextFormat.RichText)
+        l.addWidget(self.testo_rischio)
+        lay.addWidget(f)
+
+    def _costruisci_fondamentali(self, lay) -> None:
+        f, l = _riquadro()
+        l.addWidget(_etichetta("Fondamentali (società USA, bilanci ufficiali SEC)", "titoloRiquadro"))
+        self.testo_fondamentali = _etichetta("", None)
+        self.testo_fondamentali.setTextFormat(Qt.TextFormat.RichText)
+        l.addWidget(self.testo_fondamentali)
+        self.pulsante_fondamentali = QPushButton("Scarica i fondamentali")
+        self.pulsante_fondamentali.clicked.connect(self.scarica_fondamentali)
+        r = QHBoxLayout()
+        r.addWidget(self.pulsante_fondamentali)
+        r.addStretch(1)
+        l.addLayout(r)
+        lay.addWidget(f)
+
+    def _costruisci_confronto(self, lay) -> None:
+        f, l = _riquadro()
+        l.addWidget(_etichetta("Confronta (tutti fatti partire da 100 all'inizio del periodo)", "titoloRiquadro"))
+        r = QHBoxLayout()
+        self.confronti: list[QComboBox] = []
+        for _ in range(3):
+            cb = QComboBox()
+            cb.setMinimumWidth(200)
+            cb.currentIndexChanged.connect(lambda *_: self.aggiorna_confronto())
+            self.confronti.append(cb)
+            r.addWidget(cb)
+        r.addStretch(1)
+        l.addLayout(r)
+        self.grafico_confronto = GraficoSemplice()
+        self.grafico_confronto.setMinimumHeight(300)
+        l.addWidget(self.grafico_confronto)
+        l.addSpacing(6)
+        self.testo_confronto = _etichetta("", "testoSecondario")
+        l.addWidget(self.testo_confronto)
+        lay.addWidget(f)
+
+    def _costruisci_segnali(self, lay) -> None:
+        f, l = _riquadro()
+        l.addWidget(_etichetta("Segnali", "titoloRiquadro"))
+        l.addWidget(_etichetta("In arrivo con la tappa 5: segnali tecnici con la percentuale di riuscita "
+                               "calcolata sullo storico.", "testoSecondario"))
+        lay.addWidget(f)
+
+    def _costruisci_viste(self, lay) -> None:
+        f, l = _riquadro()
+        l.addWidget(_etichetta("I tuoi grafici salvati", "titoloRiquadro"))
+        self.elenco_viste = QListWidget()
+        self.elenco_viste.setMaximumHeight(160)
+        self.elenco_viste.itemDoubleClicked.connect(lambda it: self.apri_vista(it.data(Qt.ItemDataRole.UserRole)))
+        l.addWidget(self.elenco_viste)
+        r = QHBoxLayout()
+        apri = QPushButton("Apri")
+        apri.clicked.connect(lambda: self.apri_vista(self._vista_scelta()))
+        elimina = QPushButton("Elimina")
+        elimina.clicked.connect(self.elimina_vista)
+        r.addWidget(apri)
+        r.addWidget(elimina)
+        r.addStretch(1)
+        l.addLayout(r)
+        lay.addWidget(f)
+
+    # ============================================================== tema
+    def applica_tema(self, t: Tema) -> None:
+        self._tema = t
+        for w in (self.grafico, self.grafico_semplice, self.grafico_distribuzione, self.tabella_mensile,
+                  self.grafico_confronto):
+            w.applica_tema(t)
+        if self.ticker:
+            self.aggiorna_grafico()
+            self.aggiorna_confronto()
+
+    # ========================================================= strumenti
+    def ricarica_strumenti(self) -> None:
+        righe = db.carica_strumenti().to_dict("records")
+        righe = [r for r in righe if r.get("giorni")]
+        self.vuoto.setVisible(not righe)
+        self.contenuto.setVisible(bool(righe))
+        attuale = self.ticker or self.preferenze.valore("analisi/strumento")
+        self.scelta.blockSignals(True)
+        self.scelta.clear()
+        for r in righe:
+            self.scelta.addItem(f"{r['ticker']}  ·  {r.get('nome') or ''}".rstrip(" ·"), r["ticker"])
+        self.scelta.blockSignals(False)
+        for cb in self.confronti:
+            prima = cb.currentData()
+            cb.blockSignals(True)
+            cb.clear()
+            cb.addItem("— nessuno —", None)
+            for r in righe:
+                cb.addItem(r["ticker"], r["ticker"])
+            cb.setCurrentIndex(max(0, cb.findData(prima)))
+            cb.blockSignals(False)
+        self._ricarica_periodi_salvati()
+        self._ricarica_viste()
+        tickers = [r["ticker"] for r in righe]
+        if not tickers:
+            self.ticker = None
+            return
+        self.mostra(attuale if attuale in tickers else tickers[0])
+
+    def _scelto_da_elenco(self, indice: int) -> None:
+        t = self.scelta.itemData(indice)
+        if t:
+            self.mostra(t)
+
+    def _invio_ricerca(self) -> None:
+        testo = self.scelta.currentText().strip()
+        if not testo:
+            return
+        voce = testo.split("·")[0].strip().upper()
+        for i in range(self.scelta.count()):
+            dato = self.scelta.itemData(i)
+            if dato == voce or testo.lower() in self.scelta.itemText(i).lower():
+                self.scelta.setCurrentIndex(i)
+                self.mostra(dato)
+                return
+        self.aggiungi(testo)
+
+    def aggiungi(self, testo: str | None = None) -> bool:
+        d = DialogoAggiungi(self)
+        if testo:
+            d.campo_ricerca.setText(testo)
+            d.cerca()
+        if d.exec() != QDialog.DialogCode.Accepted or not d.risultato:
+            return False
+        self.datiCambiati.emit()
+        self.ticker = d.risultato["ticker"]
+        self.ricarica_strumenti()
+        self.avviso.emit(f"{self.ticker} aggiunto.")
+        return True
+
+    def mostra(self, ticker: str) -> None:
+        self.ticker = ticker
+        self.preferenze.scrivi("analisi/strumento", ticker)
+        i = self.scelta.findData(ticker)
+        if i >= 0:
+            self.scelta.blockSignals(True)
+            self.scelta.setCurrentIndex(i)
+            self.scelta.blockSignals(False)
+        self._ohlc = db.carica_ohlc(ticker)
+        self._chiusure = pulisci(self._ohlc["chiusura"]) if len(self._ohlc) else pd.Series(dtype=float)
+        self._limiti_date()
+        self.scegli_periodo(self.periodo_rapido or calcoli.PERIODO_PREDEFINITO, ridisegna=False)
+        self.aggiorna_grafico()
+        self._aggiorna_fondamentali()
+        self.aggiorna_confronto()
+
+    def _limiti_date(self) -> None:
+        if len(self._chiusure) == 0:
+            return
+        primo, ultimo = self._chiusure.index[0].date(), self._chiusure.index[-1].date()
+        for campo in (self.dal, self.al):
+            campo.blockSignals(True)
+            campo.setDateRange(QDate(primo.year, primo.month, primo.day), QDate(ultimo.year, ultimo.month, ultimo.day))
+            campo.blockSignals(False)
+
+    @property
+    def primo_ultimo(self) -> tuple[date, date] | None:
+        if len(self._chiusure) == 0:
+            return None
+        return self._chiusure.index[0].date(), self._chiusure.index[-1].date()
+
+    # =========================================================== periodi
+    def scegli_periodo(self, chiave: str, ridisegna: bool = True) -> None:
+        pu = self.primo_ultimo
+        if pu is None:
+            return
+        self.periodo_rapido = chiave
+        self.preferenze.scrivi("analisi/periodo", chiave)
+        self.inizio, self.fine = calcoli.intervallo(chiave, *pu)
+        self._segna_periodo()
+        if ridisegna:
+            if self.tipo.currentData() in ("linea", "area") + CANDELE:
+                self.grafico.mostra_intervallo(self.inizio, self.fine)
+                if self.tipo.currentData() in CANDELE and self.raggruppa.currentData() == "auto":
+                    self.aggiorna_grafico()
+            else:
+                self.aggiorna_grafico()
+        self.aggiorna_numeri()
+
+    def imposta_intervallo(self, inizio: date, fine: date, ridisegna: bool = True) -> None:
+        pu = self.primo_ultimo
+        if pu is None:
+            return
+        inizio, fine = max(inizio, pu[0]), min(fine, pu[1])
+        if fine <= inizio:
+            return
+        self.inizio, self.fine = inizio, fine
+        self.periodo_rapido = periodo_rapido_per(inizio, fine, *pu)
+        self._segna_periodo()
+        if ridisegna:
+            if self.tipo.currentData() in ("linea", "area") or (
+                    self.tipo.currentData() in CANDELE and self.raggruppa.currentData() != "auto"):
+                self.grafico.mostra_intervallo(inizio, fine)
+            else:
+                self.aggiorna_grafico()
+        self.aggiorna_numeri()
+
+    def _segna_periodo(self) -> None:
+        self._gruppo_periodi.setExclusive(False)
+        for k, b in self.pulsanti_periodo.items():
+            b.setChecked(k == self.periodo_rapido)
+        self._gruppo_periodi.setExclusive(True)
+        for campo, d in ((self.dal, self.inizio), (self.al, self.fine)):
+            campo.blockSignals(True)
+            campo.setDate(QDate(d.year, d.month, d.day))
+            campo.blockSignals(False)
+
+    def _date_scritte(self) -> None:
+        self.imposta_intervallo(self.dal.date().toPython(), self.al.date().toPython())
+
+    def _date_dal_calendario(self, *_):
+        if self.dal.calendarWidget().isVisible() or self.al.calendarWidget().isVisible():
+            self._date_scritte()
+
+    def _intervallo_dal_grafico(self, inizio: date, fine: date) -> None:
+        pu = self.primo_ultimo
+        if pu is None:
+            return
+        self.inizio, self.fine = max(inizio, pu[0]), min(fine, pu[1])
+        self.periodo_rapido = periodo_rapido_per(self.inizio, self.fine, *pu)
+        self._segna_periodo()
+        self.aggiorna_numeri()
+
+    def _ripristina_periodo(self) -> None:
+        self.scegli_periodo(self.preferenze.valore("analisi/periodo", calcoli.PERIODO_PREDEFINITO))
+
+    def _ricarica_periodi_salvati(self) -> None:
+        self.periodi_salvati.clear()
+        self.periodi_salvati.addItem("— scegli —", None)
+        for p in db.periodi():
+            testo = p["nome"] + "  (" + (f"{p['inizio']:%d/%m/%Y}" if p["inizio"] else "inizio") + " – " + \
+                (f"{p['fine']:%d/%m/%Y}" if p["fine"] else "oggi") + ")"
+            self.periodi_salvati.addItem(testo, p)
+        self.pulsante_elimina_periodo.setEnabled(self.periodi_salvati.count() > 1)
+
+    def _periodo_salvato_scelto(self, indice: int) -> None:
+        p = self.periodi_salvati.itemData(indice)
+        if not p or self.primo_ultimo is None:
+            return
+        primo, ultimo = self.primo_ultimo
+        self.imposta_intervallo(p["inizio"] or primo, p["fine"] or ultimo)
+
+    def salva_periodo(self) -> str | None:
+        if self.inizio is None:
+            return None
+        nome = self.dialoghi.chiedi_testo(self, "Salva periodo", "Nome del periodo (es. «Dal mio primo acquisto»):")
+        if not nome:
+            return None
+        fine = None if self.primo_ultimo and self.fine == self.primo_ultimo[1] else self.fine
+        codice = db.salva_periodo(nome, self.inizio, fine)
+        self._ricarica_periodi_salvati()
+        self.avviso.emit(f"Periodo «{nome}» salvato" + (": finisce sempre all'ultimo giorno disponibile." if fine is None else "."))
+        return codice
+
+    def elimina_periodo(self) -> None:
+        p = self.periodi_salvati.currentData()
+        if not p:
+            self.avviso.emit("Scegli prima un periodo dall'elenco.")
+            return
+        db.elimina_periodo(p["uuid"])
+        self._ricarica_periodi_salvati()
+
+    # ============================================================ grafico
+    def _opzione(self, chiave: str, valore: bool) -> None:
+        self.preferenze.scrivi(f"analisi/{chiave}", "true" if valore else "false")
+        self.aggiorna_grafico()
+
+    def _tipo_cambiato(self, *_):
+        self.preferenze.scrivi("analisi/tipo", self.tipo.currentData())
+        self._aggiorna_controlli_tipo()
+        self.aggiorna_grafico()
+
+    def _aggiorna_controlli_tipo(self) -> None:
+        tipo = self.tipo.currentData()
+        prezzo = tipo in ("linea", "area") + CANDELE
+        for w in (self.etichetta_raggruppa, self.raggruppa):
+            w.setVisible(tipo in CANDELE)
+        for w in (self.casella_medie, self.casella_stop, self.casella_volumi, self.casella_log):
+            w.setVisible(prezzo)
+        self.spiegazione.setText(SPIEGAZIONI.get(tipo, ""))
+
+    def regola_candele(self) -> str:
+        scelta = self.raggruppa.currentData()
+        if scelta != "auto" or self.inizio is None:
+            return scelta if scelta != "auto" else "G"
+        return calcoli.raggruppamento_automatico(self.inizio, self.fine)
+
+    def stop_pct(self) -> float:
+        return db.leggi_numero("stop_predefinito", 15.0)
+
+    def aggiorna_grafico(self) -> None:
+        if not self.ticker or self.inizio is None:
+            return
+        tipo = self.tipo.currentData()
+        nota = ""
+        chiusure = self._chiusure
+        if tipo in ("linea", "area") + CANDELE:
+            df = self._ohlc
+            disegna = tipo
+            if tipo in CANDELE and not calcoli.ha_candele(df):
+                disegna = "linea"
+                nota = ("Per questo strumento ci sono solo i prezzi di chiusura (file importato o storico "
+                        "salvato prima delle candele): mostro la linea. Dopo il prossimo «Aggiorna dati» le "
+                        "candele saranno disponibili, se la fonte le fornisce.")
+            if disegna in CANDELE:
+                df = calcoli.ricampiona(df, self.regola_candele())
+                if disegna == "heikin":
+                    df = calcoli.heikin_ashi(df)
+            medie = calcoli.medie_mobili(chiusure) if self.casella_medie.isChecked() else None
+            stop = calcoli.linea_stop(chiusure, self.stop_pct(), self.inizio) if self.casella_stop.isChecked() else None
+            log = self.casella_log.isChecked()
+            self.grafico.imposta(disegna, df, chiusure, self.inizio, self.fine, medie=medie, stop=stop,
+                                 volumi=self.casella_volumi.isChecked(), log=log)
+            if self.casella_volumi.isChecked() and not df["volume"].notna().any():
+                nota = (nota + " " if nota else "") + "Nessun dato sui volumi per questo strumento."
+            self.pila.setCurrentWidget(self.grafico)
+        elif tipo == "perdita":
+            self.grafico_semplice.perdita(calcoli.perdita_dal_massimo(calcoli.taglia(chiusure, self.inizio, self.fine)))
+            self.pila.setCurrentWidget(self.grafico_semplice)
+        elif tipo == "mensili":
+            tab = calcoli.tabella_rendimenti_mensili(calcoli.taglia(chiusure, self.inizio, self.fine))
+            self.tabella_mensile.imposta(tab)
+            self.pila.setCurrentWidget(self.tabella_mensile)
+            if len(tab) == 0:
+                nota = "Periodo troppo corto per i rendimenti mensili."
+        elif tipo == "distribuzione":
+            d = calcoli.distribuzione(calcoli.taglia(chiusure, self.inizio, self.fine))
+            self.grafico_distribuzione.distribuzione(d)
+            self.pila.setCurrentWidget(self.grafico_distribuzione)
+            if d:
+                nota = ""
+                self.spiegazione.setText(
+                    SPIEGAZIONI["distribuzione"] + f" Su {d['giorni']} giorni: {_pct(d['positivi'], False)} in "
+                    f"rialzo; giorno peggiore {d['peggiore']:+.1f}%".replace(".", ",") +
+                    f" ({d['data_peggiore']:%d/%m/%Y}), migliore {d['migliore']:+.1f}%".replace(".", ",") +
+                    f" ({d['data_migliore']:%d/%m/%Y}).")
+            else:
+                nota = "Periodo troppo corto per la distribuzione (servono almeno 20 giorni)."
+        self.nota.setText(nota)
+        self.nota.setVisible(bool(nota))
+        self.aggiorna_numeri()
+
+    # ============================================================== numeri
+    def aggiorna_numeri(self) -> None:
+        if self.inizio is None or len(self._chiusure) == 0:
+            return
+        n = calcoli.numeri_chiave(self._chiusure, self.inizio, self.fine, self.periodo_rapido)
+        info = db.strumento(self.ticker) or {}
+        valuta = info.get("valuta") or ""
+        d = 4 if (n["prezzo"] or 0) < 1 else 2
+        self.valore_prezzo.setText(f"{numero(n['prezzo'], d)} {valuta}".strip())
+        self.sotto_prezzo.setText(f"{_pct(n['variazione_giorno'])} rispetto al giorno prima · "
+                                  f"{n['data']:%d/%m/%Y}" if n["data"] else "")
+        self.valore_rendimento.setText(_pct(n["rendimento"]))
+        self.sotto_rendimento.setText(f"dal {self.inizio:%d/%m/%Y} al {self.fine:%d/%m/%Y}")
+        self.valore_rischio.setText(n["rischio"].capitalize() if n["rischio"] else "—")
+        self.sotto_rischio.setText(f"volatilità {_pct(n['volatilita'], False)} all'anno" if n["volatilita"] else
+                                   "servono almeno 20 giorni")
+        self.valore_perdita.setText(_pct(n["perdita_massima"]) if n["perdita_massima"] is not None else "—")
+        self.sotto_perdita.setText(f"dal {n['perdita_dal']:%d/%m/%Y} al {n['perdita_al']:%d/%m/%Y}"
+                                   if n.get("perdita_dal") and (n["perdita_massima"] or 0) < 0 else "")
+        for etichetta, valore in ((self.valore_rendimento, n["rendimento"]), (self.valore_perdita, n["perdita_massima"])):
+            colore = self._tema.testo if valore is None or abs(valore) < 0.0005 else (
+                self._tema.verde if valore > 0 else self._tema.rosso)
+            etichetta.setStyleSheet(f"color: {colore};")
+        colori_rischio = {"basso": self._tema.verde, "medio": self._tema.giallo, "alto": self._tema.rosso}
+        self.valore_rischio.setStyleSheet(f"color: {colori_rischio.get(n['rischio'], self._tema.testo)};")
+        self.frase.setText(n["frase"])
+        if self.dettagli.isVisible():
+            self._aggiorna_rischio()
+            self.aggiorna_confronto()
+
+    # ============================================================ dettagli
+    def _mostra_dettagli(self, attivo: bool) -> None:
+        self.dettagli.setVisible(attivo)
+        self.pulsante_dettagli.setText("Nascondi dettagli" if attivo else "Mostra dettagli")
+        if attivo:
+            self._aggiorna_rischio()
+            self._aggiorna_fondamentali()
+            self.aggiorna_confronto()
+
+    def _aggiorna_rischio(self) -> None:
+        if len(self._chiusure) == 0:
+            return
+        stop = self.stop_pct()
+        ultimo = float(self._chiusure.iloc[-1])
+        massimo = float(calcoli.taglia(self._chiusure, self.inizio, self.fine).max())
+        livello = massimo * (1 - stop / 100)
+        distanza = ultimo / livello - 1
+        info = db.strumento(self.ticker) or {}
+        valuta = info.get("valuta") or ""
+        testo = (f"Con uno stop del {numero(stop, 1)}% che segue il prezzo, partendo dal massimo del periodo "
+                 f"({numero(massimo)} {valuta}) lo stop sarebbe a <b>{numero(livello)} {valuta}</b>: ")
+        if distanza >= 0:
+            testo += f"il prezzo attuale è {_pct(distanza, False)} sopra."
+        else:
+            testo += f"il prezzo attuale è {_pct(-distanza, False)} sotto, quindi lo stop <b>sarebbe già scattato</b>."
+        storia = calcoli.stop_storico(self._chiusure, stop)
+        if storia:
+            testo += (f"<br>Nella storia: comprando in un giorno qualsiasi, lo stop sarebbe scattato entro un anno "
+                      f"nel <b>{_pct(storia['probabilita_stop'], False)}</b> dei {storia['casi']} casi; "
+                      f"rendimento mediano dopo un anno {_pct(storia['rendimento_mediano_senza_stop'])} senza stop e "
+                      f"{_pct(storia['rendimento_mediano_con_stop'])} con lo stop.")
+        else:
+            testo += "<br>Per la prova sullo storico serve più di un anno di prezzi."
+        testo += "<br><span>Lo stop si cambia in Impostazioni → Investimenti.</span>"
+        self.testo_rischio.setText(testo)
+
+    def _aggiorna_fondamentali(self) -> None:
+        if not self.ticker:
+            return
+        dati, quando = fondamentali.carica(self.ticker)
+        us = "." not in self.ticker or self.ticker.endswith(".US")
+        self.pulsante_fondamentali.setVisible(us)
+        if not us:
+            self.testo_fondamentali.setText("Disponibili solo per le società quotate negli Stati Uniti; "
+                                            "gli ETF e i titoli europei non hanno questi dati nella SEC.")
+            return
+        if not dati:
+            self.testo_fondamentali.setText("Non ancora scaricati. Serve il contatto per SEC in Impostazioni → "
+                                            "Fonti e chiavi.")
+            self.pulsante_fondamentali.setText("Scarica i fondamentali")
+            return
+        self.pulsante_fondamentali.setText("Aggiorna i fondamentali")
+        es = dati.get("esercizi") or []
+        righe = ["<table cellspacing='0' cellpadding='4'><tr><th align='left'>Anno</th><th align='right'>Ricavi</th>"
+                 "<th align='right'>Utile netto</th><th align='right'>Margine netto</th>"
+                 "<th align='right'>Passivo / attivo</th></tr>"]
+        for e in es[-5:]:
+            def mld(v):
+                return "—" if v is None else numero(v / 1e9, 1) + " mld"
+            righe.append(f"<tr><td>{e['anno']}</td><td align='right'>{mld(e.get('ricavi'))}</td>"
+                         f"<td align='right'>{mld(e.get('utile_netto'))}</td>"
+                         f"<td align='right'>{_pct(e.get('margine_netto'), False)}</td>"
+                         f"<td align='right'>{_pct(e.get('passivo_su_attivo'), False)}</td></tr>")
+        righe.append("</table>")
+        oss = dati.get("osservazioni") or []
+        testo = f"<b>{dati.get('nome', '')}</b> · valuta {dati.get('valuta', 'USD')}" + "".join(righe)
+        if oss:
+            testo += "<br>" + "<br>".join(f"• {o}" for o in oss[:4])
+        if quando:
+            testo += f"<br><span>Aggiornati il {str(quando)[:10]}.</span>"
+        self.testo_fondamentali.setText(testo)
+
+    def scarica_fondamentali(self) -> Lavoro | None:
+        if not self.ticker or self._lavoro is not None:
+            return None
+        self.pulsante_fondamentali.setEnabled(False)
+        self.testo_fondamentali.setText("Scarico i bilanci dalla SEC…")
+        lavoro = Lavoro(fondamentali.scarica, self.ticker, parent=self)
+        lavoro.finito.connect(lambda _: self._aggiorna_fondamentali())
+        lavoro.errore.connect(lambda m: self.testo_fondamentali.setText(m))
+        lavoro.finished.connect(self._fine_fondamentali)
+        self._lavoro = lavoro
+        lavoro.start()
+        return lavoro
+
+    def _fine_fondamentali(self) -> None:
+        self._lavoro = None
+        self.pulsante_fondamentali.setEnabled(True)
+
+    def aggiorna_confronto(self) -> None:
+        if not self.ticker or self.inizio is None:
+            return
+        scelti = [self.ticker] + [cb.currentData() for cb in self.confronti if cb.currentData()]
+        scelti = list(dict.fromkeys(scelti))
+        serie = {t: db.carica_prezzi(t) for t in scelti}
+        tab = calcoli.base_100(serie, self.inizio, self.fine)
+        if len(tab) == 0 or len(scelti) == 1:
+            self.grafico_confronto.pulisci()
+            self.testo_confronto.setText("Scegli fino a 3 strumenti da mettere a confronto.")
+            if len(tab):
+                self.grafico_confronto.linee([{"nome": self.ticker, "date": tab.index,
+                                               "valori": tab[self.ticker].to_numpy(), "asse": "sinistra"}])
+            return
+        tracce = [{"nome": c, "date": tab.index, "valori": tab[c].to_numpy(), "asse": "sinistra"} for c in tab.columns]
+        self.grafico_confronto.linee(tracce)
+        finali = tab.iloc[-1].sort_values(ascending=False)
+        self.testo_confronto.setText("Dal " + f"{tab.index[0]:%d/%m/%Y}: " +
+                                     ", ".join(f"{c} {_pct(v / 100 - 1)}" for c, v in finali.items()) + ".")
+
+    # ============================================================== viste
+    def _ricarica_viste(self) -> None:
+        self.elenco_viste.clear()
+        for v in db.viste():
+            it = QListWidgetItem(v["nome"])
+            it.setData(Qt.ItemDataRole.UserRole, v)
+            self.elenco_viste.addItem(it)
+        if self.elenco_viste.count() == 0:
+            it = QListWidgetItem("Nessun grafico salvato: creane uno con «Crea grafico…».")
+            it.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.elenco_viste.addItem(it)
+
+    def _vista_scelta(self) -> dict | None:
+        it = self.elenco_viste.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if it else None
+
+    def apri_crea_grafico(self, vista: dict | None = None) -> DialogoCreaGrafico:
+        conf = vista["configurazione"] if vista else None
+        if conf is None and self.ticker:
+            conf = {"serie": [{"codice": f"prezzo:{self.ticker}", "asse": "sinistra"}], "tipo": "linea",
+                    "periodo": {"dal": self.inizio.isoformat(), "al": self.fine.isoformat()} if self.periodo_rapido is None
+                    else {"rapido": self.periodo_rapido}, "raggruppamento": "G", "scala": "normale"}
+        d = DialogoCreaGrafico(self.dialoghi, self, conf, vista["nome"] if vista else "",
+                               vista["uuid"] if vista else None, self._tema)
+        d.vistaSalvata.connect(lambda _: (self._ricarica_viste(), self.avviso.emit("Grafico salvato.")))
+        self._dialogo_grafico = d
+        d.open()
+        return d
+
+    def apri_vista(self, vista: dict | None) -> DialogoCreaGrafico | None:
+        if not vista:
+            return None
+        return self.apri_crea_grafico(vista)
+
+    def elimina_vista(self) -> bool:
+        v = self._vista_scelta()
+        if not v:
+            return False
+        if not self.dialoghi.conferma(self, "Elimina grafico", f"Elimino il grafico «{v['nome']}»?", si="Elimina"):
+            return False
+        db.elimina_vista(v["uuid"])
+        self._ricarica_viste()
+        return True
+
+    # =========================================================== esporta
+    def _widget_visibile(self):
+        return self.pila.currentWidget()
+
+    def esporta_immagine(self):
+        if not self.ticker:
+            return None
+        nome = f"{self.ticker} {TIPI[self.tipo.currentData()]} {date.today():%Y-%m-%d}.png"
+        dest = self.dialoghi.salva_con_nome(self, "Esporta immagine", nome, "Immagine PNG (*.png)")
+        if not dest:
+            return None
+        self._widget_visibile().grab().save(str(dest), "PNG")
+        self.avviso.emit(f"Immagine salvata: {dest}")
+        return dest
+
+    def esporta_dati(self):
+        if not self.ticker or self.inizio is None:
+            return None
+        nome = f"{self.ticker} {self.inizio:%Y-%m-%d} {self.fine:%Y-%m-%d}.csv"
+        dest = self.dialoghi.salva_con_nome(self, "Esporta dati", nome, "File CSV (*.csv)")
+        if not dest:
+            return None
+        df = calcoli.taglia(self._ohlc, self.inizio, self.fine).copy()
+        df.index = [d.date() for d in df.index]
+        df.index.name = "Data"
+        df.columns = ["Apertura", "Massimo", "Minimo", "Chiusura", "Volume"]
+        df.reset_index().to_csv(dest, sep=";", decimal=",", index=False, encoding="utf-8-sig")
+        self.avviso.emit(f"Dati salvati: {dest}")
+        return dest
+

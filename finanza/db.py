@@ -11,6 +11,7 @@ Versioni dello schema:
      simulazioni salvate, tabelle del Bilancio (importi in centesimi), registro degli aggiornamenti.
   4  fonte di ogni prezzo e di ogni valore macro, conteggio giornaliero delle richieste alle fonti,
      esiti della verifica incrociata tra fonti.
+  5  apertura, massimo, minimo e volume di ogni giorno (per le candele), grafici e periodi salvati.
 Un archivio di una versione precedente viene aggiornato in automatico, dopo averne fatto una copia
 nella stessa cartella.
 """
@@ -28,7 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 
-VERSIONE_SCHEMA = 4
+VERSIONE_SCHEMA = 5
 
 COLONNE_POSIZIONI = [
     "ticker",
@@ -294,8 +295,37 @@ def _a_v4(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _a_v5(conn: sqlite3.Connection) -> None:
+    colonne = _colonne(conn, "prezzi")
+    for nome in ("apertura", "massimo", "minimo", "volume"):
+        if nome not in colonne:
+            conn.execute(f"ALTER TABLE prezzi ADD COLUMN {nome} REAL")
+    if "ohlc" not in _colonne(conn, "strumenti"):
+        # 0 = lo storico ha solo le chiusure: al prossimo aggiornamento si riscarica una volta completo
+        conn.execute("ALTER TABLE strumenti ADD COLUMN ohlc INTEGER NOT NULL DEFAULT 0")
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS viste_grafici (
+            uuid TEXT PRIMARY KEY,
+            nome TEXT NOT NULL,
+            configurazione TEXT NOT NULL,
+            creato TEXT NOT NULL,
+            modificato TEXT NOT NULL,
+            eliminato TEXT
+        );
+        CREATE TABLE IF NOT EXISTS periodi_salvati (
+            uuid TEXT PRIMARY KEY,
+            nome TEXT NOT NULL,
+            inizio TEXT,
+            fine TEXT,
+            creato TEXT NOT NULL,
+            modificato TEXT NOT NULL,
+            eliminato TEXT
+        );
+    """)
+
+
 # Passaggi di aggiornamento: l'elemento i porta l'archivio dalla versione i alla i+1.
-_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4)
+_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5)
 assert len(_PASSAGGI) == VERSIONE_SCHEMA
 
 
@@ -551,11 +581,11 @@ def strumento(ticker: str, percorso=None) -> dict | None:
     t = normalizza_ticker(ticker)
     with connessione(percorso) as c:
         r = c.execute(
-            "SELECT ticker, nome, valuta, fonte, tipo, aggiornato FROM strumenti WHERE ticker = ?", (t,)
+            "SELECT ticker, nome, valuta, fonte, tipo, aggiornato, ohlc FROM strumenti WHERE ticker = ?", (t,)
         ).fetchone()
     if not r:
         return None
-    return dict(zip(("ticker", "nome", "valuta", "fonte", "tipo", "aggiornato"), r))
+    return dict(zip(("ticker", "nome", "valuta", "fonte", "tipo", "aggiornato", "ohlc"), r))
 
 
 def carica_strumenti(percorso=None) -> pd.DataFrame:
@@ -582,18 +612,51 @@ def elimina_strumento(ticker: str, percorso=None) -> None:
 
 # ------------------------------------------------------------------ prezzi
 
-def salva_prezzi(ticker: str, serie: pd.Series, percorso=None, sostituisci: bool = False,
+def _opz(v) -> float | None:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def salva_prezzi(ticker: str, serie, percorso=None, sostituisci: bool = False,
                  fonte: str | None = None) -> int:
-    """Salva i prezzi di chiusura; «fonte» è l'etichetta della fonte da cui arrivano."""
+    """Salva i prezzi. «serie» è una serie di chiusure oppure una tabella con le colonne apertura,
+    massimo, minimo, chiusura, volume. «fonte» è l'etichetta della fonte da cui arrivano."""
     t = normalizza_ticker(ticker)
-    s = serie.dropna()
-    righe = [(t, pd.Timestamp(i).strftime("%Y-%m-%d"), float(v), fonte) for i, v in s.items()]
+    if isinstance(serie, pd.DataFrame):
+        df = serie[serie["chiusura"].notna()]
+        righe = [(t, pd.Timestamp(i).strftime("%Y-%m-%d"), float(r["chiusura"]), fonte,
+                  _opz(r.get("apertura")), _opz(r.get("massimo")), _opz(r.get("minimo")), _opz(r.get("volume")))
+                 for i, r in df.iterrows()]
+    else:
+        s = serie.dropna()
+        righe = [(t, pd.Timestamp(i).strftime("%Y-%m-%d"), float(v), fonte, None, None, None, None)
+                 for i, v in s.items()]
     with connessione(percorso) as c:
         c.execute("INSERT OR IGNORE INTO strumenti (ticker) VALUES (?)", (t,))
         if sostituisci:
             c.execute("DELETE FROM prezzi WHERE ticker = ?", (t,))
-        c.executemany("INSERT OR REPLACE INTO prezzi (ticker, data, chiusura, fonte) VALUES (?,?,?,?)", righe)
+        c.executemany("INSERT OR REPLACE INTO prezzi (ticker, data, chiusura, fonte, apertura, massimo, minimo, "
+                      "volume) VALUES (?,?,?,?,?,?,?,?)", righe)
     return len(righe)
+
+
+def carica_ohlc(ticker: str, percorso=None) -> pd.DataFrame:
+    """Tabella dei prezzi con apertura, massimo, minimo, chiusura e volume (vuoti dove mancano)."""
+    t = normalizza_ticker(ticker)
+    with connessione(percorso) as c:
+        df = pd.read_sql_query("SELECT data, apertura, massimo, minimo, chiusura, volume FROM prezzi "
+                               "WHERE ticker = ? ORDER BY data", c, params=(t,))
+    df.index = pd.to_datetime(df.pop("data"))
+    df.index.name = "data"
+    return df.astype(float)
+
+
+def segna_ohlc(ticker: str, completo: bool = True, percorso=None) -> None:
+    with connessione(percorso) as c:
+        c.execute("UPDATE strumenti SET ohlc = ? WHERE ticker = ?", (1 if completo else 0, normalizza_ticker(ticker)))
 
 
 def fonti_prezzi(ticker: str, percorso=None) -> dict[str, int]:
@@ -817,8 +880,70 @@ def scrivi_impostazione(chiave: str, valore, percorso=None) -> None:
 
 def svuota(tabelle=("posizioni", "prezzi", "strumenti", "serie_macro", "documenti"), percorso=None) -> None:
     ammesse = {"posizioni", "prezzi", "strumenti", "serie_macro", "documenti", "impostazioni", "simulazioni",
-               "movimenti", "abbonamenti", "regole_categorie", "profili_banca", "conti", "uso_fonti", "verifiche"}
+               "movimenti", "abbonamenti", "regole_categorie", "profili_banca", "conti", "uso_fonti", "verifiche",
+               "viste_grafici", "periodi_salvati"}
     with connessione(percorso) as c:
         for t in tabelle:
             if t in ammesse:
                 c.execute(f"DELETE FROM {t}")
+
+
+# ----------------------------------------------------- grafici e periodi salvati
+
+def salva_vista(nome: str, configurazione: dict, codice: str | None = None, percorso=None) -> str:
+    """Crea o aggiorna una vista (grafico personalizzato) e ne restituisce il codice."""
+    ora = adesso()
+    testo = json.dumps(configurazione, ensure_ascii=False, sort_keys=True)
+    with connessione(percorso) as c:
+        if codice and c.execute("SELECT 1 FROM viste_grafici WHERE uuid = ?", (codice,)).fetchone():
+            c.execute("UPDATE viste_grafici SET nome = ?, configurazione = ?, modificato = ?, eliminato = NULL "
+                      "WHERE uuid = ?", (nome.strip(), testo, ora, codice))
+            return codice
+        codice = codice or nuovo_uuid()
+        c.execute("INSERT INTO viste_grafici (uuid, nome, configurazione, creato, modificato) VALUES (?,?,?,?,?)",
+                  (codice, nome.strip(), testo, ora, ora))
+    return codice
+
+
+def viste(percorso=None) -> list[dict]:
+    with connessione(percorso) as c:
+        righe = c.execute("SELECT uuid, nome, configurazione, modificato FROM viste_grafici "
+                          "WHERE eliminato IS NULL ORDER BY nome COLLATE NOCASE").fetchall()
+    esito = []
+    for codice, nome, conf, modificato in righe:
+        try:
+            dati = json.loads(conf)
+        except json.JSONDecodeError:
+            continue
+        esito.append({"uuid": codice, "nome": nome, "configurazione": dati, "modificato": modificato})
+    return esito
+
+
+def elimina_vista(codice: str, percorso=None) -> None:
+    ora = adesso()
+    with connessione(percorso) as c:
+        c.execute("UPDATE viste_grafici SET eliminato = ?, modificato = ? WHERE uuid = ?", (ora, ora, codice))
+
+
+def salva_periodo(nome: str, inizio: date | None, fine: date | None, percorso=None) -> str:
+    ora = adesso()
+    codice = nuovo_uuid()
+    with connessione(percorso) as c:
+        c.execute("INSERT INTO periodi_salvati (uuid, nome, inizio, fine, creato, modificato) VALUES (?,?,?,?,?,?)",
+                  (codice, nome.strip(), inizio.isoformat() if inizio else None,
+                   fine.isoformat() if fine else None, ora, ora))
+    return codice
+
+
+def periodi(percorso=None) -> list[dict]:
+    with connessione(percorso) as c:
+        righe = c.execute("SELECT uuid, nome, inizio, fine FROM periodi_salvati WHERE eliminato IS NULL "
+                          "ORDER BY creato").fetchall()
+    return [{"uuid": r[0], "nome": r[1], "inizio": date.fromisoformat(r[2]) if r[2] else None,
+             "fine": date.fromisoformat(r[3]) if r[3] else None} for r in righe]
+
+
+def elimina_periodo(codice: str, percorso=None) -> None:
+    ora = adesso()
+    with connessione(percorso) as c:
+        c.execute("UPDATE periodi_salvati SET eliminato = ?, modificato = ? WHERE uuid = ?", (ora, ora, codice))

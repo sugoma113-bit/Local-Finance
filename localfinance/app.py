@@ -187,16 +187,27 @@ def dati_di_prova() -> None:
     import pandas as pd
 
     oggi = date.today()
-    giorni = pd.bdate_range(end=oggi - timedelta(days=1), periods=300)
+    giorni = pd.bdate_range(end=oggi - timedelta(days=1), periods=900)
     for ticker, nome, fonte, valuta, ritardo, seme in (
             ("VWCE.DE", "Vanguard FTSE All-World (PROVA)", "stooq", "EUR", 0, 1),
             ("AAPL", "Apple (PROVA)", "tiingo", "USD", 0, 2),
             ("ENI.MI", "Eni (PROVA)", "eodhd", "EUR", 12, 3),
             ("ETF MIO", "ETF importato da file (PROVA)", "csv", "EUR", 0, 4)):
         g = giorni[: len(giorni) - ritardo]
-        valori = 100 * np.exp(np.cumsum(np.random.default_rng(seme).normal(0.0003, 0.01, len(g))))
-        db.salva_prezzi(ticker, pd.Series(valori, index=g), sostituisci=True, fonte=fonte)
+        rng = np.random.default_rng(seme)
+        chiusure = 100 * np.exp(np.cumsum(rng.normal(0.0003, 0.01, len(g))))
+        if fonte in ("stooq", "tiingo"):
+            aperture = np.r_[chiusure[0], chiusure[:-1]] * (1 + rng.normal(0, 0.002, len(g)))
+            tab = pd.DataFrame({"apertura": aperture,
+                                "massimo": np.maximum(aperture, chiusure) * (1 + np.abs(rng.normal(0, 0.004, len(g)))),
+                                "minimo": np.minimum(aperture, chiusure) * (1 - np.abs(rng.normal(0, 0.004, len(g)))),
+                                "chiusura": chiusure, "volume": rng.integers(200_000, 2_000_000, len(g)).astype(float)},
+                               index=g)
+            db.salva_prezzi(ticker, tab, sostituisci=True, fonte=fonte)
+        else:
+            db.salva_prezzi(ticker, pd.Series(chiusure, index=g), sostituisci=True, fonte=fonte)
         db.registra_strumento(ticker, nome=nome, valuta=valuta, fonte=fonte, aggiornato=db.adesso())
+        db.segna_ohlc(ticker, True)
     db.salva_verifica("VWCE.DE", {"giorno": giorni[-1].date().isoformat(), "fonte_a": "stooq", "prezzo_a": 100.0,
                                   "fonte_b": "eodhd", "prezzo_b": 100.2, "scarto_pct": 0.2, "esito": "concorde"})
     db.salva_verifica("AAPL", {"giorno": giorni[-1].date().isoformat(), "fonte_a": "tiingo", "prezzo_a": 100.0,
@@ -248,6 +259,39 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     passi.append(lambda: foto("B_dati_dettagli"))
     passi.append(lambda: finestra.pagina_dati.widget().grab().save(str(cartella / "B_dati_intera.png")))
     passi.append(lambda: finestra.pagina_dati.pulsante_dettagli.setChecked(False))
+    # sezione Analisi: un'immagine per tipo di grafico
+    pa = finestra.pagina_analisi
+    passi.append(lambda: pa.ricarica_strumenti())
+    passi.append(lambda: pa.mostra("VWCE.DE"))
+    passi.append(lambda: finestra.vai_a("analisi", salva=False))
+    for chiave_tipo, periodo in (("linea", "1A"), ("candele", "6M"), ("ohlc", "3M"), ("heikin", "6M"),
+                                 ("area", "3A"), ("perdita", "3A"), ("mensili", "MAX"), ("distribuzione", "1A")):
+        passi.append(lambda k=chiave_tipo: pa.tipo.setCurrentIndex(pa.tipo.findData(k)))
+        passi.append(lambda pr=periodo: pa.scegli_periodo(pr))
+        if chiave_tipo == "candele":
+            passi.append(lambda: (pa.casella_medie.setChecked(True), pa.casella_volumi.setChecked(True)))
+        passi.append(lambda n=f"B_analisi_{chiave_tipo}": foto(n))
+        if chiave_tipo == "candele":
+            passi.append(lambda: (pa.casella_medie.setChecked(False), pa.casella_volumi.setChecked(False)))
+    passi.append(lambda: pa.tipo.setCurrentIndex(pa.tipo.findData("linea")))
+    passi.append(lambda: pa.confronti[0].setCurrentIndex(pa.confronti[0].findData("AAPL")))
+    passi.append(lambda: pa.pulsante_dettagli.setChecked(True))
+    passi.append(lambda: pa.widget().grab().save(str(cartella / "B_analisi_intera.png")))
+    passi.append(lambda: pa.pulsante_dettagli.setChecked(False))
+    passi.append(lambda: pa.mostra("ENI.MI"))
+    passi.append(lambda: pa.tipo.setCurrentIndex(pa.tipo.findData("candele")))
+    passi.append(lambda: foto("B_analisi_candele_non_disponibili"))
+    passi.append(lambda: pa.tipo.setCurrentIndex(pa.tipo.findData("linea")))
+
+    def crea_grafico():
+        d = pa.apri_crea_grafico()
+        d.scegli("prezzo:AAPL", "destra")
+        d.periodo.setCurrentIndex(d.periodo.findData("3A"))
+        prova_avvio.dialogo = d
+
+    passi.append(crea_grafico)
+    passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_crea_grafico.png")))
+    passi.append(lambda: prova_avvio.dialogo.close())
     # testo grande e colori per daltonici
     passi.append(lambda: setattr(p, "dimensione_testo", "grande"))
     passi.append(lambda: setattr(p, "daltonici", True))

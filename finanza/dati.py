@@ -26,6 +26,7 @@ from . import chiavi, db
 from . import file_prezzi as _file_prezzi
 from .fonti import alphavantage as _alpha
 from .fonti import eodhd as _eodhd
+from .fonti import ohlc as _ohlc
 from .fonti import simboli
 from .fonti import stooq as _stooq
 from .fonti import tiingo as _tiingo
@@ -238,7 +239,7 @@ def _da_fonte(funzione, *args):
 
 
 def scarica_tiingo(ticker: str, inizio: date | None = None, percorso=None) -> pd.Series:
-    return _da_fonte(_tiingo.scarica_prezzi, simboli.per_fonte(ticker, "tiingo") or ticker,
+    return _da_fonte(_tiingo.scarica_ohlc, simboli.per_fonte(ticker, "tiingo") or ticker,
                      chiavi.leggi("tiingo"), inizio)
 
 
@@ -246,25 +247,25 @@ def scarica_stooq(ticker: str, inizio: date | None = None, percorso=None) -> pd.
     simbolo = simboli.per_fonte(ticker, "stooq")
     if not simbolo:
         raise ErroreDati(f"Stooq non copre la borsa di {ticker}.")
-    return _da_fonte(_stooq.scarica_prezzi, simbolo, chiavi.leggi("stooq"), inizio)
+    return _da_fonte(_stooq.scarica_ohlc, simbolo, chiavi.leggi("stooq"), inizio)
 
 
 def scarica_alpha_vantage(ticker: str, inizio: date | None = None, percorso=None) -> pd.Series:
     simbolo = simboli.per_fonte(ticker, "alpha_vantage")
     if not simbolo:
         raise ErroreDati(f"Alpha Vantage non copre la borsa di {ticker}.")
-    return _da_fonte(_alpha.scarica_prezzi, simbolo, chiavi.leggi("alpha_vantage"), inizio)
+    return _da_fonte(_alpha.scarica_ohlc, simbolo, chiavi.leggi("alpha_vantage"), inizio)
 
 
 def scarica_eodhd(ticker: str, inizio: date | None = None, percorso=None) -> pd.Series:
     simbolo = simboli.per_fonte(ticker, "eodhd")
     if not simbolo:
         raise ErroreDati(f"EODHD non copre la borsa di {ticker}.")
-    return _da_fonte(_eodhd.scarica_prezzi, simbolo, chiavi.leggi("eodhd"), inizio)
+    return _da_fonte(_eodhd.scarica_ohlc, simbolo, chiavi.leggi("eodhd"), inizio)
 
 
 def scarica_yahoo(ticker: str, inizio: date | None = None, percorso=None) -> pd.Series:
-    return _da_fonte(_yahoo.scarica_prezzi, simboli.per_fonte(ticker, "yahoo") or ticker, inizio)
+    return _da_fonte(_yahoo.scarica_ohlc, simboli.per_fonte(ticker, "yahoo") or ticker, inizio)
 
 
 # Le funzioni si cercano qui al momento dell'uso: i test possono sostituirle.
@@ -283,22 +284,28 @@ def giorno_lavorativo_precedente(oggi: date) -> date:
     return g
 
 
-def _scarica(fonte: str, ticker: str, inizio: date | None, oggi: date, percorso) -> pd.Series:
+def _scarica(fonte: str, ticker: str, inizio: date | None, oggi: date, percorso) -> pd.DataFrame:
+    """Tabella con apertura, massimo, minimo, chiusura, volume (anche da fonti che danno solo chiusure)."""
     db.conta_richiesta(fonte, percorso)
     try:
-        serie = pd.Series(SCARICATORI[fonte](ticker, inizio, percorso)).dropna()
+        grezzo = SCARICATORI[fonte](ticker, inizio, percorso)
     except ErroreDati as e:
         db.segna_errore_fonte(fonte, str(e), percorso)
         raise
-    if len(serie) == 0:
-        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
-    serie.index = pd.DatetimeIndex(serie.index).normalize()
-    serie = serie.astype(float)
-    serie = serie[serie > 0]
+    df = grezzo.copy() if isinstance(grezzo, pd.DataFrame) else _ohlc.da_serie(pd.Series(grezzo).dropna())
+    for col in _ohlc.COLONNE:
+        if col not in df:
+            df[col] = np.nan
+    df = df[_ohlc.COLONNE].astype(float)
+    if len(df) == 0:
+        return df
+    df.index = pd.DatetimeIndex(df.index).normalize()
+    df = df[df["chiusura"] > 0]
     # Il prezzo di oggi può essere ancora provvisorio: si salvano solo le giornate concluse.
-    serie = serie[serie.index < pd.Timestamp(oggi)]
-    serie = serie[~serie.index.duplicated(keep="last")].sort_index()
-    return serie
+    df = df[df.index < pd.Timestamp(oggi)]
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    df.index.name = "data"
+    return _ohlc.sistema(df)
 
 
 def _scarto_max(a: pd.Series, b: pd.Series) -> float | None:
@@ -314,17 +321,19 @@ def _aggiorna_da(fonte: str, t: str, info: dict | None, oggi: date, completo: bo
     ultimo = db.ultimo_giorno(t, percorso)
     fonte_dati = db.fonte_ultimo_prezzo(t, percorso) or (info or {}).get("fonte")
     if completo or ultimo is None:
-        serie = _scarica(fonte, t, None, oggi, percorso)
-        if len(serie) == 0:
+        tab = _scarica(fonte, t, None, oggi, percorso)
+        if len(tab) == 0:
             raise ErroreDati(f"Nessun dato ricevuto per {t}.")
-        nuovi = db.salva_prezzi(t, serie, percorso, sostituisci=True, fonte=fonte)
+        nuovi = db.salva_prezzi(t, tab, percorso, sostituisci=True, fonte=fonte)
         registra(fonte)
+        db.segna_ohlc(t, True, percorso)
         return {"stato": "aggiornato", "nuovi": nuovi}
 
     # Aggiornamento parziale: si riscaricano anche alcuni giorni già salvati per verificare che lo
     # storico non sia stato ricalcolato (dividendi, frazionamenti) e, se la fonte è diversa, che
     # dica le stesse cose della fonte precedente.
-    serie = _scarica(fonte, t, ultimo - timedelta(days=12), oggi, percorso)
+    tab = _scarica(fonte, t, ultimo - timedelta(days=12), oggi, percorso)
+    serie = tab["chiusura"]
     salvata = db.carica_prezzi(t, percorso)
     scarto = _scarto_max(serie, salvata)
     stessa_fonte = fonte_dati in (None, fonte)
@@ -337,12 +346,13 @@ def _aggiorna_da(fonte: str, t: str, info: dict | None, oggi: date, completo: bo
                 raise ErroreDati(f"Nessun dato ricevuto per {t}.")
             nuovi = db.salva_prezzi(t, completa, percorso, sostituisci=True, fonte=fonte)
             registra(fonte)
+            db.segna_ohlc(t, True, percorso)
             return {"stato": "storico ricalcolato" if stessa_fonte else "storico sostituito", "nuovi": nuovi}
         raise ErroreDati(f"{nome_fonte(fonte)} dà prezzi diversi da quelli salvati per {t} "
                          f"(scarto {scarto * 100:.1f}%): non li mescolo.")
     if scarto is None and not stessa_fonte:
         raise ErroreDati(f"{nome_fonte(fonte)} non ha giorni in comune con i dati salvati di {t}.")
-    nuova = serie[serie.index > pd.Timestamp(ultimo)]
+    nuova = tab[tab.index > pd.Timestamp(ultimo)]
     registra(fonte if stessa_fonte else None)
     if len(nuova) == 0:
         return {"stato": "nessun nuovo dato", "nuovi": 0}
@@ -384,7 +394,9 @@ def aggiorna_cache(
     ultimo = db.ultimo_giorno(t, percorso)
     if fonte is not None and fonte_salvata and fonte_salvata != fonte and ultimo is not None:
         completo = True  # scelta esplicita di un'altra fonte: si sostituisce lo storico
-    if not completo and ultimo is not None and ultimo >= giorno_lavorativo_precedente(oggi):
+    # storici salvati prima delle candele: si riscaricano una volta completi (apertura, massimo, minimo)
+    serve_ohlc = bool(info) and ultimo is not None and not info.get("ohlc") and fonte_salvata != "csv"
+    if not completo and not serve_ohlc and ultimo is not None and ultimo >= giorno_lavorativo_precedente(oggi):
         if nome is not None or valuta is not None or tipo is not None:
             db.registra_strumento(t, nome=nome, valuta=valuta, tipo=tipo, percorso=percorso)
         return {"ticker": t, "stato": "già aggiornato", "nuovi": 0, "ultimo": ultimo,
@@ -412,8 +424,9 @@ def aggiorna_cache(
         if not sotto_il_limite(f, percorso):
             tentativi.append((f, "limite giornaliero raggiunto"))
             continue
+        completo_qui = completo or (serve_ohlc and FONTI[f]["storico"] == "completo")
         try:
-            esito = _aggiorna_da(f, t, info, oggi, completo, percorso, registra)
+            esito = _aggiorna_da(f, t, info, oggi, completo_qui, percorso, registra)
         except ErroreDati as e:
             tentativi.append((f, str(e)))
             ultimo_errore = e
@@ -460,7 +473,7 @@ def verifica_incrociata(ticker: str, oggi: date | None = None, percorso=None, fo
     fonte_b = altre[0]
     ultimo = salvata.index[-1].date()
     try:
-        confronto = _scarica(fonte_b, t, ultimo - timedelta(days=10), oggi, percorso)
+        confronto = _scarica(fonte_b, t, ultimo - timedelta(days=10), oggi, percorso)["chiusura"]
     except ErroreDati as e:
         esito = {"giorno": ultimo.isoformat(), "fonte_a": fonte_a, "fonte_b": fonte_b, "esito": "errore",
                  "dettaglio": str(e)}

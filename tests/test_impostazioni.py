@@ -59,6 +59,9 @@ class DialoghiFinti:
     def scegli_colore(self, parent, iniziale):
         return self._r("scegli_colore", iniziale)
 
+    def chiedi_testo(self, parent, titolo, etichetta, iniziale=""):
+        return self._r("chiedi_testo", titolo)
+
     def titoli(self, nome):
         return [a[0] for n, a in self.mostrati if n == nome]
 

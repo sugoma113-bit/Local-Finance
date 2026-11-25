@@ -69,9 +69,9 @@ def _conto_e_movimento(percorso=None, importo_cent=-1250):
 def test_archivio_nuovo_all_ultima_versione_con_categorie(tmp_path):
     p = tmp_path / "nuovo.db"
     with db.connessione(p) as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSIONE_SCHEMA == 4
+        assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSIONE_SCHEMA >= 5
         assert c.execute("SELECT COUNT(*) FROM categorie").fetchone()[0] == len(db.CATEGORIE_PREDEFINITE)
-        assert c.execute("SELECT COUNT(*) FROM registro_versioni").fetchone()[0] == 4
+        assert c.execute("SELECT COUNT(*) FROM registro_versioni").fetchone()[0] == db.VERSIONE_SCHEMA
     assert not list(tmp_path.glob("*prima-della*"))  # archivio nuovo: nessuna copia preventiva
 
 
@@ -80,10 +80,10 @@ def test_aggiornamento_dalla_versione_1_con_copia_preventiva(tmp_path):
     _archivio_v1(p)
     df = db.carica_posizioni(p, con_codice=True)
     assert df.loc[0, "ticker"] == "ENI.MI" and df.loc[0, "valuta"] == "EUR" and len(df.loc[0, "uuid"]) == 36
-    copie_prima = list(tmp_path.glob("vecchio-prima-della-v4-*.db"))
+    copie_prima = list(tmp_path.glob(f"vecchio-prima-della-v{db.VERSIONE_SCHEMA}-*.db"))
     assert len(copie_prima) == 1
     assert db.versione_archivio(copie_prima[0]) == 0  # la copia è l'archivio originale
-    assert db.versione_archivio(p) == 4
+    assert db.versione_archivio(p) == db.VERSIONE_SCHEMA
     assert db.carica_prezzi("ENI.MI", p).iloc[0] == pytest.approx(13.1)
 
 

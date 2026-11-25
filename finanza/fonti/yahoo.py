@@ -12,6 +12,7 @@ from urllib.parse import quote
 import pandas as pd
 
 from .http import ErroreFonte, scarica_json
+from .ohlc import chiusure, tabella
 
 BASE = "https://query1.finance.yahoo.com"
 NOME = "Yahoo Finance"
@@ -19,6 +20,10 @@ _INTESTAZIONI = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
 
 def analizza(dati) -> pd.Series:
+    return chiusure(analizza_ohlc(dati))
+
+
+def analizza_ohlc(dati) -> pd.DataFrame:
     try:
         risultato = dati["chart"]["result"]
         if not risultato:
@@ -27,38 +32,39 @@ def analizza(dati) -> pd.Series:
         r = risultato[0]
         tempi = r.get("timestamp") or []
         ind = r.get("indicators") or {}
-        valori = None
-        if ind.get("adjclose"):
-            valori = ind["adjclose"][0].get("adjclose")
-        if not valori and ind.get("quote"):
-            valori = ind["quote"][0].get("close")
+        q = (ind.get("quote") or [{}])[0] or {}
+        corrette = (ind.get("adjclose") or [{}])[0].get("adjclose") if ind.get("adjclose") else None
     except (KeyError, TypeError, IndexError) as e:
         raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.") from e
-    date_, numeri = [], []
-    for t, v in zip(tempi, valori or []):
-        if v is None:
-            continue
-        try:
-            numero = float(v)
-        except (TypeError, ValueError):
-            continue
-        if numero > 0:
-            date_.append(pd.Timestamp(datetime.fromtimestamp(int(t), tz=timezone.utc).date()))
-            numeri.append(numero)
-    serie = pd.Series(numeri, index=pd.DatetimeIndex(date_), dtype=float)
-    serie = serie[~serie.index.duplicated(keep="last")].sort_index()
-    serie.index.name = "data"
-    return serie
+    n = len(tempi)
+
+    def col(nome):
+        v = q.get(nome) or []
+        return list(v) + [None] * (n - len(v))
+
+    aperture, massimi, minimi, chiusure_, volumi = col("open"), col("high"), col("low"), col("close"), col("volume")
+    corrette = list(corrette or []) + [None] * (n - len(corrette or []))
+    righe = []
+    for i, t in enumerate(tempi):
+        giorno = datetime.fromtimestamp(int(t), tz=timezone.utc).date().isoformat()
+        c = chiusure_[i] if chiusure_[i] is not None else corrette[i]
+        righe.append((giorno, aperture[i], massimi[i], minimi[i], c, volumi[i], corrette[i]))
+    return tabella(righe)
 
 
 def scarica_prezzi(simbolo: str, inizio: date | None = None, base: str | None = None,
                    timeout: float = 40) -> pd.Series:
+    return chiusure(scarica_ohlc(simbolo, inizio, base, timeout))
+
+
+def scarica_ohlc(simbolo: str, inizio: date | None = None, base: str | None = None,
+                 timeout: float = 40) -> pd.DataFrame:
     p1 = int(datetime.combine(inizio, time()).replace(tzinfo=timezone.utc).timestamp()) if inizio else 0
     p2 = int(datetime.now(tz=timezone.utc).timestamp())
     dati = scarica_json(f"{base or BASE}/v8/finance/chart/{quote(simbolo, safe='.-^=')}",
                         {"period1": p1, "period2": p2, "interval": "1d", "events": "div,splits"},
                         _INTESTAZIONI, timeout, NOME)
-    serie = analizza(dati)
-    if len(serie) == 0:
+    df = analizza_ohlc(dati)
+    if len(df) == 0:
         raise ErroreFonte(f"{NOME} non ha prezzi per {simbolo}.", 404)
-    return serie
+    return df

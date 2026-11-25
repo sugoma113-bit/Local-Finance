@@ -1,0 +1,577 @@
+"""Grafici dell'app (pyqtgraph): prezzi in linea, area, candele, barre OHLC e Heikin-Ashi, con volumi,
+medie mobili, linea dello stop, valori al passaggio del mouse e barra di navigazione per scegliere il
+periodo; perdita dal massimo, distribuzione dei rendimenti, rendimenti mensili e grafici personalizzati."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+import numpy as np
+import pandas as pd
+import pyqtgraph as pg
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPicture
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+
+from finanza import grafici as calcoli
+from finanza.indicatori import MESI
+
+from .temi import TEMI, Tema
+
+pg.setConfigOptions(antialias=True, foreground="#94A3B8", background=None)
+
+MESI_BREVI = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"]
+GIORNO = 86400
+
+
+def con_trasparenza(colore: str, alfa: float) -> QColor:
+    """Colore #RRGGBB con opacità (0–1), nel formato che vogliono i grafici."""
+    c = QColor(colore)
+    c.setAlphaF(max(0.0, min(1.0, alfa)))
+    return c
+
+
+def secondi(indice) -> np.ndarray:
+    """Date -> secondi dal 1970 (UTC), la scala dell'asse orizzontale."""
+    idx = pd.DatetimeIndex(indice).normalize()
+    if idx.tz is not None:
+        idx = idx.tz_convert(None)
+    return idx.as_unit("s").asi8.astype(float)
+
+
+def da_secondi(x: float) -> date:
+    return datetime.fromtimestamp(float(x), tz=timezone.utc).date()
+
+
+def numero(x: float, decimali: int = 2) -> str:
+    if x is None or not np.isfinite(x):
+        return "—"
+    testo = f"{x:,.{decimali}f}"
+    return testo.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def decimali_per(valori) -> int:
+    v = np.nanmedian(np.abs(np.asarray(valori, dtype=float))) if len(valori) else 1
+    return 4 if v < 1 else 3 if v < 10 else 2
+
+
+class AsseDate(pg.AxisItem):
+    """Asse delle date con i mesi in italiano."""
+
+    def tickStrings(self, valori, scala, spaziatura):  # noqa: N802
+        testi = []
+        for v in valori:
+            try:
+                d = da_secondi(v)
+            except (OverflowError, OSError, ValueError):
+                testi.append("")
+                continue
+            if spaziatura >= 300 * GIORNO:
+                testi.append(str(d.year))
+            elif spaziatura >= 25 * GIORNO:
+                testi.append(f"{MESI_BREVI[d.month - 1]} {d:%y}")
+            else:
+                testi.append(f"{d:%d}/{d:%m}")
+        return testi
+
+    def tickValues(self, minimo, massimo, dimensione):  # noqa: N802
+        """Tacche su inizi d'anno, di mese o su giorni, secondo l'ampiezza."""
+        if not np.isfinite(minimo) or not np.isfinite(massimo) or massimo <= minimo:
+            return []
+        ampiezza = (massimo - minimo) / GIORNO
+        inizio, fine = pd.Timestamp(da_secondi(minimo)), pd.Timestamp(da_secondi(massimo))
+        if ampiezza > 365 * 4:
+            passo = max(1, int(ampiezza / 365 / 8) + 1)
+            date_ = pd.date_range(inizio.to_period("Y").start_time, fine, freq=f"{passo}YS")
+        elif ampiezza > 120:
+            passo = max(1, int(ampiezza / 30 / 9) + 1)
+            date_ = pd.date_range(inizio.to_period("M").start_time, fine, freq=f"{passo}MS")
+        else:
+            passo = max(1, int(ampiezza / 9) + 1)
+            date_ = pd.date_range(inizio.normalize(), fine, freq=f"{passo}D")
+        valori = [float(v) for v in secondi(date_) if minimo <= v <= massimo]
+        return [(passo * GIORNO * (365 if ampiezza > 365 * 4 else 30 if ampiezza > 120 else 1), valori)]
+
+
+class Candele(pg.GraphicsObject):
+    """Candele (corpo pieno) oppure barre OHLC (tacche a sinistra e a destra)."""
+
+    def __init__(self, x, o, h, l, c, su: str, giu: str, barre: bool = False):
+        super().__init__()
+        self._dati = (np.asarray(x, float), np.asarray(o, float), np.asarray(h, float), np.asarray(l, float),
+                      np.asarray(c, float))
+        self._su, self._giu, self._barre = QColor(su), QColor(giu), barre
+        self._immagine = QPicture()
+        self._disegna()
+
+    def _disegna(self) -> None:
+        x, o, h, l, c = self._dati
+        p = QPainter(self._immagine)
+        if len(x) > 1:
+            passo = float(np.median(np.diff(x)))
+        else:
+            passo = GIORNO
+        mezza = passo * 0.35
+        for xi, oi, hi, li, ci in zip(x, o, h, l, c):
+            if not (np.isfinite(oi) and np.isfinite(hi) and np.isfinite(li) and np.isfinite(ci)):
+                continue
+            colore = self._su if ci >= oi else self._giu
+            penna = pg.mkPen(colore, width=1)
+            penna.setCosmetic(True)
+            p.setPen(penna)
+            p.drawLine(QPointF(xi, li), QPointF(xi, hi))
+            if self._barre:
+                p.drawLine(QPointF(xi - mezza, oi), QPointF(xi, oi))
+                p.drawLine(QPointF(xi, ci), QPointF(xi + mezza, ci))
+            else:
+                p.setBrush(pg.mkBrush(colore))
+                alto = max(abs(ci - oi), 1e-9)
+                p.drawRect(QRectF(xi - mezza, min(oi, ci), 2 * mezza, alto))
+        p.end()
+
+    def paint(self, painter, *args):  # noqa: D401
+        painter.drawPicture(0, 0, self._immagine)
+
+    def boundingRect(self):  # noqa: N802
+        return QRectF(self._immagine.boundingRect())
+
+
+def _applica_tema_plot(plot: pg.PlotItem, t: Tema) -> None:
+    for nome in ("left", "bottom", "right"):
+        asse = plot.getAxis(nome)
+        asse.setPen(pg.mkPen(t.bordo))
+        asse.setTextPen(pg.mkPen(t.testo_secondario))
+    plot.showGrid(x=True, y=True, alpha=0.12)
+
+
+class GraficoPrezzi(QWidget):
+    """Grafico principale della sezione Analisi, con volumi e barra di navigazione."""
+
+    intervalloCambiato = Signal(object, object)   # date di inizio e fine scelte trascinando o zoomando
+    ripristinoRichiesto = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._tema: Tema = TEMI["B"]
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.area = pg.GraphicsLayoutWidget()
+        self.area.ci.setSpacing(4)
+        lay.addWidget(self.area)
+        self.prezzi = self.area.addPlot(row=0, col=0, axisItems={"bottom": AsseDate(orientation="bottom")})
+        self.volumi = self.area.addPlot(row=1, col=0, axisItems={"bottom": AsseDate(orientation="bottom")})
+        self.navigatore = self.area.addPlot(row=2, col=0, axisItems={"bottom": AsseDate(orientation="bottom")})
+        self.area.ci.layout.setRowStretchFactor(0, 6)
+        self.area.ci.layout.setRowStretchFactor(1, 1)
+        self.area.ci.layout.setRowStretchFactor(2, 1)
+        self.volumi.setXLink(self.prezzi)
+        self.volumi.getAxis("bottom").setStyle(showValues=False)
+        self.volumi.setMaximumHeight(90)
+        self.navigatore.setMaximumHeight(70)
+        self.navigatore.setMouseEnabled(x=False, y=False)
+        self.navigatore.hideButtons()
+        self.navigatore.getAxis("left").setStyle(showValues=False)
+        self.navigatore.getAxis("left").setWidth(self.prezzi.getAxis("left").width())
+        for plot in (self.prezzi, self.volumi):
+            plot.setMouseEnabled(x=True, y=False)
+            plot.hideButtons()
+        self.volumi.getViewBox().setAutoVisible(y=True)
+        self.volumi.enableAutoRange(axis="y")
+        self.prezzi.disableAutoRange(axis="y")
+        self.volumi.getAxis("left").setStyle(showValues=False)
+        self.regione = pg.LinearRegionItem(movable=True)
+        self.regione.setZValue(10)
+        self.navigatore.addItem(self.regione)
+        self.regione.sigRegionChangeFinished.connect(self._regione_spostata)
+        self.prezzi.sigXRangeChanged.connect(self._zoom)
+        self._attesa = QTimer(self)
+        self._attesa.setSingleShot(True)
+        self._attesa.setInterval(350)
+        self._attesa.timeout.connect(self._emetti_intervallo)
+        self._da_programma = False
+        self._atteso: tuple[float, float] | None = None
+        self._log = False
+        self._limiti: list = []
+        # valori al passaggio del mouse
+        self.linea_mouse = pg.InfiniteLine(angle=90, movable=False)
+        self.etichetta = pg.TextItem(anchor=(0, 0))
+        self.etichetta.setZValue(20)
+        self._x = np.array([])
+        self._righe: list[str] = []
+        self._movimento = pg.SignalProxy(self.prezzi.scene().sigMouseMoved, rateLimit=30, slot=self._mouse)
+        self.prezzi.scene().sigMouseClicked.connect(self._clic)
+        self.vuoto = pg.TextItem("", anchor=(0.5, 0.5))
+        self.mostra_volumi(False)
+        self.applica_tema(self._tema)
+
+    # ------------------------------------------------------------ tema
+    def applica_tema(self, t: Tema) -> None:
+        self._tema = t
+        self.area.setBackground(t.superficie)
+        for plot in (self.prezzi, self.volumi, self.navigatore):
+            _applica_tema_plot(plot, t)
+        self.navigatore.showGrid(x=False, y=False)
+        self.regione.setBrush(pg.mkBrush(con_trasparenza(t.principale, 0.18)))
+        for linea in self.regione.lines:
+            linea.setPen(pg.mkPen(t.principale, width=2))
+            linea.setHoverPen(pg.mkPen(t.testo, width=3))
+        self.linea_mouse.setPen(pg.mkPen(t.testo_secondario, width=1, style=Qt.PenStyle.DashLine))
+        self.etichetta.fill = pg.mkBrush(con_trasparenza(t.superficie_alta, 0.92))
+        self.etichetta.border = pg.mkPen(t.bordo)
+        self.etichetta.setColor(t.testo)
+
+    def mostra_volumi(self, si: bool) -> None:
+        si = bool(si)
+        self.volumi.setVisible(si)
+        self.volumi.setMaximumHeight(90 if si else 0)
+        self.area.ci.layout.setRowStretchFactor(1, 1 if si else 0)
+
+    # ----------------------------------------------------------- dati
+    def imposta(self, tipo: str, df: pd.DataFrame, completo: pd.Series, inizio: date, fine: date,
+                medie: dict[int, pd.Series] | None = None, stop: pd.Series | None = None,
+                volumi: bool = False, log: bool = False, decimali: int | None = None) -> None:
+        """tipo: linea, area, candele, ohlc, heikin. df: tabella già raggruppata e calcolata (anche
+        fuori dal periodo, così trascinando si vede subito il resto)."""
+        t = self._tema
+        self.prezzi.clear()
+        self.volumi.clear()
+        self.navigatore.clear()
+        self.navigatore.addItem(self.regione)
+        self.prezzi.setLogMode(x=False, y=log)
+        self._decimali = decimali if decimali is not None else decimali_per(df["chiusura"].to_numpy() if len(df) else [])
+        if len(df) == 0:
+            self.vuoto.setText("Nessun prezzo da mostrare")
+            self.vuoto.setColor(t.testo_secondario)
+            self.prezzi.addItem(self.vuoto)
+            self._x = np.array([])
+            return
+        x = secondi(df.index)
+        self._x = x
+        self._log = log
+        y = df["chiusura"].to_numpy(float)
+        alti = df["massimo"].where(df["massimo"].notna(), df["chiusura"]).to_numpy(float) \
+            if tipo in ("candele", "ohlc", "heikin") else y
+        bassi = df["minimo"].where(df["minimo"].notna(), df["chiusura"]).to_numpy(float) \
+            if tipo in ("candele", "ohlc", "heikin") else y
+        self._limiti = [(x, alti, bassi)]
+        trasforma = (lambda v: np.log10(v)) if log else (lambda v: v)
+        if tipo in ("candele", "ohlc", "heikin"):
+            self.prezzi.addItem(Candele(x, trasforma(df["apertura"].to_numpy(float)),
+                                        trasforma(df["massimo"].to_numpy(float)),
+                                        trasforma(df["minimo"].to_numpy(float)), trasforma(y),
+                                        t.verde, t.rosso, barre=tipo == "ohlc"))
+        else:
+            penna = pg.mkPen(t.principale, width=2)
+            if tipo == "area":
+                base = np.nanmin(y) * (0.97 if not log else 1)
+                curva = pg.PlotDataItem(x, y, pen=penna, fillLevel=trasforma(base),
+                                        brush=pg.mkBrush(con_trasparenza(t.principale, 0.16)))
+            else:
+                curva = pg.PlotDataItem(x, y, pen=penna)
+            self.prezzi.addItem(curva)
+        colori_medie = {50: t.giallo, 200: "#C084FC"}
+        for n, s in (medie or {}).items():
+            if len(s):
+                self._limiti.append((secondi(s.index), s.to_numpy(float), s.to_numpy(float)))
+                self.prezzi.addItem(pg.PlotDataItem(secondi(s.index), s.to_numpy(float),
+                                                    pen=pg.mkPen(colori_medie.get(n, t.testo_secondario), width=1.5),
+                                                    name=f"Media {n} giorni"))
+        if stop is not None and len(stop):
+            self._limiti.append((secondi(stop.index), stop.to_numpy(float), stop.to_numpy(float)))
+            self.prezzi.addItem(pg.PlotDataItem(secondi(stop.index), stop.to_numpy(float),
+                                                pen=pg.mkPen(t.rosso, width=1.5, style=Qt.PenStyle.DashLine)))
+        if volumi and df["volume"].notna().any():
+            v = df["volume"].fillna(0).to_numpy(float)
+            su = df["chiusura"].to_numpy(float) >= df["apertura"].fillna(df["chiusura"]).to_numpy(float)
+            larghezza = float(np.median(np.diff(x))) * 0.7 if len(x) > 1 else GIORNO * 0.7
+            pennelli = [pg.mkBrush(con_trasparenza(t.verde if s else t.rosso, 0.55)) for s in su]
+            self.volumi.addItem(pg.BarGraphItem(x=x, height=v, width=larghezza, brushes=pennelli, pen=None))
+        self.mostra_volumi(volumi and df["volume"].notna().any())
+        # navigatore: tutta la storia
+        c = completo.dropna()
+        self.navigatore.addItem(pg.PlotDataItem(secondi(c.index), c.to_numpy(float),
+                                                pen=pg.mkPen(t.testo_secondario, width=1)))
+        self.navigatore.setXRange(secondi(c.index)[0], secondi(c.index)[-1], padding=0.01)
+        self.prezzi.addItem(self.linea_mouse, ignoreBounds=True)
+        self.prezzi.addItem(self.etichetta, ignoreBounds=True)
+        self.linea_mouse.hide()
+        self.etichetta.hide()
+        self._righe = self._testi(tipo, df)
+        self.mostra_intervallo(inizio, fine)
+
+    def _testi(self, tipo: str, df: pd.DataFrame) -> list[str]:
+        d = self._decimali
+        righe = []
+        candele = tipo in ("candele", "ohlc", "heikin")
+        for giorno, r in df.iterrows():
+            testo = f"{giorno:%d/%m/%Y}\n"
+            if candele:
+                testo += (f"Apertura {numero(r['apertura'], d)}\nMassimo {numero(r['massimo'], d)}\n"
+                          f"Minimo {numero(r['minimo'], d)}\nChiusura {numero(r['chiusura'], d)}")
+            else:
+                testo += f"Chiusura {numero(r['chiusura'], d)}"
+            if np.isfinite(r.get("volume", np.nan)):
+                testo += f"\nVolume {numero(r['volume'], 0)}"
+            righe.append(testo)
+        return righe
+
+    def mostra_intervallo(self, inizio: date, fine: date) -> None:
+        a, b = secondi([pd.Timestamp(inizio), pd.Timestamp(fine)])
+        self._atteso = (a, b)
+        self._da_programma = True
+        try:
+            self.prezzi.setXRange(a, b + GIORNO * 0.5, padding=0.02)
+            self.regione.setRegion((a, b))
+            self._adatta_y(a, b)
+        finally:
+            self._da_programma = False
+
+    def _adatta_y(self, a: float, b: float) -> None:
+        """L'asse verticale abbraccia i valori visibili nel periodo (prezzi e linee aggiunte)."""
+        massimi, minimi = [], []
+        for x, alti, bassi in getattr(self, "_limiti", []):
+            m = (x >= a) & (x <= b)
+            if m.any():
+                massimi.append(np.nanmax(alti[m]))
+                minimi.append(np.nanmin(bassi[m]))
+        if not massimi:
+            return
+        alto, basso = float(np.nanmax(massimi)), float(np.nanmin(minimi))
+        if self._log and basso > 0:
+            alto, basso = np.log10(alto), np.log10(basso)
+        margine = (alto - basso) * 0.06 or abs(alto) * 0.02 or 1
+        self.prezzi.setYRange(basso - margine, alto + margine, padding=0)
+
+    def intervallo_visibile(self) -> tuple[date, date]:
+        a, b = self.regione.getRegion()
+        return da_secondi(a), da_secondi(b)
+
+    # -------------------------------------------------------- interazione
+    def _regione_spostata(self) -> None:
+        if self._da_programma:
+            return
+        a, b = self.regione.getRegion()
+        self._atteso = (a, b)
+        self._da_programma = True
+        try:
+            self.prezzi.setXRange(a, b, padding=0.02)
+            self._adatta_y(a, b)
+        finally:
+            self._da_programma = False
+        self._attesa.start()
+
+    def _zoom(self, _vista=None, intervallo=None):
+        if self._da_programma or not len(self._x) or intervallo is None:
+            return
+        a, b = float(intervallo[0]), float(intervallo[1])
+        if self._atteso is not None:
+            ra, rb = self._atteso
+            margine = (rb - ra) * 0.05 + GIORNO
+            if abs(a - ra) <= margine and abs(b - rb) <= margine:
+                return  # è il cambio chiesto dal programma, arrivato in ritardo
+        if b <= a:
+            return
+        self._da_programma = True
+        try:
+            self.regione.setRegion((max(a, self._x[0]), min(b, self._x[-1])))
+            self._adatta_y(a, b)
+        finally:
+            self._da_programma = False
+        self._attesa.start()
+
+    def _emetti_intervallo(self) -> None:
+        inizio, fine = self.intervallo_visibile()
+        self.intervalloCambiato.emit(inizio, fine)
+
+    def _mouse(self, evento) -> None:
+        pos = evento[0]
+        if not len(self._x) or not self.prezzi.sceneBoundingRect().contains(pos):
+            self.linea_mouse.hide()
+            self.etichetta.hide()
+            return
+        punto = self.prezzi.getViewBox().mapSceneToView(pos)
+        i = int(np.clip(np.searchsorted(self._x, punto.x()), 0, len(self._x) - 1))
+        if i > 0 and abs(self._x[i - 1] - punto.x()) < abs(self._x[i] - punto.x()):
+            i -= 1
+        self.linea_mouse.setPos(self._x[i])
+        self.linea_mouse.show()
+        self.etichetta.setText(self._righe[i])
+        (x0, x1), (y0, y1) = self.prezzi.getViewBox().viewRange()
+        a_destra = self._x[i] < (x0 + x1) / 2
+        self.etichetta.setAnchor((0, 0) if a_destra else (1, 0))
+        self.etichetta.setPos(self._x[i] + (x1 - x0) * (0.01 if a_destra else -0.01), y1)
+        self.etichetta.show()
+
+    def valore_mostrato(self) -> str:
+        return self.etichetta.toPlainText() if self.etichetta.isVisible() else ""
+
+    def _clic(self, evento) -> None:
+        if evento.double() and self.prezzi.sceneBoundingRect().contains(evento.scenePos()):
+            self.ripristinoRichiesto.emit()
+
+
+class GraficoSemplice(pg.PlotWidget):
+    """Perdita dal massimo, distribuzione dei rendimenti, confronto da 100 e grafici personalizzati."""
+
+    def __init__(self, date_in_basso: bool = True, parent=None):
+        assi = {"bottom": AsseDate(orientation="bottom")} if date_in_basso else {}
+        super().__init__(parent=parent, axisItems=assi)
+        self._tema: Tema = TEMI["B"]
+        self.getPlotItem().hideButtons()
+        self.setMouseEnabled(x=True, y=False)
+        self.destra: pg.ViewBox | None = None
+        self.legenda = None
+        self.applica_tema(self._tema)
+
+    def applica_tema(self, t: Tema) -> None:
+        self._tema = t
+        self.setBackground(t.superficie)
+        _applica_tema_plot(self.getPlotItem(), t)
+
+    def pulisci(self) -> None:
+        self.getPlotItem().clear()
+        if self.destra is not None:
+            self.destra.clear()
+        if self.legenda is not None:
+            if self.legenda.scene():
+                self.legenda.scene().removeItem(self.legenda)
+            self.legenda = None
+        self.getPlotItem().legend = None  # altrimenti la prossima legenda sarebbe quella appena tolta
+        self.getPlotItem().setLogMode(False, False)
+
+    def colori(self) -> list[str]:
+        t = self._tema
+        return [t.principale, t.giallo, "#C084FC", "#F472B6", t.verde, "#FB923C", "#38BDF8", t.rosso]
+
+    def perdita(self, serie: pd.Series) -> None:
+        self.pulisci()
+        t = self._tema
+        if len(serie) == 0:
+            return
+        x = secondi(serie.index)
+        self.plot(x, serie.to_numpy(float) * 100, pen=pg.mkPen(t.rosso, width=1.5), fillLevel=0,
+                  brush=pg.mkBrush(con_trasparenza(t.rosso, 0.25)))
+        self.getPlotItem().setLabel("left", "% dal massimo")
+        self.enableAutoRange()
+
+    def distribuzione(self, d: dict | None) -> None:
+        self.pulisci()
+        t = self._tema
+        if not d:
+            return
+        pennelli = [pg.mkBrush(con_trasparenza(t.verde if c >= 0 else t.rosso, 0.75)) for c in d["centri"]]
+        self.addItem(pg.BarGraphItem(x=d["centri"], height=d["conteggi"], width=d["larghezza"] * 0.9,
+                                     brushes=pennelli, pen=None))
+        self.getPlotItem().setLabel("bottom", "rendimento del giorno (%)")
+        self.getPlotItem().setLabel("left", "giorni")
+        self.enableAutoRange()
+
+    def linee(self, tracce: list[dict], log: bool = False, tipo: str = "linea") -> None:
+        """tracce: nome, date, valori, asse ('sinistra' o 'destra')."""
+        self.pulisci()
+        pi = self.getPlotItem()
+        self.legenda = pi.addLegend(offset=(10, 10), brush=pg.mkBrush(con_trasparenza(self._tema.superficie, 0.8)))
+        self.legenda.setLabelTextColor(self._tema.testo)
+        destra = [tr for tr in tracce if tr.get("asse") == "destra"]
+        if destra and self.destra is None:
+            self.destra = pg.ViewBox()
+            pi.showAxis("right")
+            pi.scene().addItem(self.destra)
+            pi.getAxis("right").linkToView(self.destra)
+            self.destra.setXLink(pi)
+            pi.getViewBox().sigResized.connect(self._allinea_destra)
+        if self.destra is not None:
+            pi.getAxis("right").setVisible(bool(destra))
+        pi.setLogMode(False, log)
+        colori = self.colori()
+        for i, tr in enumerate(tracce):
+            colore = colori[i % len(colori)]
+            x = secondi(tr["date"])
+            y = np.asarray(tr["valori"], float)
+            if tipo == "barre":
+                larghezza = float(np.median(np.diff(x))) * 0.7 if len(x) > 1 else GIORNO
+                oggetto = pg.BarGraphItem(x=x, height=y, width=larghezza, brush=pg.mkBrush(con_trasparenza(colore, 0.7)),
+                                          pen=None)
+            elif tipo == "area":
+                oggetto = pg.PlotDataItem(x, y, pen=pg.mkPen(colore, width=2), fillLevel=0,
+                                          brush=pg.mkBrush(con_trasparenza(colore, 0.15)), name=tr["nome"])
+            else:
+                oggetto = pg.PlotDataItem(x, y, pen=pg.mkPen(colore, width=2), name=tr["nome"])
+            if tr.get("asse") == "destra" and self.destra is not None:
+                self.destra.addItem(oggetto)
+                if tipo == "barre":
+                    self.legenda.addItem(pg.PlotDataItem(pen=pg.mkPen(colore, width=6)), tr["nome"] + " (asse destro)")
+                else:
+                    self.legenda.addItem(oggetto, tr["nome"] + " (asse destro)")
+            else:
+                pi.addItem(oggetto)
+                if tipo == "barre":
+                    self.legenda.addItem(pg.PlotDataItem(pen=pg.mkPen(colore, width=6)), tr["nome"])
+        self.enableAutoRange()
+        if self.destra is not None:
+            self.destra.enableAutoRange()
+            self._allinea_destra()
+
+    def _allinea_destra(self) -> None:
+        if self.destra is not None:
+            vb = self.getPlotItem().getViewBox()
+            self.destra.setGeometry(vb.sceneBoundingRect())
+            self.destra.linkedViewChanged(vb, self.destra.XAxis)
+
+    def dispersione(self, d: dict) -> None:
+        self.pulisci()
+        t = self._tema
+        self.addItem(pg.ScatterPlotItem(d["x"], d["y"], size=6, pen=None,
+                                        brush=pg.mkBrush(con_trasparenza(t.principale, 0.6))))
+        if len(d["x"]) >= 3 and np.std(d["x"]) > 0:
+            a, b = np.polyfit(d["x"], d["y"], 1)
+            xs = np.array([np.min(d["x"]), np.max(d["x"])])
+            self.plot(xs, a * xs + b, pen=pg.mkPen(t.giallo, width=1.5, style=Qt.PenStyle.DashLine))
+        self.getPlotItem().setLabel("bottom", d["nome_x"])
+        self.getPlotItem().setLabel("left", d["nome_y"])
+        self.enableAutoRange()
+
+
+class TabellaMensile(QTableWidget):
+    """Rendimenti mese per mese colorati: verde guadagno, rosso perdita (più intenso = più grande)."""
+
+    def __init__(self, parent=None):
+        super().__init__(0, 13, parent)
+        self.setHorizontalHeaderLabels([m[:3] for m in MESI] + ["Anno"])
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.setShowGrid(False)
+        self._tema: Tema = TEMI["B"]
+
+    def applica_tema(self, t: Tema) -> None:
+        self._tema = t
+
+    def imposta(self, tabella: pd.DataFrame) -> None:
+        t = self._tema
+        self.setRowCount(len(tabella))
+        self.setVerticalHeaderLabels([str(a) for a in tabella.index])
+        valori = tabella.to_numpy(dtype=float) if len(tabella) else np.empty((0, 13))
+        scala = np.nanpercentile(np.abs(valori[:, :12]), 95) if np.isfinite(valori).any() else 0.05
+        scala = max(float(scala), 0.01)
+        for i in range(len(tabella)):
+            for j in range(13):
+                v = valori[i, j]
+                it = QTableWidgetItem("" if not np.isfinite(v) else f"{v * 100:+.1f}%".replace(".", ","))
+                it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if np.isfinite(v):
+                    forza = min(abs(v) / scala, 1.0) * 0.75 + 0.1
+                    it.setBackground(QColor(con_trasparenza(t.verde if v >= 0 else t.rosso, forza)))
+                    if j == 12:
+                        f = it.font()
+                        f.setBold(True)
+                        it.setFont(f)
+                self.setItem(i, j, it)
+
+
+def periodo_rapido_per(inizio: date, fine: date, primo: date, ultimo: date) -> str | None:
+    """Il periodo rapido che corrisponde esattamente all'intervallo, se c'è."""
+    for p in calcoli.PERIODI_RAPIDI:
+        if calcoli.intervallo(p.chiave, primo, ultimo) == (inizio, fine):
+            return p.chiave
+    return None

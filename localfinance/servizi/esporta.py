@@ -45,8 +45,9 @@ def raccogli(percorso=None) -> dict[str, pd.DataFrame]:
                    s.aggiornato AS Aggiornato, MIN(p.data) AS 'Primo giorno', MAX(p.data) AS 'Ultimo giorno',
                    COUNT(p.data) AS Giorni
             FROM strumenti s LEFT JOIN prezzi p ON p.ticker = s.ticker GROUP BY s.ticker ORDER BY s.ticker""")
-        fogli["Prezzi"] = _leggi(c, "SELECT ticker AS Simbolo, data AS Data, chiusura AS Chiusura "
-                                     "FROM prezzi ORDER BY ticker, data")
+        fogli["Prezzi"] = _leggi(c, "SELECT ticker AS Simbolo, data AS Data, apertura AS Apertura, "
+                                     "massimo AS Massimo, minimo AS Minimo, chiusura AS Chiusura, volume AS Volume, "
+                                     "fonte AS Fonte FROM prezzi ORDER BY ticker, data")
         fogli["Serie macro"] = _leggi(c, "SELECT codice AS Codice, data AS Data, valore AS Valore "
                                           "FROM serie_macro ORDER BY codice, data")
         fogli["Simulazioni"] = _leggi(c, """
@@ -77,6 +78,11 @@ def raccogli(percorso=None) -> dict[str, pd.DataFrame]:
             WHERE a.eliminato IS NULL ORDER BY a.nome""")
         abb["Importo"] = _euro(abb["Importo"])
         fogli["Abbonamenti"] = abb
+        fogli["Grafici salvati"] = _leggi(c, "SELECT nome AS Nome, configurazione AS Configurazione, "
+                                             "modificato AS Modificato FROM viste_grafici WHERE eliminato IS NULL "
+                                             "ORDER BY nome")
+        fogli["Periodi salvati"] = _leggi(c, "SELECT nome AS Nome, inizio AS Dal, fine AS Al FROM periodi_salvati "
+                                             "WHERE eliminato IS NULL ORDER BY creato")
         imp = _leggi(c, "SELECT chiave AS Impostazione, valore AS Valore FROM impostazioni ORDER BY chiave")
         fogli["Impostazioni"] = imp[~imp["Impostazione"].str.contains(_RISERVATE)].reset_index(drop=True)
     return fogli

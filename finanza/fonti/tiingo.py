@@ -13,6 +13,7 @@ from urllib.parse import quote
 import pandas as pd
 
 from .http import ErroreFonte, scarica_json
+from .ohlc import chiusure, tabella
 
 BASE = "https://api.tiingo.com"
 NOME = "Tiingo"
@@ -30,39 +31,39 @@ def _simbolo(ticker: str) -> str:
 
 
 def analizza_prezzi(dati) -> pd.Series:
+    return chiusure(analizza_ohlc(dati))
+
+
+def analizza_ohlc(dati) -> pd.DataFrame:
+    """Tiingo dà già apertura, massimo, minimo e chiusura corretti (adjOpen, adjHigh…)."""
     if isinstance(dati, dict):
         raise ErroreFonte(f"{NOME}: {dati.get('detail') or 'risposta inattesa'}.")
     if not isinstance(dati, list):
         raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.")
-    date_, valori = [], []
-    for riga in dati:
-        if not isinstance(riga, dict):
+    righe = []
+    for r in dati:
+        if not isinstance(r, dict) or r.get("date") is None:
             continue
-        v = riga.get("adjClose", riga.get("close"))
-        d = riga.get("date")
-        if v is None or d is None:
-            continue
-        try:
-            valore = float(v)
-            giorno = pd.Timestamp(str(d)[:10])
-        except (ValueError, TypeError):
-            continue
-        if valore > 0:
-            date_.append(giorno)
-            valori.append(valore)
-    serie = pd.Series(valori, index=pd.DatetimeIndex(date_), dtype=float)
-    serie = serie[~serie.index.duplicated(keep="last")].sort_index()
-    serie.index.name = "data"
-    return serie
+        if r.get("adjClose") is not None:
+            righe.append((r["date"], r.get("adjOpen"), r.get("adjHigh"), r.get("adjLow"), r.get("adjClose"),
+                          r.get("adjVolume", r.get("volume"))))
+        else:
+            righe.append((r["date"], r.get("open"), r.get("high"), r.get("low"), r.get("close"), r.get("volume")))
+    return tabella(righe)
 
 
-def scarica_prezzi(
+def scarica_prezzi(ticker: str, token: str, inizio: date | None = None, base: str | None = None,
+                   timeout: float = 40) -> pd.Series:
+    return chiusure(scarica_ohlc(ticker, token, inizio, base, timeout), ticker.upper())
+
+
+def scarica_ohlc(
     ticker: str,
     token: str,
     inizio: date | None = None,
     base: str | None = None,
     timeout: float = 40,
-) -> pd.Series:
+) -> pd.DataFrame:
     simbolo = quote(_simbolo(ticker), safe="-")
     parametri = {"startDate": (inizio or date(1970, 1, 1)).isoformat(), "format": "json"}
     dati = scarica_json(
@@ -72,13 +73,12 @@ def scarica_prezzi(
         timeout,
         NOME,
     )
-    serie = analizza_prezzi(dati)
-    if len(serie) == 0:
+    df = analizza_ohlc(dati)
+    if len(df) == 0:
         raise ErroreFonte(
             f"{NOME} non ha prezzi per {ticker.upper()}. Copre azioni ed ETF quotati negli USA.", 404
         )
-    serie.name = ticker.upper()
-    return serie
+    return df
 
 
 def informazioni(ticker: str, token: str, base: str | None = None, timeout: float = 20) -> dict:

@@ -297,4 +297,9 @@ QListWidget::item:hover {{ background: {passaggio}; }}
 QHeaderView::section {{ background: {t.superficie}; color: {t.testo_secondario}; border: none; border-bottom: 1px solid {t.bordo}; padding: 6px 8px; font-weight: 600; }}
 QTableCornerButton::section {{ background: {t.superficie}; border: none; }}
 QPushButton:checked {{ background: {selezione}; border-color: {t.principale}; }}
+QPushButton#pulsantePeriodo {{ padding: 4px 10px; min-width: 0px; }}
+QPushButton#pulsantePeriodo:checked {{ background: {t.principale}; color: {t.su_principale}; border-color: {t.principale}; font-weight: 600; }}
+QDateEdit {{ background: {t.sfondo}; border: 1px solid {t.bordo}; border-radius: 6px; padding: 4px 6px; }}
+QCalendarWidget QWidget {{ background: {t.superficie}; color: {t.testo}; }}
+QCalendarWidget QAbstractItemView:enabled {{ selection-background-color: {t.principale}; selection-color: {t.su_principale}; }}
 {frecce}"""

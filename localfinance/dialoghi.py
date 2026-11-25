@@ -148,6 +148,12 @@ class Dialoghi:
     def errore(self, parent, titolo: str, testo: str) -> None:
         QMessageBox.warning(parent, titolo, testo)
 
+    def chiedi_testo(self, parent, titolo: str, etichetta: str, iniziale: str = "") -> str | None:
+        from PySide6.QtWidgets import QInputDialog
+
+        testo, ok = QInputDialog.getText(parent, titolo, etichetta, QLineEdit.EchoMode.Normal, iniziale)
+        return testo.strip() if ok and testo.strip() else None
+
     def scegli_colore(self, parent, iniziale: str) -> str | None:
         c = QColorDialog.getColor(QColor(iniziale), parent, "Scegli il colore principale")
         return c.name().upper() if c.isValid() else None

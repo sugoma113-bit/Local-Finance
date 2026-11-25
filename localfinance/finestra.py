@@ -26,6 +26,7 @@ from .connessione import ControlloConnessione
 from .dialoghi import Dialoghi
 from .impostazioni import PaginaImpostazioni
 from .lavori import Lavoro
+from .pagina_analisi import PaginaAnalisi
 from .pagina_dati import PaginaDati, quando_leggibile
 from .menu import LARGHEZZA_STRISCIA, MenuCompleto, StrisciaIcone
 from .preferenze import Preferenze
@@ -184,6 +185,9 @@ class FinestraPrincipale(QMainWindow):
             elif s.chiave == "dati":
                 p = PaginaDati(self.dialoghi)
                 self.pagina_dati = p
+            elif s.chiave == "analisi":
+                p = PaginaAnalisi(self.preferenze, self.dialoghi)
+                self.pagina_analisi = p
             else:
                 p = PaginaSegnaposto(s)
             self.pagina[s.chiave] = p
@@ -192,6 +196,9 @@ class FinestraPrincipale(QMainWindow):
         self.avviso = Avviso(centrale)
         self.pagina_impostazioni.avviso.connect(self.avviso.mostra)
         self.pagina_dati.avviso.connect(self.avviso.mostra)
+        self.pagina_analisi.avviso.connect(self.avviso.mostra)
+        self.pagina_dati.datiCambiati.connect(self.pagina_analisi.ricarica_strumenti)
+        self.pagina_analisi.datiCambiati.connect(self.pagina_dati.aggiorna_vista)
         self.pagina_impostazioni.fontiCambiate.connect(self.pagina_dati.aggiorna_vista)
         self._aggiornamento: Lavoro | None = None
 
@@ -400,6 +407,7 @@ class FinestraPrincipale(QMainWindow):
 
     def _fine_aggiornamento(self, esito: dict) -> None:
         self.pagina_dati.registra_esiti(esito["strumenti"])
+        self.pagina_analisi.ricarica_strumenti()
         self.avviso.mostra(esito["riepilogo"], 8000)
 
     def _lavoro_aggiornamento_finito(self) -> None:

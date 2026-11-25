@@ -333,4 +333,4 @@ def test_aggiornamento_archivio_alla_v4_etichetta_le_fonti(tmp_path):
     assert db.fonti_prezzi("AAPL", p) == {"tiingo": 1}
     with db.connessione(p) as c:
         assert c.execute("SELECT fonte FROM serie_macro").fetchone()[0] == "fred"
-    assert list(tmp_path.glob("v3-prima-della-v4-*.db"))
+    assert list(tmp_path.glob(f"v3-prima-della-v{db.VERSIONE_SCHEMA}-*.db"))

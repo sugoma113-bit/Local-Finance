@@ -12,12 +12,17 @@ from datetime import date
 import pandas as pd
 
 from .http import ErroreFonte, scarica_json
+from .ohlc import chiusure, tabella
 
 BASE = "https://www.alphavantage.co"
 NOME = "Alpha Vantage"
 
 
 def analizza(dati) -> pd.Series:
+    return chiusure(analizza_ohlc(dati))
+
+
+def analizza_ohlc(dati) -> pd.DataFrame:
     if not isinstance(dati, dict):
         raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.")
     for chiave in ("Note", "Information"):
@@ -28,29 +33,27 @@ def analizza(dati) -> pd.Series:
     serie_grezza = dati.get("Time Series (Daily)")
     if not isinstance(serie_grezza, dict):
         raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.")
-    date_, valori = [], []
-    for giorno, valori_giorno in serie_grezza.items():
-        try:
-            v = float(valori_giorno.get("4. close"))
-            d = pd.Timestamp(giorno)
-        except (TypeError, ValueError, AttributeError):
-            continue
-        if v > 0:
-            date_.append(d)
-            valori.append(v)
-    serie = pd.Series(valori, index=pd.DatetimeIndex(date_), dtype=float).sort_index()
-    serie.index.name = "data"
-    return serie
+    righe = []
+    for giorno, v in serie_grezza.items():
+        if isinstance(v, dict):
+            righe.append((giorno, v.get("1. open"), v.get("2. high"), v.get("3. low"), v.get("4. close"),
+                          v.get("5. volume")))
+    return tabella(righe)
 
 
 def scarica_prezzi(simbolo: str, chiave: str, inizio: date | None = None, base: str | None = None,
                    timeout: float = 40) -> pd.Series:
+    return chiusure(scarica_ohlc(simbolo, chiave, inizio, base, timeout))
+
+
+def scarica_ohlc(simbolo: str, chiave: str, inizio: date | None = None, base: str | None = None,
+                 timeout: float = 40) -> pd.DataFrame:
     if not (chiave or "").strip():
         raise ErroreFonte(f"Manca la chiave {NOME}: inseriscila in Impostazioni → Fonti e chiavi.", 401)
     dati = scarica_json(f"{base or BASE}/query", {"function": "TIME_SERIES_DAILY", "symbol": simbolo,
                                                   "outputsize": "compact", "apikey": chiave.strip()},
                         None, timeout, NOME)
-    serie = analizza(dati)
+    df = analizza_ohlc(dati)
     if inizio is not None:
-        serie = serie[serie.index >= pd.Timestamp(inizio)]
-    return serie
+        df = df[df.index >= pd.Timestamp(inizio)]
+    return df

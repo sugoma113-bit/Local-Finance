@@ -16,6 +16,7 @@ dependencies = [
     "openpyxl>=3.1",
     "keyring>=25",
     "pyzipper>=0.3.6",
+    "pyqtgraph>=0.13.7",
 ]
 
 [project.optional-dependencies]

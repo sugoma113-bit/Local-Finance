@@ -151,6 +151,17 @@ class Preferenze:
     def ultima_copia_automatica(self, v: datetime | None) -> None:
         self._s.setValue("copie/ultima", v.isoformat(timespec="seconds") if v else "")
 
+    # valori liberi (per esempio le scelte della sezione Analisi)
+    def valore(self, chiave: str, predefinito=None):
+        v = self._s.value(chiave)
+        return predefinito if v is None or v == "" else v
+
+    def scrivi(self, chiave: str, valore) -> None:
+        self._s.setValue(chiave, valore)
+
+    def booleano(self, chiave: str, predefinito: bool = False) -> bool:
+        return self._bool(chiave, predefinito)
+
     def _bool(self, chiave: str, predefinito: bool) -> bool:
         v = self._s.value(chiave)
         if v is None or v == "":
