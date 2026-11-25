@@ -123,11 +123,13 @@ def test_statistiche_e_giorno_qualsiasi():
     assert len(s.rendimenti_dopo(c, c.index[[5]], 1)) == 0  # senza il giorno dopo non è un caso
     st = s.statistiche(np.array([0.1, -0.05, 0.02, 0.03]), np.array([0.01, -0.01, 0.02, -0.02]))
     assert st["casi"] == 4 and st["in_rialzo"] == 0.75 and st["base_in_rialzo"] == 0.5
-    assert st["vantaggio"] == pytest.approx(0.25) and st["affidabilita"] == "troppo pochi casi"
+    assert st["vantaggio"] == pytest.approx(0.25) and st["affidabilita"] == "scarsa"
     assert not st["oltre_il_caso"]  # con 4 casi 25 punti possono essere fortuna
     molti = s.statistiche(np.r_[np.full(80, 0.01), np.full(20, -0.01)], np.r_[np.full(50, 0.01), np.full(50, -0.01)])
-    assert molti["affidabilita"] == "buona" and molti["oltre_il_caso"]
-    assert s.affidabilita(9) == "troppo pochi casi" and s.affidabilita(10) == "media" and s.affidabilita(30) == "buona"
+    assert molti["affidabilita"] == "molto buona" and molti["oltre_il_caso"]
+    assert [s.affidabilita(n) for n in (0, 9, 10, 19, 20, 39, 40, 79, 80, 500)] == [
+        "scarsa", "scarsa", "bassa", "bassa", "media", "media", "buona", "buona", "molto buona", "molto buona"]
+    assert s.affidabilita(80, incrociati=True) == "buona" and s.affidabilita(5, incrociati=True) == "scarsa"
 
 
 def test_velocita_su_vent_anni():
@@ -157,6 +159,7 @@ def test_casi_incrociati_con_altri_strumenti_dello_stesso_tipo():
     assert set(v["incrociati"]["strumenti"]) <= {"B.DE", "C.DE"}
     st, origine = s.statistiche_da_mostrare(v)
     assert origine == "incrociati" and st is v["incrociati"]
+    assert st["affidabilita"] == s.affidabilita(st["casi"], incrociati=True)
     testo = s.frase(v, a["orizzonte"], "A.DE")
     assert "altri strumenti dello stesso tipo" in testo and f"{v['propri']['casi']}" in testo
     senza = s.analizza("A.DE", incrocia=False)

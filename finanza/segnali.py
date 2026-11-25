@@ -29,8 +29,10 @@ ORIZZONTI = (5, 20, 60)
 ORIZZONTE_PREDEFINITO = 20
 DISTANZA_MINIMA = 5          # giorni di borsa tra due casi dello stesso segnale
 GIORNI_ATTIVO = 5            # un segnale comparso negli ultimi 5 giorni di borsa è «attivo»
-CASI_BUONI = 30
+CASI_BUONI = 40   # sotto questa soglia si aggiungono i casi degli altri strumenti
 CASI_MINIMI = 10
+# Affidabilità in 5 livelli secondo il numero di casi (soglia minima di ciascun livello)
+LIVELLI = ((80, "molto buona"), (40, "buona"), (20, "media"), (10, "bassa"), (0, "scarsa"))
 IMPOSTAZIONE_SPENTI = "segnali_spenti"
 IMPOSTAZIONE_ORIZZONTE = "segnali_orizzonte"
 
@@ -286,12 +288,13 @@ def base(chiusure: pd.Series, orizzonte: int) -> np.ndarray:
     return c[orizzonte:] / c[:-orizzonte] - 1
 
 
-def affidabilita(n: int) -> str:
-    if n < CASI_MINIMI:
-        return "troppo pochi casi"
-    if n < CASI_BUONI:
-        return "media"
-    return "buona"
+def affidabilita(n: int, incrociati: bool = False) -> str:
+    """Da «scarsa» a «molto buona» secondo i casi; i casi presi da altri strumenti valgono un livello in meno,
+    perché strumenti diversi non si comportano mai del tutto allo stesso modo."""
+    livello = next(i for i, (soglia, _) in enumerate(LIVELLI) if n >= soglia)
+    if incrociati:
+        livello = min(livello + 1, len(LIVELLI) - 1)
+    return LIVELLI[livello][1]
 
 
 def statistiche(rend: np.ndarray, rend_base: np.ndarray) -> dict:
@@ -409,6 +412,7 @@ def analizza(ticker: str, percorso=None, orizzonte_giorni: int | None = None, in
                 insieme = statistiche(np.concatenate(rend), np.concatenate(rend_base))
                 insieme["strumenti"] = usati
                 insieme["casi_altri"] = insieme["casi"] - propri["casi"]
+                insieme["affidabilita"] = affidabilita(insieme["casi"], incrociati=True)
                 voce["incrociati"] = insieme
         elenco.append(voce)
     attivi = [v for v in elenco if v.get("attivo")]

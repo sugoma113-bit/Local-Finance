@@ -357,7 +357,9 @@ class PaginaAnalisi(PaginaBase):
         self.nota_segnali = _etichetta("«Di solito»: quante volte il prezzo saliva in un giorno qualsiasi. "
                                        "* casi contati anche sugli altri strumenti dello stesso tipo, perché quelli "
                                        "dello strumento erano pochi. «caso?»: differenza troppo piccola per "
-                                       "escludere la fortuna.", "testoSecondario")
+                                       "escludere la fortuna. Affidabilità, secondo i casi: scarsa (meno di 10), "
+                                       "bassa (10-19), media (20-39), buona (40-79), molto buona (80 o più); "
+                                       "con i casi degli altri strumenti scende di un livello.", "testoSecondario")
         self.nota_segnali.setWordWrap(True)
         self.nota_segnali.setVisible(False)
         l.addWidget(self.nota_segnali)
@@ -877,7 +879,7 @@ class PaginaAnalisi(PaginaBase):
                         + ("" if st["oltre_il_caso"] else " (caso?)"))
                 valori = [f"{freccia} {v['nome']}", ultima, casi, _pct(st["in_rialzo"], False),
                           _pct(st["base_in_rialzo"], False), diff,
-                          "pochi casi" if st["affidabilita"] == "troppo pochi casi" else st["affidabilita"]]
+                          st["affidabilita"]]
             for j, testo in enumerate(valori):
                 it = QTableWidgetItem(testo)
                 if j == 0:
@@ -885,8 +887,11 @@ class PaginaAnalisi(PaginaBase):
                     it.setToolTip(f"{v['nome']}: {v['spiegazione']}")
                 if j == 5 and v["disponibile"] and st["vantaggio"] is not None and st["oltre_il_caso"]:
                     it.setForeground(QColor(self._tema.verde if st["vantaggio"] > 0 else self._tema.rosso))
-                if j == 6 and v["disponibile"] and st["affidabilita"] == "troppo pochi casi":
-                    it.setForeground(QColor(self._tema.giallo))
+                if j == 6 and v["disponibile"]:
+                    colore_aff = {"scarsa": self._tema.rosso, "bassa": self._tema.giallo,
+                                  "molto buona": self._tema.verde}.get(st["affidabilita"])
+                    if colore_aff:
+                        it.setForeground(QColor(colore_aff))
                 self.tabella_segnali.setItem(i, j, it)
         self.tabella_segnali.setHorizontalHeaderItem(3, QTableWidgetItem(f"In rialzo dopo {n} g"))
         self.tabella_segnali.horizontalHeaderItem(4).setToolTip("Quante volte il prezzo saliva in un giorno qualsiasi, "
