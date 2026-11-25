@@ -190,6 +190,7 @@ class GraficoPrezzi(QWidget):
         self._attesa.timeout.connect(self._emetti_intervallo)
         self._da_programma = False
         self._atteso: tuple[float, float] | None = None
+        self._segnali_per_giorno: dict = {}
         self._log = False
         self._limiti: list = []
         # valori al passaggio del mouse
@@ -229,7 +230,8 @@ class GraficoPrezzi(QWidget):
     # ----------------------------------------------------------- dati
     def imposta(self, tipo: str, df: pd.DataFrame, completo: pd.Series, inizio: date, fine: date,
                 medie: dict[int, pd.Series] | None = None, stop: pd.Series | None = None,
-                volumi: bool = False, log: bool = False, decimali: int | None = None) -> None:
+                volumi: bool = False, log: bool = False, decimali: int | None = None,
+                segnali: list[tuple] | None = None) -> None:
         """tipo: linea, area, candele, ohlc, heikin. df: tabella già raggruppata e calcolata (anche
         fuori dal periodo, così trascinando si vede subito il resto)."""
         t = self._tema
@@ -292,12 +294,45 @@ class GraficoPrezzi(QWidget):
         self.navigatore.addItem(pg.PlotDataItem(secondi(c.index), c.to_numpy(float),
                                                 pen=pg.mkPen(t.testo_secondario, width=1)))
         self.navigatore.setXRange(secondi(c.index)[0], secondi(c.index)[-1], padding=0.01)
+        self._segnali_per_giorno: dict = {}
+        if segnali:
+            self._disegna_segnali(segnali, df, trasforma)
         self.prezzi.addItem(self.linea_mouse, ignoreBounds=True)
         self.prezzi.addItem(self.etichetta, ignoreBounds=True)
         self.linea_mouse.hide()
         self.etichetta.hide()
         self._righe = self._testi(tipo, df)
         self.mostra_intervallo(inizio, fine)
+
+    def _disegna_segnali(self, segnali: list[tuple], df: pd.DataFrame, trasforma) -> None:
+        """Triangoli sotto il minimo (▲ rialzo) o sopra il massimo (▼ ribasso), cerchio per i neutri.
+        Con le candele raggruppate il segnale va sulla candela della sua settimana o del suo mese."""
+        t = self._tema
+        indice = df.index
+        alti = df["massimo"].where(df["massimo"].notna(), df["chiusura"]).to_numpy(float)
+        bassi = df["minimo"].where(df["minimo"].notna(), df["chiusura"]).to_numpy(float)
+        ampiezza = float(np.nanmax(alti) - np.nanmin(bassi)) or 1.0
+        punti = {+1: ([], []), -1: ([], []), 0: ([], [])}
+        for giorno, direzione, nome in segnali:
+            i = int(indice.searchsorted(pd.Timestamp(giorno)))
+            if i >= len(indice):
+                continue
+            chiave = indice[i]
+            self._segnali_per_giorno.setdefault(chiave, []).append(("▲" if direzione > 0 else "▼" if direzione < 0
+                                                                    else "●") + " " + nome)
+            if direzione > 0:
+                y = bassi[i] - ampiezza * 0.025
+            elif direzione < 0:
+                y = alti[i] + ampiezza * 0.025
+            else:
+                y = alti[i] + ampiezza * 0.05
+            punti[direzione if direzione in punti else 0][0].append(secondi([chiave])[0])
+            punti[direzione if direzione in punti else 0][1].append(trasforma(y) if y > 0 else y)
+        for direzione, simbolo, colore in ((+1, "t1", t.verde), (-1, "t", t.rosso), (0, "o", t.giallo)):
+            xs, ys = punti[direzione]
+            if xs:
+                self.prezzi.addItem(pg.ScatterPlotItem(xs, ys, symbol=simbolo, size=11, pen=pg.mkPen(t.sfondo),
+                                                       brush=pg.mkBrush(colore)))
 
     def _testi(self, tipo: str, df: pd.DataFrame) -> list[str]:
         d = self._decimali
@@ -312,6 +347,8 @@ class GraficoPrezzi(QWidget):
                 testo += f"Chiusura {numero(r['chiusura'], d)}"
             if np.isfinite(r.get("volume", np.nan)):
                 testo += f"\nVolume {numero(r['volume'], 0)}"
+            for voce in self._segnali_per_giorno.get(giorno, []):
+                testo += f"\n{voce}"
             righe.append(testo)
         return righe
 

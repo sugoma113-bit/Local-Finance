@@ -199,6 +199,7 @@ class FinestraPrincipale(QMainWindow):
         self.pagina_analisi.avviso.connect(self.avviso.mostra)
         self.pagina_dati.datiCambiati.connect(self.pagina_analisi.ricarica_strumenti)
         self.pagina_analisi.datiCambiati.connect(self.pagina_dati.aggiorna_vista)
+        self.pagina_impostazioni.segnaliCambiati.connect(self.pagina_analisi.segnali_cambiati)
         self.pagina_impostazioni.fontiCambiate.connect(self.pagina_dati.aggiorna_vista)
         self._aggiornamento: Lavoro | None = None
 

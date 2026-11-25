@@ -9,6 +9,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -22,17 +23,19 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QStackedWidget,
+    QTableWidgetItem,
     QVBoxLayout,
 )
 
 from finanza import db, fondamentali
 from finanza import grafici as calcoli
+from finanza import segnali as motore_segnali
 from finanza.indicatori import pulisci
 
 from .crea_grafico import DialogoCreaGrafico
 from .grafici_widget import GraficoPrezzi, GraficoSemplice, TabellaMensile, numero, periodo_rapido_per
 from .lavori import Lavoro
-from .pagina_dati import DialogoAggiungi
+from .pagina_dati import DialogoAggiungi, _tabella, adatta_altezza
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
 
@@ -205,8 +208,10 @@ class PaginaAnalisi(PaginaBase):
         self.casella_stop = QCheckBox("Linea dello stop")
         self.casella_volumi = QCheckBox("Volumi")
         self.casella_log = QCheckBox("Scala logaritmica")
+        self.casella_segnali = QCheckBox("Segnali sul grafico")
         for casella, chiave in ((self.casella_medie, "medie"), (self.casella_stop, "stop"),
-                                (self.casella_volumi, "volumi"), (self.casella_log, "log")):
+                                (self.casella_volumi, "volumi"), (self.casella_log, "log"),
+                                (self.casella_segnali, "segnali")):
             casella.setChecked(self.preferenze.booleano(f"analisi/{chiave}", False))
             casella.toggled.connect(lambda v, k=chiave: self._opzione(k, v))
             opzioni.addWidget(casella)
@@ -314,10 +319,38 @@ class PaginaAnalisi(PaginaBase):
 
     def _costruisci_segnali(self, lay) -> None:
         f, l = _riquadro()
-        l.addWidget(_etichetta("Segnali", "titoloRiquadro"))
-        l.addWidget(_etichetta("In arrivo con la tappa 5: segnali tecnici con la percentuale di riuscita "
-                               "calcolata sullo storico.", "testoSecondario"))
+        testa = QHBoxLayout()
+        testa.addWidget(_etichetta("Segnali", "titoloRiquadro"))
+        testa.addStretch(1)
+        testa.addWidget(QLabel("Cosa è successo dopo"))
+        self.scelta_orizzonte = QComboBox()
+        for n, testo in ((5, "5 giorni di borsa (una settimana)"), (20, "20 giorni (un mese)"),
+                         (60, "60 giorni (un trimestre)")):
+            self.scelta_orizzonte.addItem(testo, n)
+        self.scelta_orizzonte.setCurrentIndex(max(0, self.scelta_orizzonte.findData(motore_segnali.orizzonte())))
+        self.scelta_orizzonte.currentIndexChanged.connect(self._orizzonte_cambiato)
+        testa.addWidget(self.scelta_orizzonte)
+        l.addLayout(testa)
+        self.riepilogo_segnali = _etichetta("", "sottotitolo")
+        l.addWidget(self.riepilogo_segnali)
+        self.testo_segnali = _etichetta("", None)
+        self.testo_segnali.setTextFormat(Qt.TextFormat.RichText)
+        l.addWidget(self.testo_segnali)
+        self.pulsante_tutti_segnali = QPushButton("Mostra tutti i segnali")
+        self.pulsante_tutti_segnali.setCheckable(True)
+        self.pulsante_tutti_segnali.toggled.connect(self._mostra_tutti_segnali)
+        r = QHBoxLayout()
+        r.addWidget(self.pulsante_tutti_segnali)
+        r.addStretch(1)
+        l.addLayout(r)
+        self.tabella_segnali = _tabella(["Segnale", "Ultima volta", "Casi", "In rialzo dopo",
+                                         "Giorno qualsiasi", "Differenza", "Affidabilità"])
+        self.tabella_segnali.setVisible(False)
+        l.addWidget(self.tabella_segnali)
+        l.addWidget(_etichetta("Percentuali calcolate sulla storia dei prezzi, non garanzie: il passato non si "
+                               "ripete per forza. Non è consulenza finanziaria.", "testoSecondario"))
         lay.addWidget(f)
+        self._cache_segnali: dict = {}
 
     def _costruisci_viste(self, lay) -> None:
         f, l = _riquadro()
@@ -422,6 +455,8 @@ class PaginaAnalisi(PaginaBase):
         self.aggiorna_grafico()
         self._aggiorna_fondamentali()
         self.aggiorna_confronto()
+        if self.dettagli.isVisible():
+            self.aggiorna_segnali()
 
     def _limiti_date(self) -> None:
         if len(self._chiusure) == 0:
@@ -554,7 +589,7 @@ class PaginaAnalisi(PaginaBase):
         prezzo = tipo in ("linea", "area") + CANDELE
         for w in (self.etichetta_raggruppa, self.raggruppa):
             w.setVisible(tipo in CANDELE)
-        for w in (self.casella_medie, self.casella_stop, self.casella_volumi, self.casella_log):
+        for w in (self.casella_medie, self.casella_stop, self.casella_volumi, self.casella_log, self.casella_segnali):
             w.setVisible(prezzo)
         self.spiegazione.setText(SPIEGAZIONI.get(tipo, ""))
 
@@ -588,8 +623,9 @@ class PaginaAnalisi(PaginaBase):
             medie = calcoli.medie_mobili(chiusure) if self.casella_medie.isChecked() else None
             stop = calcoli.linea_stop(chiusure, self.stop_pct(), self.inizio) if self.casella_stop.isChecked() else None
             log = self.casella_log.isChecked()
+            segni = self.segni_per_grafico() if self.casella_segnali.isChecked() else None
             self.grafico.imposta(disegna, df, chiusure, self.inizio, self.fine, medie=medie, stop=stop,
-                                 volumi=self.casella_volumi.isChecked(), log=log)
+                                 volumi=self.casella_volumi.isChecked(), log=log, segnali=segni)
             if self.casella_volumi.isChecked() and not df["volume"].notna().any():
                 nota = (nota + " " if nota else "") + "Nessun dato sui volumi per questo strumento."
             self.pila.setCurrentWidget(self.grafico)
@@ -657,6 +693,7 @@ class PaginaAnalisi(PaginaBase):
             self._aggiorna_rischio()
             self._aggiorna_fondamentali()
             self.aggiorna_confronto()
+            self.aggiorna_segnali()
 
     def _aggiorna_rischio(self) -> None:
         if len(self._chiusure) == 0:
@@ -757,6 +794,93 @@ class PaginaAnalisi(PaginaBase):
         finali = tab.iloc[-1].sort_values(ascending=False)
         self.testo_confronto.setText("Dal " + f"{tab.index[0]:%d/%m/%Y}: " +
                                      ", ".join(f"{c} {_pct(v / 100 - 1)}" for c, v in finali.items()) + ".")
+
+    # ============================================================ segnali
+    def analisi_segnali(self) -> dict | None:
+        if not self.ticker or len(self._chiusure) == 0:
+            return None
+        chiave = (self.ticker, self._chiusure.index[-1], motore_segnali.orizzonte(),
+                  tuple(sorted(motore_segnali.spenti())), len(self._chiusure))
+        if chiave not in self._cache_segnali:
+            self._cache_segnali = {chiave: motore_segnali.analizza(self.ticker)}
+        return self._cache_segnali[chiave]
+
+    def segnali_cambiati(self) -> None:
+        """Dalle Impostazioni: segnali accesi o orizzonte cambiati."""
+        self.scelta_orizzonte.blockSignals(True)
+        self.scelta_orizzonte.setCurrentIndex(max(0, self.scelta_orizzonte.findData(motore_segnali.orizzonte())))
+        self.scelta_orizzonte.blockSignals(False)
+        if self.dettagli.isVisible():
+            self.aggiorna_segnali()
+        if self.casella_segnali.isChecked():
+            self.aggiorna_grafico()
+
+    def _orizzonte_cambiato(self, *_):
+        motore_segnali.imposta_orizzonte(self.scelta_orizzonte.currentData())
+        self.aggiorna_segnali()
+
+    def _mostra_tutti_segnali(self, attivo: bool) -> None:
+        self.tabella_segnali.setVisible(attivo)
+        self.pulsante_tutti_segnali.setText("Nascondi l'elenco" if attivo else "Mostra tutti i segnali")
+        if attivo:
+            self.aggiorna_segnali()
+
+    def _freccia(self, direzione: int) -> tuple[str, str]:
+        t = self._tema
+        return {1: ("▲", t.verde), -1: ("▼", t.rosso)}.get(direzione, ("●", t.giallo))
+
+    def aggiorna_segnali(self) -> None:
+        a = self.analisi_segnali()
+        if a is None:
+            return
+        n = a["orizzonte"]
+        self.riepilogo_segnali.setText(a["riepilogo"])
+        blocchi = []
+        for v in a["attivi"]:
+            freccia, colore = self._freccia(v["direzione"])
+            quando = "oggi" if v["giorni_fa"] == 0 else "ieri" if v["giorni_fa"] == 1 else f"{v['giorni_fa']} giorni fa"
+            blocchi.append(
+                f"<p style='margin-bottom:10px'><span style='color:{colore}; font-size:15px'>{freccia}</span> "
+                f"<b>{v['nome']}</b> · {quando}<br>{motore_segnali.frase(v, n, self.ticker)}"
+                f"<br><span style='color:{self._tema.testo_secondario}'>{v['spiegazione']}</span></p>")
+        self.testo_segnali.setText("".join(blocchi))
+        self.testo_segnali.setVisible(bool(blocchi))
+        if not self.tabella_segnali.isVisible():
+            return
+        righe = [v for v in a["segnali"]]
+        self.tabella_segnali.setRowCount(len(righe))
+        for i, v in enumerate(righe):
+            freccia, colore = self._freccia(v["direzione"])
+            st, origine = motore_segnali.statistiche_da_mostrare(v)
+            if not v["disponibile"]:
+                valori = [f"{freccia} {v['nome']}", "—", "—", v["motivo"], "", "", ""]
+            else:
+                ultima = f"{v['ultima_volta']:%d/%m/%Y}" if v.get("ultima_volta") else "mai"
+                casi = str(st["casi"]) + (" (con altri strumenti)" if origine == "incrociati" else "")
+                punti = 0 if st["vantaggio"] is None else int(round(st["vantaggio"] * 100))
+                diff = ("—" if st["vantaggio"] is None else (f"{punti:+d} punti" if punti else "0 punti")
+                        + ("" if st["oltre_il_caso"] else " (forse caso)"))
+                valori = [f"{freccia} {v['nome']}", ultima, casi, _pct(st["in_rialzo"], False),
+                          _pct(st["base_in_rialzo"], False), diff, st["affidabilita"]]
+            for j, testo in enumerate(valori):
+                it = QTableWidgetItem(testo)
+                if j == 0:
+                    it.setForeground(QColor(colore))
+                    it.setToolTip(v["spiegazione"])
+                if j == 5 and v["disponibile"] and st["vantaggio"] is not None and st["oltre_il_caso"]:
+                    it.setForeground(QColor(self._tema.verde if st["vantaggio"] > 0 else self._tema.rosso))
+                if j == 6 and v["disponibile"] and st["affidabilita"] == "troppo pochi casi":
+                    it.setForeground(QColor(self._tema.giallo))
+                self.tabella_segnali.setItem(i, j, it)
+        self.tabella_segnali.setHorizontalHeaderItem(3, QTableWidgetItem(f"In rialzo dopo {n} giorni"))
+        adatta_altezza(self.tabella_segnali, massimo_righe=25)
+
+    def segni_per_grafico(self) -> list[tuple]:
+        a = self.analisi_segnali()
+        if a is None:
+            return []
+        return [(giorno, v["direzione"], v["nome"]) for v in a["segnali"] if v.get("disponibile")
+                for giorno in v.get("date_casi", [])]
 
     # ============================================================== viste
     def _ricarica_viste(self) -> None:

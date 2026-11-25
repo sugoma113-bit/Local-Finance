@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from finanza import aggiornamento, dati, db
+from finanza import segnali as motore_segnali
 
 from .dialoghi import Dialoghi
 from .lavori import Lavoro
@@ -95,6 +96,7 @@ class PaginaImpostazioni(PaginaBase):
     ripristinaLarghezza = Signal()
     preferenzeRipristinate = Signal()
     fontiCambiate = Signal()
+    segnaliCambiati = Signal()
     avviso = Signal(str)
 
     def __init__(self, preferenze: Preferenze, dialoghi: Dialoghi | None = None):
@@ -109,6 +111,7 @@ class PaginaImpostazioni(PaginaBase):
         self._costruisci_copie()
         self._costruisci_chiavi()
         self._costruisci_investimenti()
+        self._costruisci_segnali()
         self._costruisci_versione2()
         self.corpo.addStretch(1)
         self.aggiorna_tutto()
@@ -757,6 +760,63 @@ class PaginaImpostazioni(PaginaBase):
         self.campo_valuta.setCurrentText(db.leggi_impostazione("valuta_base", "EUR"))
         self.campo_valuta.blockSignals(False)
 
+    # ================================================================= segnali
+    def _costruisci_segnali(self) -> None:
+        f, lay = _riquadro()
+        lay.addWidget(_etichetta("Segnali", "titoloRiquadro"))
+        lay.addWidget(_etichetta(
+            "Quali segnali cercare nei prezzi e dopo quanti giorni misurare cosa è successo. Quelli spenti non "
+            "compaiono né in Analisi né sul grafico.", "testoSecondario"))
+        riga = QHBoxLayout()
+        riga.addWidget(QLabel("Orizzonte predefinito"))
+        self.campo_orizzonte = QComboBox()
+        for n, testo in ((5, "5 giorni di borsa (una settimana)"), (20, "20 giorni (un mese)"),
+                         (60, "60 giorni (un trimestre)")):
+            self.campo_orizzonte.addItem(testo, n)
+        self.campo_orizzonte.currentIndexChanged.connect(self._orizzonte_segnali)
+        riga.addWidget(self.campo_orizzonte)
+        riga.addStretch(1)
+        lay.addLayout(riga)
+        griglia = QGridLayout()
+        griglia.setHorizontalSpacing(18)
+        self.caselle_segnali: dict[str, QCheckBox] = {}
+        for i, sg in enumerate(motore_segnali.SEGNALI):
+            freccia = "▲" if sg.direzione > 0 else "▼" if sg.direzione < 0 else "●"
+            c = QCheckBox(f"{freccia} {sg.nome}")
+            c.setToolTip(sg.spiegazione)
+            c.toggled.connect(self._segnali_accesi)
+            self.caselle_segnali[sg.chiave] = c
+            griglia.addWidget(c, i // 2, i % 2)
+        lay.addLayout(griglia)
+        tutti = QPushButton("Accendi tutti")
+        tutti.clicked.connect(self._accendi_tutti_segnali)
+        lay.addLayout(_riga(tutti))
+        self.corpo.addWidget(f)
+
+    def _orizzonte_segnali(self, *_):
+        motore_segnali.imposta_orizzonte(self.campo_orizzonte.currentData())
+        self.segnaliCambiati.emit()
+
+    def _segnali_accesi(self, *_):
+        spenti = {k for k, c in self.caselle_segnali.items() if not c.isChecked()}
+        motore_segnali.imposta_spenti(spenti)
+        self.segnaliCambiati.emit()
+
+    def _accendi_tutti_segnali(self) -> None:
+        motore_segnali.imposta_spenti(set())
+        self._aggiorna_segnali()
+        self.segnaliCambiati.emit()
+
+    def _aggiorna_segnali(self) -> None:
+        spenti = motore_segnali.spenti()
+        for k, c in self.caselle_segnali.items():
+            c.blockSignals(True)
+            c.setChecked(k not in spenti)
+            c.blockSignals(False)
+        self.campo_orizzonte.blockSignals(True)
+        self.campo_orizzonte.setCurrentIndex(max(0, self.campo_orizzonte.findData(motore_segnali.orizzonte())))
+        self.campo_orizzonte.blockSignals(False)
+
     # ============================================================== versione 2
     def _costruisci_versione2(self) -> None:
         f, lay = _riquadro()
@@ -807,6 +867,7 @@ class PaginaImpostazioni(PaginaBase):
         self._aggiorna_copie()
         self._aggiorna_chiavi()
         self._aggiorna_investimenti()
+        self._aggiorna_segnali()
 
     def applica_tema(self, tema: Tema) -> None:
         self._aggiorna_aspetto()
