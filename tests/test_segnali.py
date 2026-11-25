@@ -209,9 +209,9 @@ def test_riquadro_segnali_e_tabella(finestra):
     assert p.tabella_segnali.rowCount() == len(s.SEGNALI)
     nomi = [p.tabella_segnali.item(i, 0).text() for i in range(p.tabella_segnali.rowCount())]
     assert nomi[0].startswith("▲ Media a 50") and any(n.startswith("● ") for n in nomi)
-    assert p.tabella_segnali.horizontalHeaderItem(3).text() == "In rialzo dopo 20 giorni"
+    assert p.tabella_segnali.horizontalHeaderItem(3).text() == "In rialzo dopo 20 g"
     p.scelta_orizzonte.setCurrentIndex(p.scelta_orizzonte.findData(5))
-    assert s.orizzonte() == 5 and p.tabella_segnali.horizontalHeaderItem(3).text() == "In rialzo dopo 5 giorni"
+    assert s.orizzonte() == 5 and p.tabella_segnali.horizontalHeaderItem(3).text() == "In rialzo dopo 5 g"
 
 
 def test_segnali_sul_grafico(finestra):

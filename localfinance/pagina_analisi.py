@@ -11,6 +11,7 @@ import pandas as pd
 from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QHeaderView,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -344,9 +345,22 @@ class PaginaAnalisi(PaginaBase):
         r.addStretch(1)
         l.addLayout(r)
         self.tabella_segnali = _tabella(["Segnale", "Ultima volta", "Casi", "In rialzo dopo",
-                                         "Giorno qualsiasi", "Differenza", "Affidabilità"])
+                                         "Di solito", "Differenza (punti)", "Affidabilità"])
+        intestazione = self.tabella_segnali.horizontalHeader()
+        intestazione.setStretchLastSection(False)
+        intestazione.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)  # il nome si accorcia se manca spazio
+        intestazione.setMinimumSectionSize(60)
+        self.tabella_segnali.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tabella_segnali.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.tabella_segnali.setVisible(False)
         l.addWidget(self.tabella_segnali)
+        self.nota_segnali = _etichetta("«Di solito»: quante volte il prezzo saliva in un giorno qualsiasi. "
+                                       "* casi contati anche sugli altri strumenti dello stesso tipo, perché quelli "
+                                       "dello strumento erano pochi. «caso?»: differenza troppo piccola per "
+                                       "escludere la fortuna.", "testoSecondario")
+        self.nota_segnali.setWordWrap(True)
+        self.nota_segnali.setVisible(False)
+        l.addWidget(self.nota_segnali)
         l.addWidget(_etichetta("Percentuali calcolate sulla storia dei prezzi, non garanzie: il passato non si "
                                "ripete per forza. Non è consulenza finanziaria.", "testoSecondario"))
         lay.addWidget(f)
@@ -821,6 +835,7 @@ class PaginaAnalisi(PaginaBase):
 
     def _mostra_tutti_segnali(self, attivo: bool) -> None:
         self.tabella_segnali.setVisible(attivo)
+        self.nota_segnali.setVisible(attivo)
         self.pulsante_tutti_segnali.setText("Nascondi l'elenco" if attivo else "Mostra tutti i segnali")
         if attivo:
             self.aggiorna_segnali()
@@ -856,23 +871,26 @@ class PaginaAnalisi(PaginaBase):
                 valori = [f"{freccia} {v['nome']}", "—", "—", v["motivo"], "", "", ""]
             else:
                 ultima = f"{v['ultima_volta']:%d/%m/%Y}" if v.get("ultima_volta") else "mai"
-                casi = str(st["casi"]) + (" (con altri strumenti)" if origine == "incrociati" else "")
+                casi = str(st["casi"]) + ("*" if origine == "incrociati" else "")
                 punti = 0 if st["vantaggio"] is None else int(round(st["vantaggio"] * 100))
-                diff = ("—" if st["vantaggio"] is None else (f"{punti:+d} punti" if punti else "0 punti")
-                        + ("" if st["oltre_il_caso"] else " (forse caso)"))
+                diff = ("—" if st["vantaggio"] is None else (f"{punti:+d}" if punti else "0")
+                        + ("" if st["oltre_il_caso"] else " (caso?)"))
                 valori = [f"{freccia} {v['nome']}", ultima, casi, _pct(st["in_rialzo"], False),
-                          _pct(st["base_in_rialzo"], False), diff, st["affidabilita"]]
+                          _pct(st["base_in_rialzo"], False), diff,
+                          "pochi casi" if st["affidabilita"] == "troppo pochi casi" else st["affidabilita"]]
             for j, testo in enumerate(valori):
                 it = QTableWidgetItem(testo)
                 if j == 0:
                     it.setForeground(QColor(colore))
-                    it.setToolTip(v["spiegazione"])
+                    it.setToolTip(f"{v['nome']}: {v['spiegazione']}")
                 if j == 5 and v["disponibile"] and st["vantaggio"] is not None and st["oltre_il_caso"]:
                     it.setForeground(QColor(self._tema.verde if st["vantaggio"] > 0 else self._tema.rosso))
                 if j == 6 and v["disponibile"] and st["affidabilita"] == "troppo pochi casi":
                     it.setForeground(QColor(self._tema.giallo))
                 self.tabella_segnali.setItem(i, j, it)
-        self.tabella_segnali.setHorizontalHeaderItem(3, QTableWidgetItem(f"In rialzo dopo {n} giorni"))
+        self.tabella_segnali.setHorizontalHeaderItem(3, QTableWidgetItem(f"In rialzo dopo {n} g"))
+        self.tabella_segnali.horizontalHeaderItem(4).setToolTip("Quante volte il prezzo saliva in un giorno qualsiasi, "
+                                                                "segnale o no: il termine di paragone.")
         adatta_altezza(self.tabella_segnali, massimo_righe=25)
 
     def segni_per_grafico(self) -> list[tuple]:
