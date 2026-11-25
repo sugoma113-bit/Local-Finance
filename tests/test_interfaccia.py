@@ -97,7 +97,7 @@ def test_navigazione_dalla_striscia_aggiorna_titolo_e_selezione(finestra, qtbot)
 
 def test_sezioni_segnaposto_indicano_la_tappa(finestra):
     for s in SEZIONI:
-        if s.chiave in ("impostazioni", "aiuto"):
+        if s.chiave in ("impostazioni", "aiuto", "dati"):
             continue
         pagina = finestra.pagina[s.chiave]
         assert isinstance(pagina, PaginaSegnaposto)
@@ -222,8 +222,9 @@ def test_stato_connessione_e_pulsante_aggiorna(finestra, qtbot):
     finestra.barra.imposta_online(False)
     assert "Offline" in finestra.barra.stato.text()
     assert not finestra.barra.icona_stato.pixmap().isNull()
-    qtbot.mouseClick(finestra.barra.aggiorna, Qt.MouseButton.LeftButton)
-    assert finestra.avviso.isVisible() and "tappa 3" in finestra.avviso.text()
+    qtbot.mouseClick(finestra.barra.aggiorna, Qt.MouseButton.LeftButton)  # offline: non parte
+    assert finestra.avviso.isVisible() and "offline" in finestra.avviso.text()
+    assert not finestra.aggiornamento_in_corso
     # l'avviso sta dentro la finestra, in basso a destra
     g = finestra.avviso.geometry()
     assert g.right() <= finestra.centralWidget().width() and g.bottom() <= finestra.centralWidget().height()

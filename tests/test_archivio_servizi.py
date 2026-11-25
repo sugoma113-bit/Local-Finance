@@ -66,12 +66,12 @@ def _conto_e_movimento(percorso=None, importo_cent=-1250):
 
 # ------------------------------------------------------------- archivio
 
-def test_archivio_nuovo_alla_versione_3_con_categorie(tmp_path):
+def test_archivio_nuovo_all_ultima_versione_con_categorie(tmp_path):
     p = tmp_path / "nuovo.db"
     with db.connessione(p) as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSIONE_SCHEMA == 3
+        assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSIONE_SCHEMA == 4
         assert c.execute("SELECT COUNT(*) FROM categorie").fetchone()[0] == len(db.CATEGORIE_PREDEFINITE)
-        assert c.execute("SELECT COUNT(*) FROM registro_versioni").fetchone()[0] == 3
+        assert c.execute("SELECT COUNT(*) FROM registro_versioni").fetchone()[0] == 4
     assert not list(tmp_path.glob("*prima-della*"))  # archivio nuovo: nessuna copia preventiva
 
 
@@ -80,10 +80,10 @@ def test_aggiornamento_dalla_versione_1_con_copia_preventiva(tmp_path):
     _archivio_v1(p)
     df = db.carica_posizioni(p, con_codice=True)
     assert df.loc[0, "ticker"] == "ENI.MI" and df.loc[0, "valuta"] == "EUR" and len(df.loc[0, "uuid"]) == 36
-    copie_prima = list(tmp_path.glob("vecchio-prima-della-v3-*.db"))
+    copie_prima = list(tmp_path.glob("vecchio-prima-della-v4-*.db"))
     assert len(copie_prima) == 1
     assert db.versione_archivio(copie_prima[0]) == 0  # la copia è l'archivio originale
-    assert db.versione_archivio(p) == 3
+    assert db.versione_archivio(p) == 4
     assert db.carica_prezzi("ENI.MI", p).iloc[0] == pytest.approx(13.1)
 
 
@@ -321,7 +321,7 @@ def test_copia_danneggiata_non_tocca_i_dati(tmp_path):
 def test_copia_di_versione_futura_rifiutata(tmp_path, monkeypatch):
     file = tmp_path / "futura.zip"
     copie.crea(file, db.percorso_db())
-    monkeypatch.setattr(db, "VERSIONE_SCHEMA", 2)
+    monkeypatch.setattr(db, "VERSIONE_SCHEMA", db.VERSIONE_SCHEMA - 1)
     with pytest.raises(copie.ErroreCopia, match="più recente"):
         copie.ripristina(file, db.percorso_db())
 
@@ -357,7 +357,7 @@ def test_chiavi_nella_cassaforte(cassaforte):
     chiavi.salva("tiingo", "")  # vuota = elimina
     assert chiavi.leggi("tiingo") is None
     chiavi.elimina("fred")  # eliminare una chiave assente non è un errore
-    assert {f.chiave for f in chiavi.FONTI} == {"tiingo", "fred", "alpha_vantage", "eodhd", "sec_contatto"}
+    assert {f.chiave for f in chiavi.FONTI} == {"tiingo", "stooq", "fred", "alpha_vantage", "eodhd", "sec_contatto"}
 
 
 # --------------------------------------------------------------- versione 2

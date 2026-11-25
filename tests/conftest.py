@@ -36,11 +36,14 @@ class CassaforteInMemoria(KeyringBackend):
 
 @pytest.fixture(autouse=True)
 def cassaforte(monkeypatch):
+    from finanza import chiavi as chiavi_nucleo
     from localfinance.servizi import chiavi
     c = CassaforteInMemoria()
     keyring.set_keyring(c)
     monkeypatch.setattr(chiavi, "_preparata", True)
-    return c
+    chiavi_nucleo.registra_lettore(chiavi.leggi)
+    yield c
+    chiavi_nucleo.registra_lettore(None)
 
 
 @pytest.fixture(autouse=True)
@@ -110,11 +113,20 @@ class _GestoreDati(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def do_GET(self):
+    def do_POST(self):
+        lunghezza = int(self.headers.get("Content-Length", 0))
+        corpo = self.rfile.read(lunghezza)
+        try:
+            corpo = json.loads(corpo.decode("utf-8"))
+        except ValueError:
+            pass
+        self.do_GET(corpo)
+
+    def do_GET(self, corpo=None):
         u = urlparse(self.path)
         self.server.richieste.append(
             {"percorso": u.path, "parametri": {k: v[0] for k, v in parse_qs(u.query).items()},
-             "intestazioni": {k.lower(): v for k, v in self.headers.items()}}
+             "intestazioni": {k.lower(): v for k, v in self.headers.items()}, "corpo": corpo}
         )
         risposta = None
         for prefisso, valore in self.server.rotte.items():
@@ -144,8 +156,8 @@ class _GestoreDati(BaseHTTPRequestHandler):
 
 @pytest.fixture()
 def server_dati(monkeypatch):
-    """Server locale che imita BCE, FRED, Tiingo e SEC. Le rotte si impostano nel test."""
-    from finanza.fonti import bce, fred, sec, tiingo
+    """Server locale che imita tutte le fonti. Le rotte si impostano nel test."""
+    from finanza.fonti import alphavantage, bce, eodhd, fred, openfigi, sec, stooq, tiingo, yahoo
 
     server = HTTPServer(("127.0.0.1", 0), _GestoreDati)
     server.rotte = {}
@@ -159,6 +171,11 @@ def server_dati(monkeypatch):
     monkeypatch.setattr(tiingo, "BASE", base + "/tiingo-api")
     monkeypatch.setattr(sec, "BASE_WWW", base + "/sec-www")
     monkeypatch.setattr(sec, "BASE_DATI", base + "/sec-dati")
+    monkeypatch.setattr(stooq, "BASE", base + "/stooq")
+    monkeypatch.setattr(alphavantage, "BASE", base + "/av")
+    monkeypatch.setattr(eodhd, "BASE", base + "/eodhd")
+    monkeypatch.setattr(yahoo, "BASE", base + "/yahoo")
+    monkeypatch.setattr(openfigi, "BASE", base + "/figi")
     yield server
     server.shutdown()
     server.server_close()
@@ -167,9 +184,11 @@ def server_dati(monkeypatch):
 @pytest.fixture(autouse=True)
 def niente_rete_vera(monkeypatch):
     """Nessun test deve poter raggiungere internet: le fonti puntano a una porta chiusa."""
-    from finanza.fonti import bce, fred, sec, tiingo
+    from finanza.fonti import alphavantage, bce, eodhd, fred, openfigi, sec, stooq, tiingo, yahoo
 
     chiuso = "http://127.0.0.1:1"
+    for modulo in (stooq, alphavantage, eodhd, yahoo, openfigi):
+        monkeypatch.setattr(modulo, "BASE", chiuso)
     monkeypatch.setattr(bce, "BASE", chiuso)
     monkeypatch.setattr(fred, "BASE", chiuso)
     monkeypatch.setattr(tiingo, "BASE", chiuso)

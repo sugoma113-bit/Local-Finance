@@ -1,6 +1,5 @@
 import pytest
 
-from finanza import db
 from finanza import fondamentali as fond
 
 ANNI = [2021, 2022, 2023, 2024]
@@ -193,7 +192,8 @@ def test_scarica_e_cache(server_dati):
     }
     with pytest.raises(fond.ErroreFondamentali, match="contatto e-mail"):
         fond.scarica("PROVA")
-    db.scrivi_impostazione("sec_contatto", "io@esempio.it")
+    from localfinance.servizi import chiavi as cassaforte
+    cassaforte.salva("sec_contatto", "io@esempio.it")
     f = fond.scarica(" prova ")
     assert f["ticker"] == "PROVA" and len(f["esercizi"]) == 4 and len(f["depositi"]) == 3
     salvato, quando = fond.carica("prova")

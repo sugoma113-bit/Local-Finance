@@ -25,6 +25,8 @@ class Fonte:
 
 FONTI: tuple[Fonte, ...] = (
     Fonte("tiingo", "Tiingo", "Prezzi di azioni ed ETF USA", "https://www.tiingo.com/account/api/token"),
+    Fonte("stooq", "Stooq", "Prezzi di azioni ed ETF europei (codice «apikey» dal link di download)",
+          "https://stooq.com/q/d/?s=spy.us&get_apikey"),
     Fonte("fred", "FRED", "Dati macroeconomici USA", "https://fred.stlouisfed.org/docs/api/api_key.html"),
     Fonte("alpha_vantage", "Alpha Vantage", "Riserva per i prezzi", "https://www.alphavantage.co/support/#api-key"),
     Fonte("eodhd", "EODHD", "Riserva per i prezzi", "https://eodhd.com/register"),

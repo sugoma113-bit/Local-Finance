@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-AGENTE = "FinanzaLocale/2.0"
+AGENTE = "LocalFinance/0.3 (uso personale)"
 _LOCALI = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -64,6 +64,48 @@ def _decomprimi(corpo: bytes, codifica: str | None) -> bytes:
     return corpo
 
 
+def _errore_http(e: urllib.error.HTTPError, nome_fonte: str) -> ErroreFonte:
+    try:
+        corpo = _decomprimi(e.read(), e.headers.get("Content-Encoding") if e.headers else None)
+    except Exception:
+        corpo = b""
+    dettaglio = _dettaglio(corpo)
+    coda = f" ({dettaglio})" if dettaglio else ""
+    if e.code in (401, 403):
+        msg = f"{nome_fonte} ha negato l'accesso: chiave o contatto mancante, non valido, oppure limite superato{coda}."
+    elif e.code == 404:
+        msg = f"{nome_fonte} non ha trovato il dato richiesto{coda}."
+    elif e.code == 429:
+        msg = f"{nome_fonte} segnala troppe richieste: riprova più tardi{coda}."
+    elif e.code >= 500:
+        msg = f"{nome_fonte} ha un problema temporaneo (errore {e.code}): riprova più tardi."
+    else:
+        msg = f"{nome_fonte} ha rifiutato la richiesta (errore {e.code}){coda}."
+    return ErroreFonte(msg, e.code)
+
+
+def invia_json(url: str, corpo, intestazioni: dict | None = None, timeout: float = 30,
+               nome_fonte: str = "La fonte"):
+    """Richiesta POST con corpo JSON (serve a OpenFIGI); restituisce la risposta JSON."""
+    dati = json.dumps(corpo).encode("utf-8")
+    testa = {"User-Agent": AGENTE, "Content-Type": "application/json", "Accept": "application/json",
+             "Accept-Encoding": "gzip, deflate"}
+    testa.update(intestazioni or {})
+    richiesta = urllib.request.Request(url, data=dati, headers=testa, method="POST")
+    try:
+        with _apri(url).open(richiesta, timeout=timeout) as r:
+            testo = _decomprimi(r.read(), r.headers.get("Content-Encoding")).decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        raise _errore_http(e, nome_fonte) from e
+    except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError) as e:
+        raise ErroreFonte(
+            f"{nome_fonte} non è raggiungibile: controlla la connessione a internet e riprova.") from e
+    try:
+        return json.loads(testo)
+    except json.JSONDecodeError as e:
+        raise ErroreFonte(f"{nome_fonte} ha restituito una risposta non valida.") from e
+
+
 def scarica(
     url: str,
     parametri: dict | None = None,
@@ -83,23 +125,7 @@ def scarica(
         with _apri(url).open(richiesta, timeout=timeout) as r:
             return _decomprimi(r.read(), r.headers.get("Content-Encoding"))
     except urllib.error.HTTPError as e:
-        try:
-            corpo = _decomprimi(e.read(), e.headers.get("Content-Encoding") if e.headers else None)
-        except Exception:
-            corpo = b""
-        dettaglio = _dettaglio(corpo)
-        coda = f" ({dettaglio})" if dettaglio else ""
-        if e.code in (401, 403):
-            msg = f"{nome_fonte} ha negato l'accesso: chiave o contatto mancante, non valido, oppure limite superato{coda}."
-        elif e.code == 404:
-            msg = f"{nome_fonte} non ha trovato il dato richiesto{coda}."
-        elif e.code == 429:
-            msg = f"{nome_fonte} segnala troppe richieste: riprova più tardi{coda}."
-        elif e.code >= 500:
-            msg = f"{nome_fonte} ha un problema temporaneo (errore {e.code}): riprova più tardi."
-        else:
-            msg = f"{nome_fonte} ha rifiutato la richiesta (errore {e.code}){coda}."
-        raise ErroreFonte(msg, e.code) from e
+        raise _errore_http(e, nome_fonte) from e
     except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError) as e:
         raise ErroreFonte(
             f"{nome_fonte} non è raggiungibile: controlla la connessione a internet e riprova."

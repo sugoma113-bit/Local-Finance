@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from datetime import date
 
-from . import db
+from . import chiavi, db
 from .fonti import sec
 from .fonti.http import ErroreFonte
 from .formati import art
@@ -481,8 +481,7 @@ def elenco_societa(percorso=None, forza: bool = False) -> dict:
             eta = SCADENZA_ELENCO_GIORNI + 1
         if eta <= SCADENZA_ELENCO_GIORNI:
             return elenco
-    contatto = db.leggi_impostazione("sec_contatto", "", percorso)
-    elenco = sec.elenco_societa(contatto)
+    elenco = sec.elenco_societa(chiavi.leggi("sec_contatto"))
     db.salva_documento("sec:elenco", elenco, percorso)
     return elenco
 
@@ -492,7 +491,7 @@ def scarica(ticker: str, percorso=None) -> dict:
     t = db.normalizza_ticker(ticker)
     if not t:
         raise ErroreFondamentali("Inserisci il simbolo di una società quotata negli USA (es. AAPL).")
-    contatto = db.leggi_impostazione("sec_contatto", "", percorso)
+    contatto = chiavi.leggi("sec_contatto")
     try:
         elenco = elenco_societa(percorso)
         voce = elenco.get(t) or elenco.get(t.replace(".", "-"))

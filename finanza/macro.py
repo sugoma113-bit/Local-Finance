@@ -11,7 +11,7 @@ from datetime import date
 
 import pandas as pd
 
-from . import db
+from . import chiavi, db
 from .fonti import bce, fred
 from .fonti.http import ErroreFonte
 from .formati import art
@@ -177,8 +177,7 @@ def valute_in_uso(percorso=None) -> list[str]:
 def _scarica(ind: dict, percorso) -> tuple[pd.Series, str]:
     if ind["fonte"] == "bce":
         return bce.scarica_prima_disponibile(ind["alternative"], inizio=ind.get("inizio"))
-    chiave = db.leggi_impostazione("fred_key", "", percorso)
-    serie = fred.scarica_serie(ind["serie"], chiave, ind.get("unita_fred", "lin"), ind.get("inizio"))
+    serie = fred.scarica_serie(ind["serie"], chiavi.leggi("fred"), ind.get("unita_fred", "lin"), ind.get("inizio"))
     return serie, ind["serie"]
 
 
@@ -187,7 +186,7 @@ def aggiorna(percorso=None, solo: list[str] | None = None) -> list[dict]:
     elenco = list(INDICATORI) + [_indicatore_cambio(v) for v in valute_in_uso(percorso)]
     if solo is not None:
         elenco = [i for i in elenco if i["codice"] in solo]
-    ha_fred = bool(db.leggi_impostazione("fred_key", "", percorso))
+    ha_fred = chiavi.presente("fred")
     esiti = []
     for ind in elenco:
         if ind["fonte"] == "fred" and not ha_fred:
@@ -196,7 +195,7 @@ def aggiorna(percorso=None, solo: list[str] | None = None) -> list[dict]:
             continue
         try:
             serie, origine = _scarica(ind, percorso)
-            n = db.salva_serie_macro(ind["codice"], serie, percorso)
+            n = db.salva_serie_macro(ind["codice"], serie, percorso, fonte=ind["fonte"])
             esiti.append({"codice": ind["codice"], "nome": ind["nome"], "stato": "ok",
                           "dettaglio": f"{n} osservazioni ({origine})"})
         except ErroreFonte as e:

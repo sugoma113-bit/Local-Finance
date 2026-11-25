@@ -74,6 +74,7 @@ class FonteFinta:
 
 def usa(monkeypatch, fonte, nome="yahoo"):
     monkeypatch.setitem(dati.SCARICATORI, nome, fonte)
+    monkeypatch.setattr(dati, "PRONTE_PER_PROVA", dati.PRONTE_PER_PROVA | {nome})
     return fonte
 
 
@@ -86,7 +87,8 @@ def test_cache_scarica_solo_il_mancante(percorso, monkeypatch):
     # la giornata di oggi non si salva: il prezzo può essere ancora provvisorio
     assert db.ultimo_giorno("AAPL", percorso) == date(2025, 3, 11)
     info = db.strumento("AAPL", percorso)
-    assert info["fonte"] == "yahoo" and info["nome"] == "Apple" and info["valuta"] == "EUR" and info["aggiornato"]
+    assert info["fonte"] == "yahoo" and info["nome"] == "Apple" and info["valuta"] == "USD" and info["aggiornato"]
+    assert db.fonti_prezzi("AAPL", percorso) == {"yahoo": r1["nuovi"]}  # ogni prezzo ha la sua fonte
 
     # stessa giornata: nessun download
     f2 = usa(monkeypatch, FonteFinta(date(2025, 3, 12)))
@@ -179,25 +181,11 @@ def test_simboli_non_ammessi_e_fonti_sconosciute(percorso):
         dati.aggiorna_cache("AAA", fonte="boh", percorso=percorso)
 
 
-def test_scarica_yahoo_senza_modulo(monkeypatch):
-    import builtins
-
-    originale = builtins.__import__
-
-    def finto(nome, *a, **k):
-        if nome == "yfinance":
-            raise ImportError("assente")
-        return originale(nome, *a, **k)
-
-    monkeypatch.setattr(builtins, "__import__", finto)
-    with pytest.raises(dati.ErroreDati, match="installa-dati.bat"):
-        dati.scarica_yahoo("AAPL")
-
-
 def test_tiingo_senza_chiave_e_con_server(percorso, server_dati):
     with pytest.raises(dati.ErroreDati, match="Manca la chiave Tiingo"):
         dati.aggiorna_cache("AAPL", fonte="tiingo", percorso=percorso)
-    db.scrivi_impostazione("tiingo_token", "segreta", percorso)
+    from localfinance.servizi import chiavi as cassaforte
+    cassaforte.salva("tiingo", "segreta")
     server_dati.rotte = {"/tiingo-api/tiingo/daily/aapl/prices": (200, "application/json", [
         {"date": "2025-03-10T00:00:00.000Z", "adjClose": 198.5},
         {"date": "2025-03-11T00:00:00.000Z", "adjClose": 200.5}])}

@@ -28,9 +28,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from finanza import db
+from finanza import aggiornamento, dati, db
 
 from .dialoghi import Dialoghi
+from .lavori import Lavoro
 from .preferenze import LARGHEZZA_MENU_PREDEFINITA, Preferenze
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .servizi import cartella as srv_cartella
@@ -93,6 +94,7 @@ class PaginaImpostazioni(PaginaBase):
     menuFissoCambiato = Signal(bool)
     ripristinaLarghezza = Signal()
     preferenzeRipristinate = Signal()
+    fontiCambiate = Signal()
     avviso = Signal(str)
 
     def __init__(self, preferenze: Preferenze, dialoghi: Dialoghi | None = None):
@@ -555,8 +557,8 @@ class PaginaImpostazioni(PaginaBase):
         lay.addWidget(_etichetta("Fonti e chiavi", "titoloRiquadro"))
         lay.addWidget(_etichetta(
             "Chiavi gratuite delle fonti dei dati (facoltative). Sono custodite nella cassaforte delle credenziali "
-            "di Windows, mai nell'archivio, nelle esportazioni o nelle copie. Il pulsante «Prova» arriva con la "
-            "tappa 3, insieme alle fonti.", "testoSecondario"))
+            "di Windows, mai nell'archivio, nelle esportazioni o nelle copie. «Prova» fa una piccola richiesta "
+            "alla fonte per controllare che la chiave funzioni.", "testoSecondario"))
         self.nota_cassaforte = _etichetta("", "notaErrore")
         lay.addWidget(self.nota_cassaforte)
         griglia = QGridLayout()
@@ -565,6 +567,8 @@ class PaginaImpostazioni(PaginaBase):
         self.campi_chiave: dict[str, QLineEdit] = {}
         self.stati_chiave: dict[str, QLabel] = {}
         self.pulsanti_elimina: dict[str, QPushButton] = {}
+        self.pulsanti_prova: dict[str, QPushButton] = {}
+        self._prove: dict[str, Lavoro] = {}
         for i, fonte in enumerate(srv_chiavi.FONTI):
             nome = QLabel(f"<b>{fonte.nome}</b><br><span>{fonte.descrizione}</span>")
             nome.setTextFormat(Qt.TextFormat.RichText)
@@ -580,18 +584,72 @@ class PaginaImpostazioni(PaginaBase):
             salva.clicked.connect(lambda _=False, k=fonte.chiave: self.salva_chiave(k))
             elimina = QPushButton("Elimina")
             elimina.clicked.connect(lambda _=False, k=fonte.chiave: self.elimina_chiave(k))
+            prova = QPushButton("Prova")
+            prova.clicked.connect(lambda _=False, k=fonte.chiave: self.prova_chiave(k))
+            self.pulsanti_prova[fonte.chiave] = prova
             stato = QLabel()
             link = QLabel(f'<a href="{fonte.registrazione}">Come ottenerla</a>')
             link.setTextFormat(Qt.TextFormat.RichText)
             link.setOpenExternalLinks(True)
-            for col, w in enumerate((nome, campo, salva, elimina, stato, link)):
+            for col, w in enumerate((nome, campo, salva, prova, elimina, stato, link)):
                 griglia.addWidget(w, i, col)
             self.campi_chiave[fonte.chiave] = campo
             self.stati_chiave[fonte.chiave] = stato
             self.pulsanti_elimina[fonte.chiave] = elimina
         griglia.setColumnStretch(1, 1)
         lay.addLayout(griglia)
+        self.casella_yahoo = QCheckBox(
+            "Usa anche Yahoo Finance come ultima riserva (fonte non ufficiale: può smettere di funzionare "
+            "o dare dati imprecisi)")
+        self.casella_yahoo.toggled.connect(self._yahoo)
+        lay.addWidget(self.casella_yahoo)
         self.corpo.addWidget(f)
+
+    def _yahoo(self, attivo: bool) -> None:
+        dati.attiva_yahoo(attivo)
+        self.fontiCambiate.emit()
+        self.avviso.emit("Yahoo Finance acceso come ultima riserva." if attivo else "Yahoo Finance spento.")
+
+    def prova_chiave(self, nome: str) -> Lavoro | None:
+        if nome in self._prove:
+            return None
+        if self.campi_chiave[nome].text().strip():
+            self.salva_chiave(nome)
+        try:
+            presente = bool(srv_chiavi.leggi(nome))
+        except srv_chiavi.ErroreCassaforte:
+            presente = False
+        if not presente:
+            self.avviso.emit("Prima scrivi e salva la chiave.")
+            return None
+        stato = self.stati_chiave[nome]
+        self._imposta_stato(stato, "Provo…", "testoSecondario")
+        self.pulsanti_prova[nome].setEnabled(False)
+        lavoro = Lavoro(aggiornamento.prova_fonte, nome, parent=self)
+        lavoro.finito.connect(lambda msg, n=nome: self._esito_prova(n, True, msg))
+        lavoro.errore.connect(lambda msg, n=nome: self._esito_prova(n, False, msg))
+        lavoro.finished.connect(lambda n=nome: self._fine_prova(n))
+        self._prove[nome] = lavoro
+        lavoro.start()
+        return lavoro
+
+    def _esito_prova(self, nome: str, ok: bool, messaggio: str) -> None:
+        stato = self.stati_chiave[nome]
+        self._imposta_stato(stato, "Funziona" if ok else "Non funziona", "notaOk" if ok else "notaErrore")
+        stato.setToolTip(messaggio)
+        self.avviso.emit(messaggio)
+        self.fontiCambiate.emit()
+
+    def _fine_prova(self, nome: str) -> None:
+        self._prove.pop(nome, None)
+        self.pulsanti_prova[nome].setEnabled(True)
+
+    @staticmethod
+    def _imposta_stato(etichetta: QLabel, testo: str, nome: str) -> None:
+        etichetta.setText(testo)
+        etichetta.setObjectName(nome)
+        etichetta.style().unpolish(etichetta)
+        etichetta.style().polish(etichetta)
 
     def _aggiorna_chiavi(self) -> None:
         disponibile = srv_chiavi.disponibile()
@@ -615,9 +673,14 @@ class PaginaImpostazioni(PaginaBase):
                 campo.setPlaceholderText("incolla qui la chiave" if f.segreta else "Nome Cognome nome@esempio.it")
                 stato.setText("Non impostata")
                 stato.setObjectName("testoSecondario")
+            stato.setToolTip("")
             stato.style().unpolish(stato)
             stato.style().polish(stato)
             self.pulsanti_elimina[f.chiave].setEnabled(bool(valore))
+            self.pulsanti_prova[f.chiave].setEnabled(disponibile and f.chiave not in self._prove)
+        self.casella_yahoo.blockSignals(True)
+        self.casella_yahoo.setChecked(dati.yahoo_attivo())
+        self.casella_yahoo.blockSignals(False)
 
     def salva_chiave(self, nome: str) -> None:
         valore = self.campi_chiave[nome].text().strip()
@@ -630,6 +693,7 @@ class PaginaImpostazioni(PaginaBase):
             self.dialoghi.errore(self, "Chiave non salvata", str(e))
             return
         self._aggiorna_chiavi()
+        self.fontiCambiate.emit()
         self.avviso.emit(f"{srv_chiavi.PER_CHIAVE[nome].nome}: salvata nella cassaforte di Windows.")
 
     def elimina_chiave(self, nome: str) -> None:
@@ -639,6 +703,7 @@ class PaginaImpostazioni(PaginaBase):
             self.dialoghi.errore(self, "Chiave non eliminata", str(e))
             return
         self._aggiorna_chiavi()
+        self.fontiCambiate.emit()
         self.avviso.emit(f"{srv_chiavi.PER_CHIAVE[nome].nome}: eliminata.")
 
     # ============================================================= investimenti

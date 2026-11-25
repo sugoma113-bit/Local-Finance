@@ -320,7 +320,8 @@ def test_macro_tasso_privo_di_rischio():
 def test_macro_fred_con_chiave(server_dati):
     server_dati.rotte = {"/fred/series/observations": lambda r: (200, "application/json", {"observations": [
         {"date": "2024-11-01", "value": "4.0"}, {"date": "2025-11-01", "value": "3.0" if r["parametri"]["series_id"] != "DGS10" else "4.5"}]})}
-    db.scrivi_impostazione("fred_key", "abc")
+    from localfinance.servizi import chiavi as cassaforte
+    cassaforte.salva("fred", "abc")
     esiti = {e["codice"]: e["stato"] for e in macro.aggiorna(solo=["FRED_FEDFUNDS", "FRED_UST10", "FRED_UST2", "FRED_CPI"])}
     assert set(esiti.values()) == {"ok"} and len(esiti) == 4
     cpi = [r for r in server_dati.richieste if r["parametri"]["series_id"] == "CPIAUCSL"][0]

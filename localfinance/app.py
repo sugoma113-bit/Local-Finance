@@ -52,6 +52,15 @@ def _gestore_errori(file_registro: Path):
     return gestore
 
 
+def collega_cassaforte() -> None:
+    """Il nucleo di calcolo legge le chiavi delle fonti dalla cassaforte di Windows."""
+    from finanza import chiavi as chiavi_nucleo
+
+    from .servizi import chiavi
+
+    chiavi_nucleo.registra_lettore(chiavi.leggi)
+
+
 def crea_app(argv: list[str]) -> QApplication:
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication.instance() or QApplication(argv)
@@ -129,6 +138,9 @@ def controlla_archivio(finestra_padre=None) -> bool:
 def controlli_funzionali(cartella: Path) -> str:
     """Nell'eseguibile verifica che i componenti inclusi funzionino davvero: cassaforte delle
     credenziali, esportazione Excel e CSV, copia con password e ripristino. Solleva un errore se no."""
+    import os
+    from datetime import date, timedelta
+
     import pandas as pd
 
     from .servizi import chiavi, copie, esporta
@@ -157,7 +169,42 @@ def controlli_funzionali(cartella: Path) -> str:
     if db.carica_posizioni()["ticker"].tolist() != ["PROVA"]:
         raise RuntimeError("ripristino non riuscito")
     righe.append("copia con password e ripristino: ok")
+    if os.environ.get("LOCALFINANCE_PROVA_RETE") == "1":
+        # prova dal vivo con la BCE (dati pubblici, senza chiave): verifica il collegamento reale nell'eseguibile
+        from finanza.fonti import bce
+        serie = bce.scarica_serie("EXR", "D.USD.EUR.SP00.A", inizio=(date.today() - timedelta(days=20)).isoformat())
+        if len(serie) == 0:
+            raise RuntimeError("la BCE non ha restituito il cambio euro-dollaro")
+        righe.append(f"BCE dal vivo: ok (cambio euro-dollaro {serie.iloc[-1]:.4f} del {serie.index[-1]:%d/%m/%Y})")
     return "\n".join(righe) + "\n"
+
+
+def dati_di_prova() -> None:
+    """Qualche strumento finto (prezzi generati, nessuna rete) per le schermate della prova di avvio."""
+    from datetime import date, timedelta
+
+    import numpy as np
+    import pandas as pd
+
+    oggi = date.today()
+    giorni = pd.bdate_range(end=oggi - timedelta(days=1), periods=300)
+    for ticker, nome, fonte, valuta, ritardo, seme in (
+            ("VWCE.DE", "Vanguard FTSE All-World (PROVA)", "stooq", "EUR", 0, 1),
+            ("AAPL", "Apple (PROVA)", "tiingo", "USD", 0, 2),
+            ("ENI.MI", "Eni (PROVA)", "eodhd", "EUR", 12, 3),
+            ("ETF MIO", "ETF importato da file (PROVA)", "csv", "EUR", 0, 4)):
+        g = giorni[: len(giorni) - ritardo]
+        valori = 100 * np.exp(np.cumsum(np.random.default_rng(seme).normal(0.0003, 0.01, len(g))))
+        db.salva_prezzi(ticker, pd.Series(valori, index=g), sostituisci=True, fonte=fonte)
+        db.registra_strumento(ticker, nome=nome, valuta=valuta, fonte=fonte, aggiornato=db.adesso())
+    db.salva_verifica("VWCE.DE", {"giorno": giorni[-1].date().isoformat(), "fonte_a": "stooq", "prezzo_a": 100.0,
+                                  "fonte_b": "eodhd", "prezzo_b": 100.2, "scarto_pct": 0.2, "esito": "concorde"})
+    db.salva_verifica("AAPL", {"giorno": giorni[-1].date().isoformat(), "fonte_a": "tiingo", "prezzo_a": 100.0,
+                               "fonte_b": "stooq", "prezzo_b": 103.1, "scarto_pct": 3.0, "esito": "divergente"})
+    db.conta_richiesta("stooq", quante=4)
+    db.conta_richiesta("eodhd", quante=2)
+    db.segna_errore_fonte("eodhd", "EODHD non ha prezzi per ENI.MI (esempio di errore).")
+    db.scrivi_impostazione("ultimo_aggiornamento", db.adesso())
 
 
 def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
@@ -194,6 +241,13 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
         passi.append(lambda: finestra.menu.imposta_larghezza(320))
         passi.append(lambda n=f"{chiave_tema}_menu_fisso": foto(n))
         passi.append(lambda: finestra.imposta_menu_fisso(False, salva=False))
+    # sezione Dati con i dettagli delle fonti
+    passi.append(lambda: finestra.imposta_tema("B", salva=True))
+    passi.append(lambda: finestra.vai_a("dati", salva=False))
+    passi.append(lambda: finestra.pagina_dati.pulsante_dettagli.setChecked(True))
+    passi.append(lambda: foto("B_dati_dettagli"))
+    passi.append(lambda: finestra.pagina_dati.widget().grab().save(str(cartella / "B_dati_intera.png")))
+    passi.append(lambda: finestra.pagina_dati.pulsante_dettagli.setChecked(False))
     # testo grande e colori per daltonici
     passi.append(lambda: setattr(p, "dimensione_testo", "grande"))
     passi.append(lambda: setattr(p, "daltonici", True))
@@ -228,12 +282,14 @@ def main(argv: list[str] | None = None) -> int:
     file_registro = _prepara_registro()
     sys.excepthook = _gestore_errori(file_registro)
     log.info("Avvio %s %s", NOME_APP, __version__)
+    collega_cassaforte()
     if opzioni.prova_avvio:
         cartella = Path(opzioni.prova_avvio)
         prefs = Preferenze(str(cartella / "preferenze-prova.ini"))
         srv_cartella.attiva(cartella / "dati-prova")
         if not controlla_archivio():
             return 1
+        dati_di_prova()
         finestra = FinestraPrincipale(prefs, controllo_connessione=False, copie_automatiche=False)
         finestra.resize(1280, 800)
         finestra.show()

@@ -19,12 +19,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import db
+from finanza import aggiornamento, db
 
 from . import NOME_APP, __version__
 from .connessione import ControlloConnessione
 from .dialoghi import Dialoghi
 from .impostazioni import PaginaImpostazioni
+from .lavori import Lavoro
+from .pagina_dati import PaginaDati, quando_leggibile
 from .menu import LARGHEZZA_STRISCIA, MenuCompleto, StrisciaIcone
 from .preferenze import Preferenze
 from .risorse import file_icona_colorata, icona, icona_app
@@ -89,6 +91,22 @@ class BarraSuperiore(QFrame):
         lay.addWidget(self.aggiorna)
         self._online: bool | None = None
         self._tema: Tema | None = None
+
+    @property
+    def online(self) -> bool | None:
+        return self._online
+
+    def mostra_ultimo_aggiornamento(self, iso: str | None) -> None:
+        self.data.setText(f"Dati aggiornati {quando_leggibile(iso)}" if iso else "Dati: nessun aggiornamento")
+
+    def in_aggiornamento(self, attivo: bool) -> None:
+        self.aggiorna.setEnabled(True)
+        self.aggiorna.setText("Annulla" if attivo else "Aggiorna dati")
+        if attivo:
+            self.data.setText("Preparo l'aggiornamento…")
+
+    def mostra_avanzamento(self, fatti: int, totale: int, testo: str) -> None:
+        self.data.setText(f"{min(fatti + 1, totale)} di {totale} · {testo}")
 
     def imposta_online(self, online: bool | None) -> None:
         self._online = online
@@ -163,6 +181,9 @@ class FinestraPrincipale(QMainWindow):
                 self.pagina_impostazioni = p
             elif s.chiave == "aiuto":
                 p = PaginaAiuto()
+            elif s.chiave == "dati":
+                p = PaginaDati(self.dialoghi)
+                self.pagina_dati = p
             else:
                 p = PaginaSegnaposto(s)
             self.pagina[s.chiave] = p
@@ -170,6 +191,9 @@ class FinestraPrincipale(QMainWindow):
 
         self.avviso = Avviso(centrale)
         self.pagina_impostazioni.avviso.connect(self.avviso.mostra)
+        self.pagina_dati.avviso.connect(self.avviso.mostra)
+        self.pagina_impostazioni.fontiCambiate.connect(self.pagina_dati.aggiorna_vista)
+        self._aggiornamento: Lavoro | None = None
 
         # collegamenti
         self.striscia.sezioneScelta.connect(self.vai_a)
@@ -178,8 +202,8 @@ class FinestraPrincipale(QMainWindow):
         self.menu.puntinaCambiata.connect(self.imposta_menu_fisso)
         self.menu.larghezzaCambiata.connect(self._larghezza_in_corso)
         self.menu.larghezzaConfermata.connect(self._larghezza_confermata)
-        self.barra.aggiorna.clicked.connect(
-            lambda: self.avviso.mostra("L'aggiornamento dei dati arriva con la tappa 3."))
+        self.barra.aggiorna.clicked.connect(self.aggiorna_dati)
+        self.barra.mostra_ultimo_aggiornamento(aggiornamento.ultimo_aggiornamento())
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._esc)
         QApplication.instance().installEventFilter(self)
 
@@ -349,6 +373,40 @@ class FinestraPrincipale(QMainWindow):
         self.menu.imposta_larghezza(self.preferenze.larghezza_menu)
         self.pagina_impostazioni.aggiorna_tutto()
 
+    # ------------------------------------------------------- aggiornamento
+    @property
+    def aggiornamento_in_corso(self) -> bool:
+        return self._aggiornamento is not None
+
+    def aggiorna_dati(self) -> Lavoro | None:
+        """Pulsante «Aggiorna dati»: avvia l'aggiornamento in sottofondo, o lo annulla se è in corso."""
+        if self._aggiornamento is not None:
+            self._aggiornamento.annulla()
+            self.barra.data.setText("Annullo dopo lo strumento in corso…")
+            self.barra.aggiorna.setEnabled(False)
+            return None
+        if self.barra.online is False:
+            self.avviso.mostra("Sei offline: l'app lavora sui dati già salvati. Riprova quando torna la connessione.")
+            return None
+        lavoro = Lavoro(aggiornamento.aggiorna_tutto, con_avanzamento=True, parent=self)
+        lavoro.avanzamento.connect(self.barra.mostra_avanzamento)
+        lavoro.finito.connect(self._fine_aggiornamento)
+        lavoro.errore.connect(lambda m: self.avviso.mostra(f"Aggiornamento non riuscito: {m}", 8000))
+        lavoro.finished.connect(self._lavoro_aggiornamento_finito)
+        self._aggiornamento = lavoro
+        self.barra.in_aggiornamento(True)
+        lavoro.start()
+        return lavoro
+
+    def _fine_aggiornamento(self, esito: dict) -> None:
+        self.pagina_dati.registra_esiti(esito["strumenti"])
+        self.avviso.mostra(esito["riepilogo"], 8000)
+
+    def _lavoro_aggiornamento_finito(self) -> None:
+        self._aggiornamento = None
+        self.barra.in_aggiornamento(False)
+        self.barra.mostra_ultimo_aggiornamento(aggiornamento.ultimo_aggiornamento())
+
     def mostra_in_primo_piano(self) -> None:
         if self.isMinimized():
             self.showNormal()
@@ -377,6 +435,9 @@ class FinestraPrincipale(QMainWindow):
         self.avviso.riposiziona()
 
     def closeEvent(self, evento: QCloseEvent) -> None:
+        if self._aggiornamento is not None:
+            self._aggiornamento.annulla()
+            self._aggiornamento.wait(30000)
         self.connessione.ferma()
         QApplication.instance().removeEventFilter(self)
         self.preferenze.geometria = self.saveGeometry()

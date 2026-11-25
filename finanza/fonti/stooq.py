@@ -1,0 +1,63 @@
+"""Stooq: prezzi giornalieri di azioni ed ETF (anche Xetra e Londra) in formato CSV.
+
+Dal 2026 serve una chiave personale gratuita: si ottiene aprendo
+https://stooq.com/q/d/?s=spy.us&get_apikey , scrivendo il codice di controllo e copiando il valore
+«apikey» dal collegamento di download in fondo alla pagina.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from datetime import date
+
+import pandas as pd
+
+from .http import ErroreFonte, scarica_testo
+
+BASE = "https://stooq.com"
+NOME = "Stooq"
+
+
+def analizza_csv(testo: str) -> pd.Series:
+    t = (testo or "").strip()
+    if not t:
+        raise ErroreFonte(f"{NOME} ha restituito una risposta vuota.")
+    if "apikey" in t.lower()[:400] or t.lstrip().startswith("<"):
+        raise ErroreFonte(f"{NOME} chiede la chiave personale (apikey): impostala in Impostazioni → Fonti e chiavi.", 401)
+    if t.lower().startswith("no data") or "exceeded the daily hits limit" in t.lower():
+        codice = 429 if "limit" in t.lower() else 404
+        raise ErroreFonte(f"{NOME}: {'limite giornaliero raggiunto' if codice == 429 else 'nessun dato per questo simbolo'}.", codice)
+    lettore = csv.DictReader(io.StringIO(t))
+    campi = [c.strip().lower() for c in (lettore.fieldnames or [])]
+    if "date" not in campi or "close" not in campi:
+        raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.")
+    date_, valori = [], []
+    for riga in lettore:
+        r = {k.strip().lower(): (v or "").strip() for k, v in riga.items() if k}
+        try:
+            v = float(r["close"])
+            d = pd.Timestamp(r["date"])
+        except (ValueError, KeyError):
+            continue
+        if v > 0:
+            date_.append(d)
+            valori.append(v)
+    serie = pd.Series(valori, index=pd.DatetimeIndex(date_), dtype=float)
+    serie = serie[~serie.index.duplicated(keep="last")].sort_index()
+    serie.index.name = "data"
+    return serie
+
+
+def scarica_prezzi(simbolo: str, chiave: str, inizio: date | None = None, base: str | None = None,
+                   timeout: float = 40) -> pd.Series:
+    if not (chiave or "").strip():
+        raise ErroreFonte(f"Manca la chiave {NOME}: inseriscila in Impostazioni → Fonti e chiavi.", 401)
+    parametri = {"s": simbolo.lower(), "i": "d", "apikey": chiave.strip()}
+    if inizio:
+        parametri["d1"] = inizio.strftime("%Y%m%d")
+        parametri["d2"] = date.today().strftime("%Y%m%d")
+    serie = analizza_csv(scarica_testo(f"{base or BASE}/q/d/l/", parametri, None, timeout, NOME))
+    if len(serie) == 0:
+        raise ErroreFonte(f"{NOME} non ha prezzi per {simbolo}.", 404)
+    return serie

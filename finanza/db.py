@@ -9,6 +9,8 @@ Versioni dello schema:
   2  valuta delle posizioni, anagrafica degli strumenti, serie macro, documenti
   3  codice unico e date di creazione/modifica per i dati dell'utente (sincronizzazione futura),
      simulazioni salvate, tabelle del Bilancio (importi in centesimi), registro degli aggiornamenti.
+  4  fonte di ogni prezzo e di ogni valore macro, conteggio giornaliero delle richieste alle fonti,
+     esiti della verifica incrociata tra fonti.
 Un archivio di una versione precedente viene aggiornato in automatico, dopo averne fatto una copia
 nella stessa cartella.
 """
@@ -26,7 +28,7 @@ from pathlib import Path
 
 import pandas as pd
 
-VERSIONE_SCHEMA = 3
+VERSIONE_SCHEMA = 4
 
 COLONNE_POSIZIONI = [
     "ticker",
@@ -261,8 +263,39 @@ def _a_v3(conn: sqlite3.Connection) -> None:
                 "VALUES (?,?,?,?,?,1,?,?)", (nuovo_uuid(), nome, tipo, colore, i, ora, ora))
 
 
+def _a_v4(conn: sqlite3.Connection) -> None:
+    if "fonte" not in _colonne(conn, "prezzi"):
+        conn.execute("ALTER TABLE prezzi ADD COLUMN fonte TEXT")
+        conn.execute("UPDATE prezzi SET fonte = (SELECT s.fonte FROM strumenti s WHERE s.ticker = prezzi.ticker)")
+    if "fonte" not in _colonne(conn, "serie_macro"):
+        conn.execute("ALTER TABLE serie_macro ADD COLUMN fonte TEXT")
+        conn.execute("UPDATE serie_macro SET fonte = CASE WHEN codice LIKE 'FRED%' THEN 'fred' ELSE 'bce' END")
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS uso_fonti (
+            fonte TEXT NOT NULL,
+            giorno TEXT NOT NULL,
+            richieste INTEGER NOT NULL DEFAULT 0,
+            ultimo_errore TEXT,
+            ultimo_errore_il TEXT,
+            PRIMARY KEY (fonte, giorno)
+        );
+        CREATE TABLE IF NOT EXISTS verifiche (
+            ticker TEXT NOT NULL,
+            quando TEXT NOT NULL,
+            giorno TEXT,
+            fonte_a TEXT,
+            prezzo_a REAL,
+            fonte_b TEXT,
+            prezzo_b REAL,
+            scarto_pct REAL,
+            esito TEXT NOT NULL,
+            PRIMARY KEY (ticker, quando)
+        );
+    """)
+
+
 # Passaggi di aggiornamento: l'elemento i porta l'archivio dalla versione i alla i+1.
-_PASSAGGI = (_a_v1, _a_v2, _a_v3)
+_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4)
 assert len(_PASSAGGI) == VERSIONE_SCHEMA
 
 
@@ -542,22 +575,41 @@ def elimina_strumento(ticker: str, percorso=None) -> None:
     t = normalizza_ticker(ticker)
     with connessione(percorso) as c:
         c.execute("DELETE FROM prezzi WHERE ticker = ?", (t,))
+        c.execute("DELETE FROM verifiche WHERE ticker = ?", (t,))
         c.execute("DELETE FROM strumenti WHERE ticker = ?", (t,))
         c.execute("DELETE FROM documenti WHERE chiave = ?", (f"fondamentali:{t}",))
 
 
 # ------------------------------------------------------------------ prezzi
 
-def salva_prezzi(ticker: str, serie: pd.Series, percorso=None, sostituisci: bool = False) -> int:
+def salva_prezzi(ticker: str, serie: pd.Series, percorso=None, sostituisci: bool = False,
+                 fonte: str | None = None) -> int:
+    """Salva i prezzi di chiusura; «fonte» è l'etichetta della fonte da cui arrivano."""
     t = normalizza_ticker(ticker)
     s = serie.dropna()
-    righe = [(t, pd.Timestamp(i).strftime("%Y-%m-%d"), float(v)) for i, v in s.items()]
+    righe = [(t, pd.Timestamp(i).strftime("%Y-%m-%d"), float(v), fonte) for i, v in s.items()]
     with connessione(percorso) as c:
         c.execute("INSERT OR IGNORE INTO strumenti (ticker) VALUES (?)", (t,))
         if sostituisci:
             c.execute("DELETE FROM prezzi WHERE ticker = ?", (t,))
-        c.executemany("INSERT OR REPLACE INTO prezzi (ticker, data, chiusura) VALUES (?,?,?)", righe)
+        c.executemany("INSERT OR REPLACE INTO prezzi (ticker, data, chiusura, fonte) VALUES (?,?,?,?)", righe)
     return len(righe)
+
+
+def fonti_prezzi(ticker: str, percorso=None) -> dict[str, int]:
+    """Quante chiusure salvate arrivano da ciascuna fonte."""
+    t = normalizza_ticker(ticker)
+    with connessione(percorso) as c:
+        righe = c.execute("SELECT COALESCE(fonte, ''), COUNT(*) FROM prezzi WHERE ticker = ? GROUP BY fonte",
+                          (t,)).fetchall()
+    return {r[0]: r[1] for r in righe}
+
+
+def fonte_ultimo_prezzo(ticker: str, percorso=None) -> str | None:
+    t = normalizza_ticker(ticker)
+    with connessione(percorso) as c:
+        r = c.execute("SELECT fonte FROM prezzi WHERE ticker = ? ORDER BY data DESC LIMIT 1", (t,)).fetchone()
+    return r[0] if r else None
 
 
 def carica_prezzi(ticker: str, percorso=None) -> pd.Series:
@@ -617,16 +669,72 @@ def elimina_prezzi(ticker: str, percorso=None) -> None:
 
 # -------------------------------------------------------------- serie macro
 
-def salva_serie_macro(codice: str, serie: pd.Series, percorso=None, sostituisci: bool = True) -> int:
+def salva_serie_macro(codice: str, serie: pd.Series, percorso=None, sostituisci: bool = True,
+                      fonte: str | None = None) -> int:
     s = serie.dropna()
-    righe = [(codice, pd.Timestamp(i).strftime("%Y-%m-%d"), float(v)) for i, v in s.items()]
+    righe = [(codice, pd.Timestamp(i).strftime("%Y-%m-%d"), float(v), fonte) for i, v in s.items()]
     with connessione(percorso) as c:
         if sostituisci:
             c.execute("DELETE FROM serie_macro WHERE codice = ?", (codice,))
         c.executemany(
-            "INSERT OR REPLACE INTO serie_macro (codice, data, valore) VALUES (?,?,?)", righe
+            "INSERT OR REPLACE INTO serie_macro (codice, data, valore, fonte) VALUES (?,?,?,?)", righe
         )
     return len(righe)
+
+
+# ----------------------------------------------------- uso delle fonti
+
+def oggi_iso() -> str:
+    return date.today().isoformat()
+
+
+def richieste_oggi(fonte: str, percorso=None, giorno: str | None = None) -> int:
+    with connessione(percorso) as c:
+        r = c.execute("SELECT richieste FROM uso_fonti WHERE fonte = ? AND giorno = ?",
+                      (fonte, giorno or oggi_iso())).fetchone()
+    return int(r[0]) if r else 0
+
+
+def conta_richiesta(fonte: str, percorso=None, giorno: str | None = None, quante: int = 1) -> None:
+    with connessione(percorso) as c:
+        c.execute("INSERT INTO uso_fonti (fonte, giorno, richieste) VALUES (?,?,?) "
+                  "ON CONFLICT(fonte, giorno) DO UPDATE SET richieste = richieste + excluded.richieste",
+                  (fonte, giorno or oggi_iso(), quante))
+
+
+def segna_errore_fonte(fonte: str, errore: str | None, percorso=None, giorno: str | None = None) -> None:
+    with connessione(percorso) as c:
+        c.execute("INSERT OR IGNORE INTO uso_fonti (fonte, giorno, richieste) VALUES (?,?,0)",
+                  (fonte, giorno or oggi_iso()))
+        c.execute("UPDATE uso_fonti SET ultimo_errore = ?, ultimo_errore_il = ? WHERE fonte = ? AND giorno = ?",
+                  (errore, adesso() if errore else None, fonte, giorno or oggi_iso()))
+
+
+def uso_fonti_oggi(percorso=None, giorno: str | None = None) -> dict[str, dict]:
+    with connessione(percorso) as c:
+        righe = c.execute("SELECT fonte, richieste, ultimo_errore, ultimo_errore_il FROM uso_fonti WHERE giorno = ?",
+                          (giorno or oggi_iso(),)).fetchall()
+    return {r[0]: {"richieste": r[1], "errore": r[2], "errore_il": r[3]} for r in righe}
+
+
+# --------------------------------------------------- verifica incrociata
+
+def salva_verifica(ticker: str, esito: dict, percorso=None) -> None:
+    with connessione(percorso) as c:
+        c.execute("INSERT OR REPLACE INTO verifiche (ticker, quando, giorno, fonte_a, prezzo_a, fonte_b, prezzo_b, "
+                  "scarto_pct, esito) VALUES (?,?,?,?,?,?,?,?,?)",
+                  (normalizza_ticker(ticker), esito.get("quando") or adesso(), esito.get("giorno"),
+                   esito.get("fonte_a"), esito.get("prezzo_a"), esito.get("fonte_b"), esito.get("prezzo_b"),
+                   esito.get("scarto_pct"), esito["esito"]))
+
+
+def ultima_verifica(ticker: str, percorso=None) -> dict | None:
+    with connessione(percorso) as c:
+        r = c.execute("SELECT quando, giorno, fonte_a, prezzo_a, fonte_b, prezzo_b, scarto_pct, esito FROM verifiche "
+                      "WHERE ticker = ? ORDER BY quando DESC LIMIT 1", (normalizza_ticker(ticker),)).fetchone()
+    if not r:
+        return None
+    return dict(zip(("quando", "giorno", "fonte_a", "prezzo_a", "fonte_b", "prezzo_b", "scarto_pct", "esito"), r))
 
 
 def carica_serie_macro(codice: str, percorso=None) -> pd.Series:
@@ -709,7 +817,7 @@ def scrivi_impostazione(chiave: str, valore, percorso=None) -> None:
 
 def svuota(tabelle=("posizioni", "prezzi", "strumenti", "serie_macro", "documenti"), percorso=None) -> None:
     ammesse = {"posizioni", "prezzi", "strumenti", "serie_macro", "documenti", "impostazioni", "simulazioni",
-               "movimenti", "abbonamenti", "regole_categorie", "profili_banca", "conti"}
+               "movimenti", "abbonamenti", "regole_categorie", "profili_banca", "conti", "uso_fonti", "verifiche"}
     with connessione(percorso) as c:
         for t in tabelle:
             if t in ammesse:

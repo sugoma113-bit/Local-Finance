@@ -76,11 +76,13 @@ jobs:
           Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=`"$dest`"" -Wait
           if (-not (Test-Path "$dest\LocalFinance.exe")) { throw "Installazione non riuscita: exe mancante" }
           $prova = Join-Path $env:RUNNER_TEMP "prova-avvio"
+          $env:LOCALFINANCE_PROVA_RETE = "1"   # prova dal vivo con la BCE (dati pubblici, senza chiave)
           $proc = Start-Process "$dest\LocalFinance.exe" -ArgumentList "--prova-avvio","`"$prova`"" -PassThru
           if (-not $proc.WaitForExit(180000)) { $proc.Kill(); throw "L'app non si è chiusa entro 3 minuti" }
           $esito = Get-Content "$prova\esito.txt" -Raw
           Write-Host $esito
           if (-not $esito.StartsWith("OK")) { throw "Prova di avvio fallita" }
+          if ($esito -notmatch "BCE dal vivo: ok") { throw "Prova dal vivo con la BCE non eseguita" }
           $n = (Get-ChildItem "$prova\*.png").Count
           Write-Host "Schermate: $n"
           if ($n -lt 20) { throw "Schermate mancanti ($n)" }

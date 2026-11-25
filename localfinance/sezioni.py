@@ -150,7 +150,9 @@ class PaginaAiuto(PaginaBase):
             "Interfaccia: Qt for Python (PySide6), licenza LGPL v3<br>"
             "Installatore: Inno Setup (jrsoftware.org)<br>"
             "Excel: openpyxl (licenza MIT) · Cassaforte delle chiavi: keyring (licenza MIT) · "
-            "Copie con password: pyzipper (licenza MIT)")
+            "Copie con password: pyzipper (licenza MIT)<br>"
+            "Dati: BCE, FRED, SEC EDGAR, Tiingo, Stooq, Alpha Vantage, EODHD, OpenFIGI (ciascuno secondo le "
+            "proprie condizioni d'uso, per uso personale)")
         crediti.setObjectName("testoSecondario")
         crediti.setTextFormat(Qt.TextFormat.RichText)
         crediti.setWordWrap(True)
