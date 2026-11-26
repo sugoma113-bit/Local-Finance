@@ -323,8 +323,8 @@ class PaginaImpostazioni(PaginaBase):
     # ================================================================== menu
     def _costruisci_menu(self) -> None:
         f, lay = _riquadro()
-        lay.addWidget(_etichetta("Menu laterale", "titoloRiquadro"))
-        self.casella_fisso = QCheckBox("Tieni il menu sempre aperto")
+        lay.addWidget(_etichetta("Barra laterale", "titoloRiquadro"))
+        self.casella_fisso = QCheckBox("Tieni la barra laterale sempre allargata (con i nomi delle sezioni)")
         self.casella_fisso.toggled.connect(self.menuFissoCambiato.emit)
         lay.addWidget(self.casella_fisso)
         self.etichetta_larghezza = _etichetta("", "testoSecondario")
@@ -336,8 +336,10 @@ class PaginaImpostazioni(PaginaBase):
 
     def mostra_larghezza(self, larghezza: int) -> None:
         self.etichetta_larghezza.setText(
-            f"Larghezza del menu: {larghezza} px. Si regola trascinando il bordo destro del menu aperto; "
-            f"doppio clic sul bordo per tornare a {LARGHEZZA_MENU_PREDEFINITA} px.")
+            f"La barra di icone si allarga da sola quando ci passi sopra col mouse e si stringe quando esci; "
+            f"con la puntina (o questa casella) resta allargata. Larghezza da allargata: {larghezza} px: si "
+            f"regola trascinandone il bordo destro, doppio clic sul bordo per tornare a "
+            f"{LARGHEZZA_MENU_PREDEFINITA} px.")
 
     # ====================================================== cartella dei dati
     def _costruisci_cartella(self) -> None:

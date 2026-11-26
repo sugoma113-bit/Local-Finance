@@ -1,4 +1,4 @@
-"""Finestra principale: striscia di icone, menu completo, barra superiore, pagine e avvisi."""
+"""Finestra principale: barra laterale (icone che si allargano), barra superiore, pagine e avvisi."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from .pagina_analisi import PaginaAnalisi
 from .pagina_dati import PaginaDati, quando_leggibile
 from .pagina_panoramica import PaginaPanoramica
 from .pagina_portafoglio import PaginaPortafoglio
-from .menu import LARGHEZZA_STRISCIA, MenuCompleto, StrisciaIcone
+from .menu import LARGHEZZA_STRISCIA, BarraLaterale
 from .preferenze import Preferenze
 from .risorse import file_icona_colorata, icona, icona_app
 from .servizi import copie as srv_copie
@@ -158,11 +158,13 @@ class FinestraPrincipale(QMainWindow):
         riga.setSpacing(0)
         self._riga = riga
 
-        self.striscia = StrisciaIcone()
-        riga.addWidget(self.striscia)
-
-        self.menu = MenuCompleto(self.preferenze.larghezza_menu)
-        self.menu.hide()
+        # posto riservato alla barra nel layout: largo quanto le icone, o quanto la barra se è fissata;
+        # la barra vera sta sopra e, allargata ma non fissata, copre le pagine senza spostarle
+        self._posto_barra = QWidget()
+        self._posto_barra.setFixedWidth(LARGHEZZA_STRISCIA)
+        riga.addWidget(self._posto_barra)
+        self.barra_laterale = BarraLaterale(self.preferenze.larghezza_menu, parent=centrale)
+        centrale.installEventFilter(self)
 
         destra = QVBoxLayout()
         destra.setContentsMargins(0, 0, 0, 0)
@@ -226,12 +228,12 @@ class FinestraPrincipale(QMainWindow):
         self._aggiornamento: Lavoro | None = None
 
         # collegamenti
-        self.striscia.sezioneScelta.connect(self.vai_a)
-        self.striscia.menuRichiesto.connect(self.alterna_menu)
-        self.menu.sezioneScelta.connect(self.vai_a)
-        self.menu.puntinaCambiata.connect(self.imposta_menu_fisso)
-        self.menu.larghezzaCambiata.connect(self._larghezza_in_corso)
-        self.menu.larghezzaConfermata.connect(self._larghezza_confermata)
+        bl = self.barra_laterale
+        bl.sezioneScelta.connect(self.vai_a)
+        bl.puntinaCambiata.connect(self.imposta_menu_fisso)
+        bl.larghezzaCambiata.connect(self._larghezza_in_corso)
+        bl.larghezzaConfermata.connect(self._larghezza_confermata)
+        bl.espansioneCambiata.connect(lambda _: self.avviso.raise_())
         self.barra.aggiorna.clicked.connect(self.aggiorna_dati)
         self.barra.mostra_ultimo_aggiornamento(aggiornamento.ultimo_aggiornamento())
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._esc)
@@ -261,77 +263,51 @@ class FinestraPrincipale(QMainWindow):
         self._sezione = s.chiave
         self.pagine.setCurrentWidget(self.pagina[s.chiave])
         self.barra.titolo.setText(s.titolo)
-        self.striscia.segna(s.chiave)
-        self.menu.segna(s.chiave)
+        self.barra_laterale.segna(s.chiave)
         self.setWindowTitle(f"{s.titolo} · {NOME_APP}")
-        if not self._menu_fisso:
-            self.chiudi_menu()
         if salva:
             self.preferenze.sezione = s.chiave
 
-    # ------------------------------------------------------------------- menu
+    # ---------------------------------------------------------- barra laterale
     @property
     def menu_aperto(self) -> bool:
-        return self.menu.isVisible()
+        """La barra laterale è allargata (al passaggio del mouse o fissata)."""
+        return self.barra_laterale.espansa
 
     @property
     def menu_fisso(self) -> bool:
         return self._menu_fisso
 
-    def alterna_menu(self) -> None:
-        if self._menu_fisso:
-            # fissato: il ☰ lo sblocca e lo richiude
-            self.imposta_menu_fisso(False)
-            self.chiudi_menu()
-        elif self.menu_aperto:
-            self.chiudi_menu()
-        else:
-            self.apri_menu()
-
     def apri_menu(self) -> None:
-        if self._menu_fisso:
-            return
-        self.menu.setParent(self._centrale)
-        self._posiziona_menu_sovrapposto()
-        self.menu.show()
-        self.menu.raise_()
-        self.avviso.raise_()
-        self.striscia.pulsante_menu.setChecked(True)
+        self.barra_laterale.espandi()
 
     def chiudi_menu(self) -> None:
-        if self._menu_fisso:
-            return
-        self.menu.hide()
-        self.striscia.pulsante_menu.setChecked(False)
+        self.barra_laterale.comprimi()
 
-    def _posiziona_menu_sovrapposto(self) -> None:
-        self.menu.setGeometry(LARGHEZZA_STRISCIA, 0, self.menu.width(), self._centrale.height())
+    def _posiziona_barra(self) -> None:
+        self.barra_laterale.setGeometry(0, 0, self.barra_laterale.width(), self._centrale.height())
+        self.barra_laterale.raise_()
+        if getattr(self, "avviso", None) is not None:
+            self.avviso.raise_()
 
     def imposta_menu_fisso(self, fisso: bool, salva: bool = True) -> None:
         fisso = bool(fisso)
         self._menu_fisso = fisso
-        if fisso:
-            self.menu.setParent(self._centrale)
-            self._riga.insertWidget(1, self.menu)
-            self.menu.show()
-            self.striscia.pulsante_menu.setChecked(True)
-        else:
-            self._riga.removeWidget(self.menu)
-            self.menu.setParent(self._centrale)
-            self.menu.hide()
-            self.striscia.pulsante_menu.setChecked(False)
-        for widget, valore in ((self.menu.puntina, fisso), (self.pagina_impostazioni.casella_fisso, fisso)):
-            if widget.isChecked() != valore:
-                widget.blockSignals(True)
-                widget.setChecked(valore)
-                widget.blockSignals(False)
-        self.menu._aggiorna_puntina()
+        self.barra_laterale.fissa(fisso)
+        if not fisso and not self.barra_laterale.underMouse():
+            self.barra_laterale.comprimi()
+        self._posto_barra.setFixedWidth(self.barra_laterale.larghezza_allargata if fisso else LARGHEZZA_STRISCIA)
+        c = self.pagina_impostazioni.casella_fisso
+        if c.isChecked() != fisso:
+            c.blockSignals(True)
+            c.setChecked(fisso)
+            c.blockSignals(False)
         if salva:
             self.preferenze.menu_fisso = fisso
 
     def _larghezza_in_corso(self, larghezza: int) -> None:
-        if self.menu_aperto and not self._menu_fisso:
-            self._posiziona_menu_sovrapposto()
+        if self._menu_fisso:
+            self._posto_barra.setFixedWidth(larghezza)
         self.pagina_impostazioni.mostra_larghezza(larghezza)
 
     def _larghezza_confermata(self, larghezza: int) -> None:
@@ -339,19 +315,20 @@ class FinestraPrincipale(QMainWindow):
         self.pagina_impostazioni.mostra_larghezza(self.preferenze.larghezza_menu)
 
     def ripristina_larghezza_menu(self) -> None:
-        self.menu._ripristina()
+        self.barra_laterale.ripristina_larghezza()
 
     def _esc(self) -> None:
         if self.menu_aperto and not self._menu_fisso:
             self.chiudi_menu()
 
     def eventFilter(self, oggetto: QObject, evento: QEvent) -> bool:
-        # clic fuori dal menu sovrapposto: si richiude
-        if (evento.type() == QEvent.Type.MouseButtonPress and self.menu_aperto and not self._menu_fisso
-                and isinstance(oggetto, QWidget) and oggetto.window() is self):
-            if not (self.menu.isAncestorOf(oggetto) or oggetto is self.menu
-                    or oggetto is self.striscia.pulsante_menu):
-                self.chiudi_menu()
+        if oggetto is self._centrale and evento.type() == QEvent.Type.Resize:
+            self._posiziona_barra()
+        # clic su una pagina con la barra allargata (non fissata): si stringe
+        elif (evento.type() == QEvent.Type.MouseButtonPress and self.menu_aperto and not self._menu_fisso
+                and isinstance(oggetto, QWidget) and oggetto.window() is self
+                and not (oggetto is self.barra_laterale or self.barra_laterale.isAncestorOf(oggetto))):
+            self.chiudi_menu()
         return False
 
     # ------------------------------------------------------------------- tema
@@ -383,8 +360,7 @@ class FinestraPrincipale(QMainWindow):
         app.setPalette(tavolozza)
         app.setStyleSheet(foglio_di_stile(t, scala, file_icona_colorata("chevron-up", t.testo_secondario),
                                           file_icona_colorata("chevron-down", t.testo_secondario)))
-        self.striscia.applica_tema(t)
-        self.menu.applica_tema(t)
+        self.barra_laterale.applica_tema(t)
         self.barra.applica_tema(t)
         for p in self.pagina.values():
             p.applica_tema(t)
@@ -400,7 +376,7 @@ class FinestraPrincipale(QMainWindow):
     def _dopo_ripristino(self) -> None:
         self.applica_aspetto()
         self.imposta_menu_fisso(self.preferenze.menu_fisso, salva=False)
-        self.menu.imposta_larghezza(self.preferenze.larghezza_menu)
+        self.barra_laterale.imposta_larghezza(self.preferenze.larghezza_menu)
         self.pagina_impostazioni.aggiorna_tutto()
 
     # ------------------------------------------------------- aggiornamento
@@ -486,8 +462,6 @@ class FinestraPrincipale(QMainWindow):
     # ----------------------------------------------------------------- eventi
     def resizeEvent(self, evento) -> None:
         super().resizeEvent(evento)
-        if self.menu_aperto and not self._menu_fisso:
-            self._posiziona_menu_sovrapposto()
         self.avviso.riposiziona()
 
     def closeEvent(self, evento: QCloseEvent) -> None:

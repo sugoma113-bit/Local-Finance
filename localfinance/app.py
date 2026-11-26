@@ -8,8 +8,8 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QLocale, QPoint, QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QCursor, QFont
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from finanza import db, operazioni
@@ -219,7 +219,7 @@ def dati_di_prova() -> None:
 
 
 def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
-    """Apre ogni sezione nei temi B, A e Personalizzato, con il menu chiuso, aperto e fissato, e salva
+    """Apre ogni sezione nei temi B, A e Personalizzato, con la barra stretta, allargata e fissata, e salva
     le immagini (la pagina Impostazioni anche per intero). Scrive `esito.txt` e chiude l'app."""
     cartella.mkdir(parents=True, exist_ok=True)
     passi: list = []
@@ -237,6 +237,9 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
         p.colore_personalizzato = "#A78BFA"
         p.sfondo_personalizzato = "nero"
 
+    # il cursore lontano dalla barra laterale, che altrimenti si allargherebbe al passaggio
+    passi.append(lambda: QCursor.setPos(finestra.mapToGlobal(QPoint(900, 500))))
+    passi.append(finestra.chiudi_menu)
     for chiave_tema in ("B", "A", "P"):
         if chiave_tema == "P":
             passi.append(personalizza)
@@ -249,9 +252,9 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
         passi.append(finestra.apri_menu)
         passi.append(lambda n=f"{chiave_tema}_menu_aperto": foto(n))
         passi.append(lambda: finestra.imposta_menu_fisso(True, salva=False))
-        passi.append(lambda: finestra.menu.imposta_larghezza(320))
+        passi.append(lambda: finestra.barra_laterale._trascinata(320))
         passi.append(lambda n=f"{chiave_tema}_menu_fisso": foto(n))
-        passi.append(lambda: finestra.imposta_menu_fisso(False, salva=False))
+        passi.append(lambda: (finestra.imposta_menu_fisso(False, salva=False), finestra.chiudi_menu()))
     # sezione Dati con i dettagli delle fonti
     passi.append(lambda: finestra.imposta_tema("B", salva=True))
     passi.append(lambda: finestra.vai_a("dati", salva=False))
@@ -369,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         dati_di_prova()
         finestra = FinestraPrincipale(prefs, controllo_connessione=False, copie_automatiche=False)
+        finestra.barra_laterale.animata = False  # schermate senza animazioni a metà
         finestra.resize(1280, 800)
         finestra.show()
         prova_avvio(finestra, cartella)

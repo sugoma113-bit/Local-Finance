@@ -1,4 +1,4 @@
-"""Test della finestra: sezioni, menu (a scomparsa, fissato, larghezza), temi, preferenze, avvisi."""
+"""Test della finestra: sezioni, barra laterale (si allarga, si fissa, larghezza), temi, preferenze, avvisi."""
 
 from pathlib import Path
 
@@ -10,6 +10,7 @@ from localfinance import risorse
 from localfinance.app import prova_avvio
 from localfinance.connessione import ControlloConnessione
 from localfinance.finestra import FinestraPrincipale
+from localfinance.menu import LARGHEZZA_STRISCIA
 from localfinance.preferenze import (
     LARGHEZZA_MENU_MAX,
     LARGHEZZA_MENU_MIN,
@@ -24,16 +25,19 @@ from localfinance.temi import TEMI, foglio_di_stile, tema
 @pytest.fixture()
 def finestra(qtbot):
     f = FinestraPrincipale(controllo_connessione=False, copie_automatiche=False)
+    f.barra_laterale.animata = False
     qtbot.addWidget(f)
     f.resize(1280, 800)
     f.show()
     qtbot.waitExposed(f)
+    qtbot.mouseMove(f.pagine, QPoint(600, 400))  # il cursore non parte sopra la barra
     yield f
     f.close()
 
 
 def nuova_finestra(qtbot):
     f = FinestraPrincipale(controllo_connessione=False, copie_automatiche=False)
+    f.barra_laterale.animata = False
     qtbot.addWidget(f)
     f.show()
     return f
@@ -82,15 +86,15 @@ def test_avvio_su_panoramica_con_tutte_le_sezioni(finestra):
     assert finestra.sezione_corrente == "panoramica"
     assert finestra.barra.titolo.text() == "Panoramica"
     assert finestra.pagine.count() == len(SEZIONI)
-    assert finestra.striscia.pulsanti["panoramica"].isChecked()
-    assert finestra.menu_aperto is False
+    assert finestra.barra_laterale.voci["panoramica"].isChecked()
+    assert finestra.menu_aperto is False and finestra.barra_laterale.width() == LARGHEZZA_STRISCIA
 
 
-def test_navigazione_dalla_striscia_aggiorna_titolo_e_selezione(finestra, qtbot):
-    qtbot.mouseClick(finestra.striscia.pulsanti["analisi"], Qt.MouseButton.LeftButton)
+def test_navigazione_dalla_barra_aggiorna_titolo_e_selezione(finestra, qtbot):
+    qtbot.mouseClick(finestra.barra_laterale.voci["analisi"], Qt.MouseButton.LeftButton)
     assert finestra.sezione_corrente == "analisi"
     assert finestra.barra.titolo.text() == "Analisi"
-    assert finestra.menu.voci["analisi"].isChecked()
+    assert finestra.barra_laterale.voci["analisi"].isChecked()
     assert "Analisi" in finestra.windowTitle()
     assert finestra.preferenze.sezione == "analisi"
 
@@ -110,93 +114,125 @@ def test_sezione_sconosciuta_torna_alla_panoramica(finestra):
     assert finestra.sezione_corrente == "panoramica"
 
 
-# -------------------------------------------------------------------------- menu
+# ---------------------------------------------------------------- barra laterale
 
-def test_menu_si_apre_con_il_pulsante_e_si_chiude_dopo_la_scelta(finestra, qtbot):
-    qtbot.mouseClick(finestra.striscia.pulsante_menu, Qt.MouseButton.LeftButton)
-    assert finestra.menu_aperto and finestra.striscia.pulsante_menu.isChecked()
-    assert finestra.menu.geometry().x() == finestra.striscia.width()
-    qtbot.mouseClick(finestra.menu.voci["portafoglio"], Qt.MouseButton.LeftButton)
-    assert finestra.sezione_corrente == "portafoglio"
-    assert not finestra.menu_aperto and not finestra.striscia.pulsante_menu.isChecked()
+def test_non_c_e_piu_il_menu_a_scomparsa(finestra):
+    assert not hasattr(finestra, "striscia") and not hasattr(finestra, "menu")
+    assert not finestra.barra_laterale.titolo.isVisible() and not finestra.barra_laterale.puntina.isVisible()
+    v = finestra.barra_laterale.voci["analisi"]
+    assert v.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly and v.toolTip() == "Analisi"
 
 
-def test_menu_si_chiude_con_clic_fuori_esc_o_di_nuovo_il_pulsante(finestra, qtbot):
+def test_si_allarga_al_passaggio_del_mouse_e_si_stringe_uscendo(finestra, qtbot):
+    bl = finestra.barra_laterale
+    x_pagine = finestra.pagine.mapTo(finestra, QPoint(0, 0)).x()
+    bl.enterEvent(None)
+    qtbot.waitUntil(lambda: bl.espansa, timeout=2000)
+    assert bl.width() == finestra.preferenze.larghezza_menu
+    assert bl.voci["analisi"].toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+    assert bl.puntina.isVisible() and bl.titolo.isVisible()
+    QApplication.processEvents()
+    # non fissata copre le pagine senza spostarle
+    assert finestra.pagine.mapTo(finestra, QPoint(0, 0)).x() == x_pagine
+    bl.leaveEvent(None)
+    qtbot.waitUntil(lambda: not bl.espansa, timeout=2000)
+    assert bl.width() == LARGHEZZA_STRISCIA
+
+
+def test_scelta_di_una_sezione_la_stringe(finestra, qtbot):
     finestra.apri_menu()
+    qtbot.mouseClick(finestra.barra_laterale.voci["portafoglio"], Qt.MouseButton.LeftButton)
+    assert finestra.sezione_corrente == "portafoglio" and not finestra.menu_aperto
+
+
+def test_si_stringe_con_clic_sulla_pagina_o_esc_ma_non_con_clic_dentro(finestra, qtbot):
+    finestra.apri_menu()
+    qtbot.mouseClick(finestra.barra_laterale, Qt.MouseButton.LeftButton, pos=QPoint(100, 500))
+    assert finestra.menu_aperto
     qtbot.mouseClick(finestra.pagine.currentWidget().viewport(), Qt.MouseButton.LeftButton, pos=QPoint(900, 400))
     assert not finestra.menu_aperto
     finestra.apri_menu()
     qtbot.keyClick(finestra, Qt.Key.Key_Escape)
     assert not finestra.menu_aperto
+
+
+def test_con_la_tastiera_si_allarga(finestra, qtbot):
+    bl = finestra.barra_laterale
+    finestra.activateWindow()
+    qtbot.waitUntil(finestra.isActiveWindow, timeout=2000)
+    bl.voci["dati"].setFocus(Qt.FocusReason.MouseFocusReason)
+    QApplication.processEvents()
+    assert not bl.espansa  # il fuoco col mouse (o all'avvio) non la allarga
+    bl.voci["analisi"].setFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.waitUntil(lambda: bl.espansa, timeout=2000)
+    finestra.barra.aggiorna.setFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.waitUntil(lambda: not bl.espansa, timeout=2000)
+
+
+def test_puntina_la_tiene_allargata_sposta_le_pagine_e_viene_ricordata(finestra, qtbot):
+    bl = finestra.barra_laterale
     finestra.apri_menu()
-    qtbot.mouseClick(finestra.striscia.pulsante_menu, Qt.MouseButton.LeftButton)
-    assert not finestra.menu_aperto
-
-
-def test_clic_dentro_il_menu_non_lo_chiude(finestra, qtbot):
-    finestra.apri_menu()
-    qtbot.mouseClick(finestra.menu, Qt.MouseButton.LeftButton, pos=QPoint(100, 500))
-    assert finestra.menu_aperto
-
-
-def test_puntina_tiene_il_menu_aperto_e_viene_ricordata(finestra, qtbot):
-    finestra.apri_menu()
-    qtbot.mouseClick(finestra.menu.puntina, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(bl.puntina, Qt.MouseButton.LeftButton)
     assert finestra.menu_fisso and finestra.menu_aperto
     assert finestra.pagina_impostazioni.casella_fisso.isChecked()
-    qtbot.mouseClick(finestra.menu.voci["mercati"], Qt.MouseButton.LeftButton)
-    assert finestra.sezione_corrente == "mercati" and finestra.menu_aperto  # resta aperto
-    # fissato, il menu sta nel layout: i contenuti si spostano a destra
+    qtbot.mouseClick(bl.voci["mercati"], Qt.MouseButton.LeftButton)
+    assert finestra.sezione_corrente == "mercati" and finestra.menu_aperto  # resta allargata
+    bl.leaveEvent(None)
+    qtbot.wait(500)
+    assert finestra.menu_aperto
     QApplication.processEvents()
-    assert finestra.pagine.mapTo(finestra, QPoint(0, 0)).x() >= finestra.striscia.width() + finestra.menu.width()
+    assert finestra.pagine.mapTo(finestra, QPoint(0, 0)).x() >= bl.width()  # le pagine le fanno posto
     assert finestra.preferenze.menu_fisso is True
     finestra.close()
     seconda = nuova_finestra(qtbot)
-    assert seconda.menu_fisso and seconda.menu_aperto and seconda.menu.puntina.isChecked()
+    assert seconda.menu_fisso and seconda.menu_aperto and seconda.barra_laterale.puntina.isChecked()
     seconda.close()
 
 
-def test_casella_nelle_impostazioni_e_pulsante_menu_sbloccano(finestra, qtbot):
+def test_casella_nelle_impostazioni_e_puntina_sbloccano(finestra, qtbot):
     finestra.pagina_impostazioni.casella_fisso.setChecked(True)
-    assert finestra.menu_fisso and finestra.menu.puntina.isChecked()
-    qtbot.mouseClick(finestra.striscia.pulsante_menu, Qt.MouseButton.LeftButton)
+    assert finestra.menu_fisso and finestra.barra_laterale.puntina.isChecked() and finestra.menu_aperto
+    qtbot.mouseClick(finestra.barra_laterale.puntina, Qt.MouseButton.LeftButton)
     assert not finestra.menu_fisso and not finestra.menu_aperto
     assert not finestra.pagina_impostazioni.casella_fisso.isChecked()
+    QApplication.processEvents()
+    assert finestra.pagine.mapTo(finestra, QPoint(0, 0)).x() == LARGHEZZA_STRISCIA
 
 
 def test_larghezza_con_la_maniglia_limiti_ripristino_e_memoria(finestra, qtbot):
     finestra.imposta_menu_fisso(True)
-    maniglia = finestra.menu.maniglia
+    bl = finestra.barra_laterale
+    maniglia = bl.maniglia
     QApplication.processEvents()
     centro = maniglia.rect().center()
     qtbot.mousePress(maniglia, Qt.MouseButton.LeftButton, pos=centro)
     qtbot.mouseMove(maniglia, centro + QPoint(60, 0))
     qtbot.mouseRelease(maniglia, Qt.MouseButton.LeftButton, pos=centro + QPoint(60, 0))
-    assert finestra.menu.width() == LARGHEZZA_MENU_PREDEFINITA + 60
+    assert bl.width() == LARGHEZZA_MENU_PREDEFINITA + 60
     assert finestra.preferenze.larghezza_menu == LARGHEZZA_MENU_PREDEFINITA + 60
     assert "300 px" in finestra.pagina_impostazioni.etichetta_larghezza.text()
-    # oltre il massimo
-    finestra.menu._trascinata(10_000)
-    assert finestra.menu.width() == LARGHEZZA_MENU_MAX
-    # doppio clic: ripristino
+    QApplication.processEvents()
+    assert finestra.pagine.mapTo(finestra, QPoint(0, 0)).x() >= LARGHEZZA_MENU_PREDEFINITA + 60
+    bl._trascinata(10_000)
+    assert bl.width() == LARGHEZZA_MENU_MAX
     qtbot.mouseDClick(maniglia, Qt.MouseButton.LeftButton, pos=maniglia.rect().center())
-    assert finestra.menu.width() == LARGHEZZA_MENU_PREDEFINITA
+    assert bl.width() == LARGHEZZA_MENU_PREDEFINITA
     assert finestra.preferenze.larghezza_menu == LARGHEZZA_MENU_PREDEFINITA
 
 
-def test_larghezza_regolabile_anche_col_menu_a_scomparsa(finestra):
+def test_larghezza_regolabile_anche_non_fissata(finestra):
     finestra.apri_menu()
-    finestra.menu._trascinata(320)
-    assert finestra.menu.geometry().width() == 320 and finestra.menu_aperto
-    finestra.menu.larghezzaConfermata.emit(320)
+    finestra.barra_laterale._trascinata(320)
+    assert finestra.barra_laterale.geometry().width() == 320 and finestra.menu_aperto
+    finestra.barra_laterale.larghezzaConfermata.emit(320)
     assert finestra.preferenze.larghezza_menu == 320
 
 
 def test_pulsante_ripristina_larghezza_nelle_impostazioni(finestra, qtbot):
-    finestra.menu._trascinata(200)
-    finestra.menu.larghezzaConfermata.emit(200)
+    finestra.barra_laterale._trascinata(200)
+    finestra.barra_laterale.larghezzaConfermata.emit(200)
     finestra.pagina_impostazioni.ripristinaLarghezza.emit()
-    assert finestra.menu.width() == LARGHEZZA_MENU_PREDEFINITA
+    assert finestra.barra_laterale.larghezza_allargata == LARGHEZZA_MENU_PREDEFINITA
     assert finestra.preferenze.larghezza_menu == LARGHEZZA_MENU_PREDEFINITA
 
 

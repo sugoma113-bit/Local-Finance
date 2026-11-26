@@ -229,19 +229,14 @@ QWidget {{ color: {t.testo}; background: transparent; }}
 QMainWindow, #centrale, #contenuti, QStackedWidget > QWidget {{ background: {t.sfondo}; }}
 QToolTip {{ background: {t.superficie_alta}; color: {t.testo}; border: 1px solid {t.bordo}; padding: 4px 8px; border-radius: 6px; }}
 
-#striscia {{ background: {t.striscia}; border-right: 1px solid {t.bordo}; }}
-#striscia QToolButton {{ border: none; border-radius: 8px; padding: 0; }}
-#striscia QToolButton:hover {{ background: {passaggio}; }}
-#striscia QToolButton:checked {{ background: {selezione}; }}
+#barraLaterale {{ background: {t.striscia}; border-right: 1px solid {t.bordo}; }}
+#barraLaterale QToolButton#voceBarra {{ border: none; border-radius: 8px; padding: 0 9px; text-align: left; font-size: {pt(10.5)}; }}
+#barraLaterale QToolButton#voceBarra:hover {{ background: {passaggio}; }}
+#barraLaterale QToolButton#voceBarra:checked {{ background: {selezione}; color: {t.testo}; }}
 #separatoreStriscia {{ background: {t.bordo}; max-height: 1px; min-height: 1px; margin: 4px 10px; }}
-
-#menuCompleto {{ background: {t.superficie}; border-right: 1px solid {t.bordo}; }}
-#menuCompleto QToolButton#voceMenu {{ border: none; border-radius: 8px; padding: 8px 10px; text-align: left; font-size: {pt(10.5)}; }}
-#menuCompleto QToolButton#voceMenu:hover {{ background: {passaggio}; }}
-#menuCompleto QToolButton#voceMenu:checked {{ background: {selezione}; color: {t.testo}; }}
-#menuCompleto QToolButton#puntina {{ border: none; border-radius: 6px; padding: 4px; }}
-#menuCompleto QToolButton#puntina:hover {{ background: {passaggio}; }}
-#menuCompleto QToolButton#puntina:checked {{ background: {selezione}; }}
+#barraLaterale QToolButton#puntina {{ border: none; border-radius: 6px; padding: 4px; }}
+#barraLaterale QToolButton#puntina:hover {{ background: {passaggio}; }}
+#barraLaterale QToolButton#puntina:checked {{ background: {selezione}; }}
 #titoloMenu {{ font-size: {pt(11)}; font-weight: 600; }}
 #maniglia {{ background: transparent; }}
 #maniglia:hover {{ background: {con_trasparenza(t.principale, 0.45)}; }}
