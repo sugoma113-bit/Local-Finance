@@ -86,6 +86,7 @@ def _riquadro_numero(titolo: str) -> tuple[QFrame, QLabel, QLabel]:
 class PaginaAnalisi(PaginaBase):
     avviso = Signal(str)
     datiCambiati = Signal()
+    avvisoRichiesto = Signal(str)
 
     def __init__(self, preferenze, dialoghi):
         super().__init__()
@@ -114,8 +115,12 @@ class PaginaAnalisi(PaginaBase):
         self.scelta.lineEdit().returnPressed.connect(self._invio_ricerca)
         self.pulsante_aggiungi = QPushButton("Aggiungi strumento…")
         self.pulsante_aggiungi.clicked.connect(self.aggiungi)
+        self.pulsante_avviso = QPushButton("Avvisami quando…")
+        self.pulsante_avviso.setToolTip("Crea un avviso su questo strumento (prezzo, variazione, stop o segnale).")
+        self.pulsante_avviso.clicked.connect(lambda: self.avvisoRichiesto.emit(self.ticker or ""))
         riga.addWidget(self.scelta)
         riga.addWidget(self.pulsante_aggiungi)
+        riga.addWidget(self.pulsante_avviso)
         riga.addStretch(1)
         self.corpo.addLayout(riga)
 

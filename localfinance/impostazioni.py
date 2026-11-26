@@ -113,6 +113,7 @@ class PaginaImpostazioni(PaginaBase):
         self._costruisci_chiavi()
         self._costruisci_investimenti()
         self._costruisci_segnali()
+        self._costruisci_notifiche()
         self._costruisci_versione2()
         self.corpo.addStretch(1)
         self.aggiorna_tutto()
@@ -766,6 +767,18 @@ class PaginaImpostazioni(PaginaBase):
         self.campo_valuta.blockSignals(False)
 
     # ================================================================= segnali
+    def _costruisci_notifiche(self) -> None:
+        f, lay = _riquadro()
+        lay.addWidget(_etichetta("Notifiche", "titoloRiquadro"))
+        self.casella_notifiche = QCheckBox("Quando scatta un avviso, mostra anche una notifica di Windows")
+        self.casella_notifiche.setChecked(self.preferenze.booleano("notifiche/windows", True))
+        self.casella_notifiche.toggled.connect(lambda v: self.preferenze.scrivi("notifiche/windows", "true" if v else "false"))
+        lay.addWidget(self.casella_notifiche)
+        lay.addWidget(_etichetta("Gli avvisi si controllano all'avvio e a ogni «Aggiorna dati»; compaiono comunque in "
+                                 "«Da guardare oggi». Si creano dal Portafoglio o con «Avvisami quando…» in Analisi.",
+                                 "testoSecondario"))
+        self.corpo.addWidget(f)
+
     def _costruisci_segnali(self) -> None:
         f, lay = _riquadro()
         lay.addWidget(_etichetta("Segnali", "titoloRiquadro"))

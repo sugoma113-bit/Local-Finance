@@ -14,7 +14,7 @@ MASSIMO_AVVISI = 3
 GIORNI_VECCHI = 5  # prezzi più vecchi di così (giorni di borsa) vanno aggiornati
 
 # priorità: più è bassa, più l'avviso è importante
-_PRIORITA = {"stop": 0, "pac": 1, "vicino": 2, "segnale": 3, "vecchi": 4, "senza_prezzi": 5, "cambio": 6, "demo": 7}
+_PRIORITA = {"stop": 0, "personale": 1, "pac": 1, "vicino": 2, "segnale": 3, "vecchi": 4, "senza_prezzi": 5, "cambio": 6, "demo": 7}
 
 
 def _nome(r) -> str:
@@ -25,7 +25,8 @@ def _e(x: float) -> str:
     return f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dict]] | None = None) -> list[dict]:
+def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dict]] | None = None,
+           personali: list[dict] | None = None) -> list[dict]:
     """Elenco ordinato di avvisi: tipo, livello (rosso, giallo, blu), testo, ticker (o None).
 
     «segnali» = segnali comparsi di recente per titolo; se manca si calcolano (senza casi incrociati,
@@ -89,6 +90,12 @@ def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dic
         esito.append({"tipo": "cambio", "livello": "giallo", "ticker": None,
                       "testo": "Manca il cambio BCE per " + ", ".join(v.senza_cambio) +
                                ": quei valori sono contati 1:1 in euro finché non aggiorni i dati."})
+    from . import avvisi as avvisi_personali
+    for a in (personali if personali is not None else avvisi_personali.recenti()):
+        quando = pd.Timestamp(a["scattato_il"])
+        esito.append({"tipo": "personale", "livello": "giallo", "ticker": a["ticker"],
+                      "testo": f"Il tuo avviso ({quando:%d/%m %H:%M}): {a['scattato_testo']}"
+                               + (f" Nota: {a['nota']}" if a.get("nota") else "")})
     if v.totali.get("demo"):
         esito.append({"tipo": "demo", "livello": "blu", "ticker": None,
                       "testo": "Stai guardando anche dati dimostrativi (DEMO): sono inventati. Li togli dalla "

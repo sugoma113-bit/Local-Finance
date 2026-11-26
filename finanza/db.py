@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 
-VERSIONE_SCHEMA = 6
+VERSIONE_SCHEMA = 7
 
 COLONNE_POSIZIONI = [
     "ticker",
@@ -367,8 +367,33 @@ def converti_posizioni_senza_operazioni(conn: sqlite3.Connection) -> int:
     return len(righe)
 
 
+def _a_v7(conn: sqlite3.Connection) -> None:
+    """Avvisi personalizzati: soglie su prezzo, prezzo medio, variazione, stop e segnali."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS avvisi (
+            uuid TEXT PRIMARY KEY,
+            ticker TEXT NOT NULL,
+            tipo TEXT NOT NULL,
+            soglia REAL,
+            segnale TEXT,
+            ripeti INTEGER NOT NULL DEFAULT 0,
+            attivo INTEGER NOT NULL DEFAULT 1,
+            armato INTEGER NOT NULL DEFAULT 1,
+            nota TEXT,
+            scade TEXT,
+            scattato_il TEXT,
+            scattato_testo TEXT,
+            volte INTEGER NOT NULL DEFAULT 0,
+            creato TEXT NOT NULL,
+            modificato TEXT NOT NULL,
+            eliminato TEXT
+        );
+        CREATE INDEX IF NOT EXISTS avvisi_ticker ON avvisi (ticker);
+    """)
+
+
 # Passaggi di aggiornamento: l'elemento i porta l'archivio dalla versione i alla i+1.
-_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6)
+_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6, _a_v7)
 assert len(_PASSAGGI) == VERSIONE_SCHEMA
 
 
@@ -924,7 +949,7 @@ def scrivi_impostazione(chiave: str, valore, percorso=None) -> None:
 def svuota(tabelle=("posizioni", "prezzi", "strumenti", "serie_macro", "documenti"), percorso=None) -> None:
     ammesse = {"posizioni", "prezzi", "strumenti", "serie_macro", "documenti", "impostazioni", "simulazioni",
                "movimenti", "abbonamenti", "regole_categorie", "profili_banca", "conti", "uso_fonti", "verifiche",
-               "viste_grafici", "periodi_salvati", "operazioni"}
+               "viste_grafici", "periodi_salvati", "operazioni", "avvisi"}
     with connessione(percorso) as c:
         for t in tabelle:
             if t in ammesse:

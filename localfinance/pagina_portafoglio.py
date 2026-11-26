@@ -350,6 +350,8 @@ class PaginaPortafoglio(PaginaBase):
     avviso = Signal(str)
     datiCambiati = Signal()
     apriAnalisi = Signal(str)
+    avvisiCambiati = Signal()
+    provaStop = Signal(str)
 
     def __init__(self, preferenze, dialoghi):
         super().__init__()
@@ -479,7 +481,13 @@ class PaginaPortafoglio(PaginaBase):
         self.pulsante_operazione_titolo = QPushButton("Nuova operazione su questo titolo…")
         self.pulsante_operazione_titolo.clicked.connect(
             lambda: self.aggiungi_operazione(self.titolo_selezionato()))
-        for w in (self.pulsante_titolo, self.pulsante_analisi, self.pulsante_operazione_titolo):
+        self.pulsante_avviso_titolo = QPushButton("Avviso…")
+        self.pulsante_avviso_titolo.setToolTip("Crea un avviso su questo titolo")
+        self.pulsante_avviso_titolo.clicked.connect(lambda: self.avvisi.nuovo(self.titolo_selezionato(), self))
+        self.pulsante_prova_stop = QPushButton("Prova lo stop sullo storico")
+        self.pulsante_prova_stop.clicked.connect(lambda: self.provaStop.emit(self.titolo_selezionato() or ""))
+        for w in (self.pulsante_titolo, self.pulsante_analisi, self.pulsante_operazione_titolo,
+                  self.pulsante_avviso_titolo, self.pulsante_prova_stop):
             r.addWidget(w)
         r.addStretch(1)
         p.addLayout(r)
@@ -532,6 +540,11 @@ class PaginaPortafoglio(PaginaBase):
         c.addWidget(_etichetta("Calcoli con il prezzo medio ponderato; importi in euro al cambio BCE del giorno. "
                                "Non è consulenza finanziaria e l'app non esegue ordini.", "testoSecondario"))
         self.corpo.addWidget(self.contenuto)
+        from .avvisi_ui import RiquadroAvvisi
+        self.avvisi = RiquadroAvvisi(self.dialoghi, lambda d: self._esegui(d))
+        self.avvisi.cambiati.connect(self.avvisiCambiati.emit)
+        self.avvisi.messaggio.connect(self.avviso.emit)
+        self.corpo.addWidget(self.avvisi.riquadro)
         self.corpo.addStretch(1)
 
     def applica_tema(self, t: Tema) -> None:
@@ -551,6 +564,10 @@ class PaginaPortafoglio(PaginaBase):
         self.vuoto.setVisible(vuoto)
         self.contenuto.setVisible(not vuoto)
         self.banda_demo.setVisible(demo)
+        if hasattr(self, "avvisi"):
+            t = self._tema
+            self.avvisi.imposta_colori(t.verde, t.giallo, t.testo_secondario)
+            self.avvisi.aggiorna()
         self.pulsante_demo.setText("Cancella dati dimostrativi" if demo else "Prova con dati dimostrativi")
         self.pulsante_demo.setVisible(not vuoto and not demo)  # con la DEMO c'è il pulsante nella banda gialla
         if vuoto:
@@ -720,7 +737,8 @@ class PaginaPortafoglio(PaginaBase):
 
     def _selezione_posizione(self) -> None:
         scelto = self.titolo_selezionato() is not None
-        for b in (self.pulsante_titolo, self.pulsante_analisi, self.pulsante_operazione_titolo):
+        for b in (self.pulsante_titolo, self.pulsante_analisi, self.pulsante_operazione_titolo,
+                  self.pulsante_avviso_titolo, self.pulsante_prova_stop):
             b.setEnabled(scelto)
 
     def aggiorna_ripartizione(self) -> None:

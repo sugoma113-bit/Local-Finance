@@ -212,6 +212,22 @@ def dati_di_prova() -> None:
                                   "fonte_b": "eodhd", "prezzo_b": 100.2, "scarto_pct": 0.2, "esito": "concorde"})
     db.salva_verifica("AAPL", {"giorno": giorni[-1].date().isoformat(), "fonte_a": "tiingo", "prezzo_a": 100.0,
                                "fonte_b": "stooq", "prezzo_b": 103.1, "scarto_pct": 3.0, "esito": "divergente"})
+    # tassi, inflazione e cambi finti per la pagina Mercati (nessuna rete)
+    mesi = pd.date_range(end=oggi, periods=60, freq="MS")
+    rng = np.random.default_rng(9)
+    db.salva_serie_macro("BCE_DFR", pd.Series(np.r_[np.full(20, -0.5), np.full(12, 2.0), np.full(16, 4.0),
+                                                     np.full(12, 2.0)], index=mesi), fonte="bce")
+    db.salva_serie_macro("BCE_HICP", pd.Series(np.clip(2 + np.cumsum(rng.normal(0, 0.4, 60)), 0.6, 10.5),
+                                               index=mesi).round(1), fonte="bce")
+    db.salva_serie_macro("BCE_BTP10", pd.Series(3.5 + np.cumsum(rng.normal(0, 0.12, 60)), index=mesi).round(2),
+                         fonte="bce")
+    db.salva_serie_macro("BCE_REND10", pd.Series(2.4 + np.cumsum(rng.normal(0, 0.02, len(giorni))), index=giorni)
+                         .round(2), fonte="bce")
+    db.salva_serie_macro("BCE_ESTR", pd.Series(1.9 + np.cumsum(rng.normal(0, 0.005, len(giorni))), index=giorni)
+                         .round(3), fonte="bce")
+    db.salva_serie_macro("FX_USD", pd.Series(1.08 + np.cumsum(rng.normal(0, 0.003, len(giorni))), index=giorni)
+                         .round(4), fonte="bce")
+    db.scrivi_impostazione("macro_aggiornato", db.adesso())
     db.conta_richiesta("stooq", quante=4)
     db.conta_richiesta("eodhd", quante=2)
     db.segna_errore_fonte("eodhd", "EODHD non ha prezzi per ENI.MI (esempio di errore).")
@@ -327,6 +343,55 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
 
     passi.append(dialogo_operazione)
     passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_dialogo_operazione.png")))
+    passi.append(lambda: prova_avvio.dialogo.close())
+    # Mercati
+    pm, pp = finestra.pagina_mercati, finestra.pagina_pianifica
+    passi.append(lambda: finestra.vai_a("mercati", salva=False))
+    passi.append(lambda: foto("B_mercati"))
+    passi.append(lambda: pm.widget().grab().save(str(cartella / "B_mercati_intera.png")))
+    # Pianifica, una schermata per scheda (con i dati dimostrativi)
+    passi.append(lambda: finestra.vai_a("pianifica", salva=False))
+    passi.append(pp.aggiorna_fonti)
+    passi.append(lambda: (pp.scegli_scheda("futuro"), pp.versamento.setValue(200), pp.obiettivo.setValue(40_000),
+                          pp.simula()))
+    passi.append(lambda: pp.widget().grab().save(str(cartella / "B_pianifica_futuro.png")))
+    passi.append(lambda: (pp.scegli_scheda("piano"), pp.fonte_rate.setCurrentIndex(
+        max(0, pp.fonte_rate.findData("DEMO.MONDO"))), pp.confronta_rate()))
+    passi.append(lambda: pp.widget().grab().save(str(cartella / "B_pianifica_piano.png")))
+    passi.append(lambda: (pp.scegli_scheda("azioni"), pp.titolo_azioni.setCurrentIndex(
+        max(0, pp.titolo_azioni.findData("DEMO.TECH"))), pp.obiettivo_azioni.setValue(320)))
+    passi.append(lambda: pp.widget().grab().save(str(cartella / "B_pianifica_azioni.png")))
+    passi.append(lambda: finestra.prova_stop("DEMO.TECH"))
+    passi.append(pp.prova_stop)
+    passi.append(lambda: pp.widget().grab().save(str(cartella / "B_pianifica_stop.png")))
+    passi.append(lambda: pp.scegli_scheda("futuro"))
+
+    # avvisi: uno che scatta subito e uno in attesa
+    def crea_avvisi():
+        from finanza import avvisi as av
+        p_tech = float(db.carica_prezzi("DEMO.TECH").iloc[-1])
+        av.salva({"ticker": "DEMO.TECH", "tipo": "sotto", "soglia": round(p_tech * 1.02, 2),
+                  "nota": "Valuta se comprarne altre 2"})
+        av.salva({"ticker": "DEMO.MONDO", "tipo": "perdita_carico", "soglia": 10, "ripeti": True})
+        av.salva({"ticker": "VWCE.DE", "tipo": "segnale", "segnale": "medie_su"})
+        finestra.controlla_avvisi()
+        finestra.pagina_portafoglio.avvisi.aggiorna()
+
+    passi.append(crea_avvisi)
+    passi.append(lambda: finestra.vai_a("panoramica", salva=False))
+    passi.append(lambda: pn.widget().grab().save(str(cartella / "B_panoramica_avviso.png")))
+    passi.append(lambda: finestra.vai_a("portafoglio", salva=False))
+    passi.append(lambda: po.avvisi.riquadro.grab().save(str(cartella / "B_avvisi_elenco.png")))
+
+    def dialogo_avviso():
+        from .avvisi_ui import DialogoAvviso
+        d = DialogoAvviso(finestra, ticker="DEMO.TECH")
+        d.campo_tipo.setCurrentIndex(d.campo_tipo.findData("vicino_stop"))
+        d.show()
+        prova_avvio.dialogo = d
+
+    passi.append(dialogo_avviso)
+    passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_dialogo_avviso.png")))
     passi.append(lambda: prova_avvio.dialogo.close())
     passi.append(lambda: (operazioni.elimina_demo(), finestra.ricarica_pagine()))
     # testo grande e colori per daltonici

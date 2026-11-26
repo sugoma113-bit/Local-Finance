@@ -216,7 +216,7 @@ def test_migrazione_converte_le_posizioni_esistenti(tmp_path):
     e = o.elenco(vecchio)
     assert len(e) == 1 and e.iloc[0]["tipo"] == "iniziale" and e.iloc[0]["data"] == date(2024, 5, 2)
     assert e.iloc[0]["quantita"] == 10 and e.iloc[0]["prezzo"] == 12.5
-    assert any(p.name.startswith("vecchio-prima-della-v6") for p in tmp_path.iterdir())
+    assert any(p.name.startswith("vecchio-prima-della-v") for p in tmp_path.iterdir())
 
 
 def test_velocita(benchmark=None):

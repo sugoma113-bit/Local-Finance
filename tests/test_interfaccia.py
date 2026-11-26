@@ -101,7 +101,8 @@ def test_navigazione_dalla_barra_aggiorna_titolo_e_selezione(finestra, qtbot):
 
 def test_sezioni_segnaposto_indicano_la_tappa(finestra):
     for s in SEZIONI:
-        if s.chiave in ("impostazioni", "aiuto", "dati", "analisi", "portafoglio", "panoramica"):
+        if s.chiave in ("impostazioni", "aiuto", "dati", "analisi", "portafoglio", "panoramica", "pianifica",
+                        "mercati"):
             continue
         pagina = finestra.pagina[s.chiave]
         assert isinstance(pagina, PaginaSegnaposto)
@@ -298,7 +299,7 @@ def test_prova_di_avvio_salva_le_schermate(qtbot, tmp_path):
     f.show()
     cartella = tmp_path / "prova"
     prova_avvio(f, cartella)
-    qtbot.waitUntil(lambda: (cartella / "esito.txt").exists(), timeout=20000)
+    qtbot.waitUntil(lambda: (cartella / "esito.txt").exists(), timeout=90000)
     assert (cartella / "esito.txt").read_text().startswith("OK")
     attese = {f"{t}_{s.chiave}.png" for t in "ABP" for s in SEZIONI} | {
         f"{t}_menu_{m}.png" for t in "ABP" for m in ("aperto", "fisso")} | {

@@ -549,6 +549,36 @@ class GraficoSemplice(pg.PlotWidget):
             self.destra.enableAutoRange()
             self._allinea_destra()
 
+    def ventaglio(self, df: pd.DataFrame, reale: pd.Series | None = None) -> None:
+        """Scenari futuri: fascia 10–90%, fascia 25–75%, mediana e soldi versati (ed eventuale linea reale)."""
+        self.pulisci()
+        t = self._tema
+        if len(df) == 0:
+            return
+        pi = self.getPlotItem()
+        self.legenda = pi.addLegend(offset=(10, 10), brush=pg.mkBrush(con_trasparenza(t.superficie, 0.8)))
+        self.legenda.setLabelTextColor(t.testo)
+        x = secondi(df.index)
+        for basso, alto, forza, nome in (("p10", "p90", 0.14, "8 scenari su 10"), ("p25", "p75", 0.28, "metà degli scenari")):
+            a = pg.PlotDataItem(x, df[basso].to_numpy(float), pen=pg.mkPen(None))
+            b = pg.PlotDataItem(x, df[alto].to_numpy(float), pen=pg.mkPen(None))
+            pi.addItem(a)
+            pi.addItem(b)
+            fascia = pg.FillBetweenItem(a, b, brush=pg.mkBrush(con_trasparenza(t.principale, forza)))
+            pi.addItem(fascia)
+            self.legenda.addItem(pg.PlotDataItem(pen=pg.mkPen(con_trasparenza(t.principale, forza * 2.5), width=8)), nome)
+        mediana = pg.PlotDataItem(x, df["p50"].to_numpy(float), pen=pg.mkPen(t.principale, width=2.5), name="Mediana")
+        pi.addItem(mediana)
+        if "versato" in df:
+            versato = pg.PlotDataItem(x, df["versato"].to_numpy(float),
+                                      pen=pg.mkPen(t.giallo, width=1.5, style=Qt.PenStyle.DashLine), name="Soldi versati")
+            pi.addItem(versato)
+        if reale is not None and len(reale):
+            pi.addItem(pg.PlotDataItem(secondi(reale.index), reale.to_numpy(float), pen=pg.mkPen(t.testo_secondario, width=1.5),
+                                       name="Finora"))
+        pi.setLabel("left", "euro")
+        self.enableAutoRange()
+
     def _allinea_destra(self) -> None:
         if self.destra is not None:
             vb = self.getPlotItem().getViewBox()

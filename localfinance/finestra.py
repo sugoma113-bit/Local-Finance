@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import aggiornamento, db, operazioni
+from finanza import aggiornamento, avvisi, db, operazioni
 
 from . import NOME_APP, __version__
 from .connessione import ControlloConnessione
@@ -28,7 +28,10 @@ from .impostazioni import PaginaImpostazioni
 from .lavori import Lavoro
 from .pagina_analisi import PaginaAnalisi
 from .pagina_dati import PaginaDati, quando_leggibile
+from .avvisi_ui import PREFERENZA_NOTIFICHE, Notifiche, testo_notifica
+from .pagina_mercati import PaginaMercati
 from .pagina_panoramica import PaginaPanoramica
+from .pagina_pianifica import PaginaPianifica
 from .pagina_portafoglio import PaginaPortafoglio
 from .menu import LARGHEZZA_STRISCIA, BarraLaterale
 from .preferenze import Preferenze
@@ -198,6 +201,12 @@ class FinestraPrincipale(QMainWindow):
             elif s.chiave == "panoramica":
                 p = PaginaPanoramica(self.preferenze)
                 self.pagina_panoramica = p
+            elif s.chiave == "pianifica":
+                p = PaginaPianifica(self.preferenze)
+                self.pagina_pianifica = p
+            elif s.chiave == "mercati":
+                p = PaginaMercati(self.preferenze)
+                self.pagina_mercati = p
             else:
                 p = PaginaSegnaposto(s)
             self.pagina[s.chiave] = p
@@ -223,6 +232,14 @@ class FinestraPrincipale(QMainWindow):
         pa.apriAnalisi.connect(self.apri_in_analisi)
         pa.aggiungiOperazione.connect(self._prima_operazione)
         pa.creaDemo.connect(po.crea_demo)
+        po.avvisiCambiati.connect(pa.aggiorna)
+        po.provaStop.connect(self.prova_stop)
+        po.datiCambiati.connect(self.pagina_pianifica.aggiorna_fonti)
+        self.pagina_analisi.avvisoRichiesto.connect(lambda t: po.avvisi.nuovo(t or None, self))
+        self.pagina_pianifica.avviso.connect(self.avviso.mostra)
+        self.notifiche = Notifiche(self)
+        self.notifiche.clic.connect(lambda: (self.mostra_in_primo_piano(), self.vai_a("panoramica")))
+        QTimer.singleShot(1500, self.controlla_avvisi)
         self.pagina_dati.datiCambiati.connect(self._prezzi_cambiati)
         self.pagina_analisi.datiCambiati.connect(self._prezzi_cambiati)
         self._aggiornamento: Lavoro | None = None
@@ -416,10 +433,44 @@ class FinestraPrincipale(QMainWindow):
         self.barra.mostra_ultimo_aggiornamento(aggiornamento.ultimo_aggiornamento())
 
     def _prezzi_cambiati(self) -> None:
-        """Nuovi prezzi o strumenti: portafoglio e panoramica si ricalcolano."""
+        """Nuovi prezzi o strumenti: avvisi controllati, poi portafoglio, panoramica, pianifica e mercati."""
         operazioni.sincronizza()
+        scattati = self._controlla_senza_ridisegnare()
         self.pagina_portafoglio.aggiorna()
         self.pagina_panoramica.aggiorna()
+        self.pagina_pianifica.aggiorna_fonti()
+        self.pagina_mercati.aggiorna()
+        self._notifica(scattati)
+
+    def _controlla_senza_ridisegnare(self) -> list[dict]:
+        try:
+            return avvisi.controlla()
+        except Exception as e:  # noqa: BLE001 - un errore negli avvisi non deve bloccare l'app
+            self.avviso.mostra(f"Controllo degli avvisi non riuscito: {e}")
+            return []
+
+    def controlla_avvisi(self) -> list[dict]:
+        """Controllo all'avvio (o a richiesta): notifica gli avvisi scattati e aggiorna le pagine che li mostrano."""
+        scattati = self._controlla_senza_ridisegnare()
+        if scattati:
+            self.pagina_portafoglio.avvisi.aggiorna()
+            self.pagina_panoramica.aggiorna()
+            self._notifica(scattati)
+        return scattati
+
+    def _notifica(self, scattati: list[dict]) -> None:
+        if not scattati:
+            return
+        titolo, testo = testo_notifica(scattati)
+        self.avviso.mostra(f"{titolo}. {testo.splitlines()[0]}", 10_000)
+        if self.preferenze.booleano(PREFERENZA_NOTIFICHE, True):
+            self.notifiche.invia(titolo, testo)
+
+    def prova_stop(self, ticker: str) -> None:
+        self.vai_a("pianifica")
+        self.pagina_pianifica.scegli_scheda("stop")
+        if ticker:
+            self.pagina_pianifica.scegli_titolo_stop(ticker)
 
     def ricarica_pagine(self) -> None:
         """Archivio sostituito (ripristino, importazione, nuova cartella): tutte le pagine rileggono i dati."""
@@ -469,6 +520,7 @@ class FinestraPrincipale(QMainWindow):
             self._aggiornamento.annulla()
             self._aggiornamento.wait(30000)
         self.connessione.ferma()
+        self.notifiche.nascondi()
         QApplication.instance().removeEventFilter(self)
         self.preferenze.geometria = self.saveGeometry()
         self.copia_automatica()
