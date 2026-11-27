@@ -35,6 +35,7 @@ FREQUENZE = {"settimanale": ("ogni settimana", 52 / 12), "mensile": ("ogni mese"
              "trimestrale": ("ogni 3 mesi", 1 / 3), "semestrale": ("ogni 6 mesi", 1 / 6),
              "annuale": ("ogni anno", 1 / 12)}
 SENZA_CATEGORIA = "Senza categoria"
+GIROCONTI = "Giroconti"
 COLORE_SENZA = "#94A3B8"
 
 
@@ -431,7 +432,9 @@ def riepilogo(anno: int, mese: int, percorso=None) -> Riepilogo:
     tot_entrate = float(entrate["importo"].sum())
     spese["quota"] = spese["importo"] / tot_uscite if tot_uscite > 0 else 0.0
     normali = m[m["tipo"] == "normale"]
-    investito = -float(normali[normali["tipo_categoria"].fillna("") == "neutro"]["importo_cent"].sum()) / 100 + 0.0
+    # i giroconti (soldi spostati tra conti propri) non sono investimenti
+    neutri = normali[(normali["tipo_categoria"].fillna("") == "neutro") & (normali["nome_categoria"] != GIROCONTI)]
+    investito = -float(neutri["importo_cent"].sum()) / 100 + 0.0
     risparmio = tot_entrate - tot_uscite
     return Riepilogo(anno, mese, tot_entrate, tot_uscite, investito, risparmio,
                      risparmio / tot_entrate if tot_entrate > 0 else None,

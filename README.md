@@ -34,7 +34,7 @@ La disinstallazione (da *Impostazioni → App* di Windows) toglie il programma e
 | 6 | Portafoglio e Panoramica: operazioni (acquisti, vendite, dividendi, già posseduti) a mano o da CSV/Excel, prezzo medio, guadagni realizzati e dividendi, cambi BCE del giorno, andamento con rendimento ponderato per il tempo e confronto, ripartizione, stop che sale col massimo, avvisi da guardare oggi, dati dimostrativi DEMO | ✅ |
 | 7 | Pianifica (scenari futuri, calcolatore del piano di accumulo, tutto subito o a rate, quante azioni comprare, prova dello stop sullo storico), Mercati (tassi, inflazione, rendimenti, cambi con frasi di lettura e grafici) e avvisi personalizzati con notifica di Windows | ✅ |
 | 8 | Bilancio A: conti (Trade Republic, Revolut, Poste Italiane, PayPal, Contanti), movimenti per giorno con categorie ed etichette, trasferimenti e correzioni del saldo, abbonamenti con rinnovi e prove gratuite, budget per categoria, grafico dei flussi, patrimonio netto nella Panoramica | ✅ |
-| 9 | Bilancio B: importazione degli estratti conto e Piano del mese | in arrivo |
+| 9 | Bilancio B: importazione degli estratti conto (Trade Republic CSV e PDF, Revolut, PayPal, Poste PDF ed Excel) con controllo dei saldi e anteprima, classificazione con regole imparate e «Da controllare», doppioni, trasferimenti tra conti propri e abbinamento PayPal, pagamenti ricorrenti, promemoria (estratti mensili, spese grandi), Piano del mese con semaforo del piano di accumulo, estratti di prova | ✅ |
 | 10 | Primo avvio, Aiuto e aggiornamenti automatici | in arrivo |
 | 11 | Collaudo 1.0 | in arrivo |
 | 12 | Assistente IA locale (Ollama) | in arrivo |

@@ -14,7 +14,8 @@ MASSIMO_AVVISI = 3
 GIORNI_VECCHI = 5  # prezzi più vecchi di così (giorni di borsa) vanno aggiornati
 
 # priorità: più è bassa, più l'avviso è importante
-_PRIORITA = {"stop": 0, "personale": 1, "pac": 1, "vicino": 2, "abbonamento": 2, "segnale": 3, "vecchi": 4, "senza_prezzi": 5, "cambio": 6, "demo": 7}
+_PRIORITA = {"stop": 0, "personale": 1, "pac": 1, "vicino": 2, "abbonamento": 2, "spesa": 2, "segnale": 3,
+             "controllare": 4, "estratti": 5, "vecchi": 4, "senza_prezzi": 5, "cambio": 6, "demo": 7}
 
 
 def _nome(r) -> str:
@@ -26,7 +27,8 @@ def _e(x: float) -> str:
 
 
 def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dict]] | None = None,
-           personali: list[dict] | None = None, scadenze: list[dict] | None = None) -> list[dict]:
+           personali: list[dict] | None = None, scadenze: list[dict] | None = None,
+           promemoria: dict | None = None) -> list[dict]:
     """Elenco ordinato di avvisi: tipo, livello (rosso, giallo, blu), testo, ticker (o None).
 
     «segnali» = segnali comparsi di recente per titolo; se manca si calcolano (senza casi incrociati,
@@ -108,6 +110,23 @@ def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dic
             testo = f"{a['nome']} si rinnova {quando}: {_e(a['importo'])} €."
         esito.append({"tipo": "abbonamento", "livello": "giallo" if a["tipo"] == "prova" else "blu", "ticker": None,
                       "testo": testo})
+    # promemoria del Bilancio: spese grandi, movimenti da controllare, estratti da importare
+    from . import ricorrenti
+    pm = promemoria if promemoria is not None else {}
+    for s in pm.get("spese_grandi", ricorrenti.spese_grandi(pm.get("soglia", 0), oggi=oggi)):
+        esito.append({"tipo": "spesa", "livello": "giallo", "ticker": None,
+                      "testo": f"Spesa grande il {s['giorno']:%d/%m}: {_e(s['importo'])} € a «{s['nome'][:40]}» "
+                               f"({s['conto']}). Se non la riconosci, controlla subito con la banca."})
+    n = pm.get("da_controllare", ricorrenti.da_controllare())
+    if n:
+        esito.append({"tipo": "controllare", "livello": "blu", "ticker": None, "vai": "bilancio",
+                      "testo": f"{n} {'movimento' if n == 1 else 'movimenti'} senza categoria nel Bilancio: "
+                               "assegnala, l'app la ricorderà per le prossime volte."})
+    giorni = pm.get("giorni_import", ricorrenti.giorni_da_ultimo_import(oggi))
+    if giorni is not None and giorni >= pm.get("ogni", 35):
+        esito.append({"tipo": "estratti", "livello": "blu", "ticker": None, "vai": "bilancio",
+                      "testo": f"Sono passati {giorni} giorni dall'ultima importazione: scarica gli estratti conto "
+                               "del mese e importali nel Bilancio."})
     if v.totali.get("demo"):
         esito.append({"tipo": "demo", "livello": "blu", "ticker": None,
                       "testo": "Stai guardando anche dati dimostrativi (DEMO): sono inventati. Li togli dalla "

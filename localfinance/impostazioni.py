@@ -114,6 +114,7 @@ class PaginaImpostazioni(PaginaBase):
         self._costruisci_investimenti()
         self._costruisci_segnali()
         self._costruisci_notifiche()
+        self._costruisci_bilancio()
         self._costruisci_versione2()
         self.corpo.addStretch(1)
         self.aggiorna_tutto()
@@ -775,7 +776,33 @@ class PaginaImpostazioni(PaginaBase):
         self.casella_notifiche.toggled.connect(lambda v: self.preferenze.scrivi("notifiche/windows", "true" if v else "false"))
         lay.addWidget(self.casella_notifiche)
         lay.addWidget(_etichetta("Gli avvisi si controllano all'avvio e a ogni «Aggiorna dati»; compaiono comunque in "
-                                 "«Da guardare oggi». Si creano dal Portafoglio o con «Avvisami quando…» in Analisi.",
+                                 "«Da fare» nella Panoramica. Si creano dal Portafoglio o con «Avvisami quando…» in Analisi.",
+                                 "testoSecondario"))
+        self.corpo.addWidget(f)
+
+    def _costruisci_bilancio(self) -> None:
+        from .pagina_panoramica import PREF_PROMEMORIA_ESTRATTI, PREF_SOGLIA, SOGLIA_PREDEFINITA
+        f, lay = _riquadro()
+        lay.addWidget(_etichetta("Bilancio e promemoria", "titoloRiquadro"))
+        riga = QHBoxLayout()
+        riga.addWidget(QLabel("Avvisami di ogni spesa da almeno"))
+        self.campo_soglia_spesa = QDoubleSpinBox()
+        self.campo_soglia_spesa.setRange(0, 1_000_000)
+        self.campo_soglia_spesa.setDecimals(0)
+        self.campo_soglia_spesa.setSuffix(" €")
+        self.campo_soglia_spesa.setSpecialValueText("mai")
+        self.campo_soglia_spesa.setValue(float(self.preferenze.valore(PREF_SOGLIA, SOGLIA_PREDEFINITA)))
+        self.campo_soglia_spesa.valueChanged.connect(lambda v: self.preferenze.scrivi(PREF_SOGLIA, f"{v:.0f}"))
+        riga.addWidget(self.campo_soglia_spesa)
+        riga.addStretch(1)
+        lay.addLayout(riga)
+        self.casella_promemoria_estratti = QCheckBox("Ricordami di importare gli estratti conto ogni mese")
+        self.casella_promemoria_estratti.setChecked(self.preferenze.booleano(PREF_PROMEMORIA_ESTRATTI, True))
+        self.casella_promemoria_estratti.toggled.connect(
+            lambda v: self.preferenze.scrivi(PREF_PROMEMORIA_ESTRATTI, "true" if v else "false"))
+        lay.addWidget(self.casella_promemoria_estratti)
+        lay.addWidget(_etichetta("Le spese grandi degli ultimi 7 giorni e i promemoria compaiono in «Da fare» nella "
+                                 "Panoramica. Il promemoria degli estratti parte dopo la prima importazione.",
                                  "testoSecondario"))
         self.corpo.addWidget(f)
 

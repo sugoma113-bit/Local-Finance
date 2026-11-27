@@ -364,6 +364,40 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     passi.append(dialogo_movimento)
     passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_dialogo_movimento.png")))
     passi.append(lambda: prova_avvio.dialogo.close())
+
+    # Estratti conto di prova: lettura del PDF (anche nel programma installato) e importazione
+    def dialogo_estratto():
+        from finanza import bilancio as bil
+        from finanza.estratti import leggi
+        from .dialogo_estratto import DialogoImportaEstratto
+        from .esempi_estratti import crea_esempi
+        prova_avvio.estratti = crea_esempi(cartella / "estratti")
+        bil.crea_conti_suggeriti([n for n, *_ in bil.CONTI_SUGGERITI])
+        d = DialogoImportaEstratto(leggi(prova_avvio.estratti[0]), finestra, pb._tema)
+        d.show()
+        prova_avvio.dialogo = d
+
+    def importa_altri():
+        from finanza import importa_estratti as ie
+        from finanza import ricorrenti
+        from finanza.estratti import leggi
+        prova_avvio.dialogo.conferma()
+        prova_avvio.dialogo.close()
+        for p in prova_avvio.estratti[1:]:
+            if p.suffix == ".csv":
+                lettura = leggi(p)
+                conto = ie.conto_suggerito(lettura)
+                ie.importa(lettura, conto, ie.prepara(lettura, conto))
+        ricorrenti.abbina_abbonamenti()
+        pb.aggiorna()
+
+    passi.append(dialogo_estratto)
+    passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_dialogo_estratto.png")))
+    passi.append(importa_altri)
+    for chiave in ("riepilogo", "movimenti", "abbonamenti"):
+        passi.append(lambda k=chiave: pb.scegli_scheda(k))
+        passi.append(lambda k=chiave: pb.widget().grab().save(str(cartella / f"B_estratti_{k}.png")))
+    passi.append(lambda: pb.scegli_scheda("riepilogo"))
     passi.append(lambda: finestra.vai_a("panoramica", salva=False))
     passi.append(lambda: pn.widget().grab().save(str(cartella / "B_panoramica_patrimonio.png")))
     # Mercati

@@ -1,0 +1,369 @@
+"""Estratti conto finti per provare l'importazione (tappa 9).
+
+Crea un file per banca con movimenti inventati negli ultimi mesi: Poste (PDF), Trade Republic
+(CSV e PDF), Revolut (CSV) e PayPal (CSV). I movimenti sono coerenti tra loro, così si vedono
+all'opera trasferimenti, prelievi, abbinamento PayPal, doppioni e classificazione. Nomi, IBAN e
+importi sono tutti inventati.
+"""
+
+from __future__ import annotations
+
+import csv
+import random
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+
+from PySide6.QtCore import QMarginsF, QRectF, Qt
+from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPainter, QPdfWriter
+
+TITOLARE = "MARIO ROSSI"
+MESI_IT = ("gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic")
+MESI_NOME = ("GENNAIO", "FEBBRAIO", "MARZO", "APRILE", "MAGGIO", "GIUGNO", "LUGLIO", "AGOSTO", "SETTEMBRE",
+             "OTTOBRE", "NOVEMBRE", "DICEMBRE")
+
+
+@dataclass
+class Mov:
+    giorno: date
+    importo: int          # centesimi
+    testo: str
+    extra: dict
+
+
+def _mesi(oggi: date, quanti: int) -> list[date]:
+    primo = date(oggi.year, oggi.month, 1)
+    esito = []
+    for k in range(quanti - 1, -1, -1):
+        a, m = primo.year, primo.month - k
+        while m <= 0:
+            a, m = a - 1, m + 12
+        esito.append(date(a, m, 1))
+    return esito
+
+
+def _it(c: int, euro: bool = False) -> str:
+    s = f"{abs(c) / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{'-' if c < 0 else ''}{s}{' €' if euro else ''}"
+
+
+def _en(c: int) -> str:
+    return f"{c / 100:.2f}"
+
+
+# =========================================================================== movimenti
+
+def movimenti(oggi: date, mesi: int = 3) -> dict[str, list[Mov]]:
+    """I movimenti di ogni banca, in ordine di data, fino a «oggi» compreso."""
+    caso = random.Random(42)
+    poste, tr, revolut, paypal = [], [], [], []
+    for inizio in _mesi(oggi, mesi):
+        def g(giorno):
+            return inizio.replace(day=min(giorno, 28))
+        nome_mese = MESI_NOME[inizio.month - 1]
+        ore = f"{caso.randint(8, 21):02d}.{caso.randint(0, 59):02d}"
+        poste += [
+            Mov(g(2), 145000, f"ACCREDITO BONIFICO SEPA SEE TRN BPFRIT3F58101 DA ACME SRL PER STIPENDIO {nome_mese}", {}),
+            Mov(g(3), -15000, "BONIFICO SEPA A FAVORE DI TRADE REPUBLIC BANK GMBH PIANO DI ACCUMULO", {}),
+            Mov(g(4), -caso.randint(6500, 9500), "ADDEBITO DIRETTO PREAUTORIZZATO ENI PLENITUDE CID.IT77001000000", {}),
+            Mov(g(5), -caso.randint(3500, 7500),
+                f"PAGAMENTO POS ESERCENTE {g(5):%d/%m/%Y} {ore} CONAD SUPERSTORE MESSINA ITA 601234", {}),
+            Mov(g(8), -1099, f"PAGAMENTO ON LINE {g(8):%d/%m/%Y} 00.15 PAYPAL *SPOTIFY 35314369001 LUX 600111", {}),
+            Mov(g(10), -10000, f"PRELIEVO SU ATM POSTE {g(10):%d/%m/%Y} 15.56 ATM 937 GIARDINI NAXOS", {}),
+            Mov(g(12), -caso.choice((250, 430, 680)),
+                f"PAGAMENTO PEDAGGI AUTOSTRADALI {g(12):%d/%m/%Y} 17.39 CAS GIARDINI ITA 603885", {}),
+            Mov(g(15), -10000, "BONIFICO SEPA A FAVORE DI REVOLUT BANK UAB RICARICA", {}),
+            Mov(g(18), -caso.randint(800, 2500),
+                f"PAGAMENTO POS ESERCENTE {g(18):%d/%m/%Y} 10.34 FARMACIA CENTRALE TAORMINA ITA 605432", {}),
+            Mov(g(22), -340, f"PAGAMENTO POS ESERCENTE {g(22):%d/%m/%Y} 08.31 BAR DEL CORSO GIARDINI ITA 602291", {}),
+            Mov(g(25), -caso.randint(2500, 5500),
+                f"PAGAMENTO POS ESERCENTE {g(25):%d/%m/%Y} 19.02 LIDL ITALIA GIARDINI NAXOS ITA 604987", {}),
+            Mov(g(26), -caso.randint(1500, 4000),
+                f"PAGAMENTO ON LINE {g(26):%d/%m/%Y} 21.10 SAPORI DI MARE 3236141 ITA 607997", {}),
+        ]
+        tr += [
+            Mov(g(4), 15000, "Incoming transfer from Mario Rossi",
+                {"category": "CASH", "type": "TRANSFER_INBOUND", "counterparty_name": "Mario Rossi"}),
+            Mov(g(5), -15000, "Savings plan execution",
+                {"category": "TRADING", "type": "BUY", "asset_class": "FUND", "name": "Vanguard FTSE All-World",
+                 "symbol": "IE00BK5BQT80", "shares": f"{15000 / caso.randint(11800, 12600):.6f}"}),
+            Mov(g(9), -caso.randint(700, 1400), "Card transaction",
+                {"category": "CASH", "type": "CARD_TRANSACTION", "counterparty_name": "MCDONALDS TAORMINA",
+                 "mcc_code": "5814"}),
+            Mov(g(16), -caso.randint(1800, 3200), "Card transaction",
+                {"category": "CASH", "type": "CARD_TRANSACTION", "counterparty_name": "ESSELUNGA MESSINA",
+                 "mcc_code": "5411"}),
+            Mov(g(28), caso.randint(150, 260), "Interest payment", {"category": "CASH", "type": "INTEREST_PAYMENT"}),
+        ]
+        revolut += [
+            Mov(g(15), 10000, "Top-up by *5093", {"Type": "TOPUP"}),
+            Mov(g(17), -caso.randint(3500, 6500), "Ryanair", {"Type": "CARD_PAYMENT"}),
+            Mov(g(19), -caso.randint(900, 1600), "Uber", {"Type": "CARD_PAYMENT"}),
+            Mov(g(21), -5000, "Cash withdrawal at Banca Popolare", {"Type": "ATM"}),
+            Mov(g(23), -1299, "Netflix", {"Type": "CARD_PAYMENT"}),
+        ]
+        paypal += [
+            Mov(g(8), 1099, "Deposito generico con carta", {"Tipo": "Deposito generico con carta", "Nome": ""}),
+            Mov(g(8), -1099, "Spotify Premium", {"Tipo": "Pagamento preautorizzato utenza", "Nome": "Spotify AB"}),
+        ]
+        if inizio.month % 2 == 0:
+            ebay = caso.randint(1500, 4500)
+            poste.append(Mov(g(20), -ebay, f"PAGAMENTO ON LINE {g(20):%d/%m/%Y} 14.57 PAYPAL *EBAY 35314369001 LUX 605236",
+                             {}))
+            paypal += [
+                Mov(g(20), ebay, "Deposito generico con carta", {"Tipo": "Deposito generico con carta", "Nome": ""}),
+                Mov(g(20), -ebay, "Cover per smartphone", {"Tipo": "Pagamento Checkout Express", "Nome": "Venditore eBay"}),
+            ]
+    esito = {}
+    for nome, righe in (("poste", poste), ("tr", tr), ("revolut", revolut), ("paypal", paypal)):
+        esito[nome] = sorted((m for m in righe if m.giorno <= oggi), key=lambda m: m.giorno)
+    return esito
+
+
+# ================================================================================ file CSV
+
+def scrivi_tr_csv(percorso: Path, righe: list[Mov]) -> None:
+    colonne = ["datetime", "date", "account_type", "category", "type", "asset_class", "name", "symbol", "shares",
+               "price", "amount", "fee", "tax", "currency", "original_amount", "original_currency", "fx_rate",
+               "description", "transaction_id", "counterparty_name", "counterparty_iban", "payment_reference",
+               "mcc_code"]
+    with percorso.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(colonne)
+        for i, m in enumerate(righe):
+            e = m.extra
+            prezzo = ""
+            if e.get("shares"):
+                prezzo = f"{abs(m.importo) / 100 / float(e['shares']):.2f}"
+            w.writerow([f"{m.giorno.isoformat()}T10:{i % 60:02d}:00.000Z", m.giorno.isoformat(), "DEFAULT",
+                        e.get("category", "CASH"), e.get("type", ""), e.get("asset_class", ""), e.get("name", ""),
+                        e.get("symbol", ""), e.get("shares", ""), prezzo, f"{m.importo / 100:.6f}", "", "", "EUR",
+                        "", "", "", m.testo, f"00000000-0000-4000-8000-{i:012d}", e.get("counterparty_name", ""),
+                        "IT60X0542811101000000123456" if e.get("type") == "TRANSFER_INBOUND" else "", "",
+                        e.get("mcc_code", "")])
+
+
+def scrivi_revolut_csv(percorso: Path, righe: list[Mov], saldo_iniziale: int = 25000) -> None:
+    saldo = saldo_iniziale
+    with percorso.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["Type", "Product", "Started Date", "Completed Date", "Description", "Amount", "Fee", "Currency",
+                    "State", "Balance"])
+        for m in righe:
+            saldo += m.importo
+            quando = f"{m.giorno.isoformat()} 12:00:00"
+            w.writerow([m.extra["Type"], "Current", quando, quando, m.testo, _en(m.importo), "0.00", "EUR", "COMPLETED",
+                        _en(saldo)])
+        if righe:   # un pagamento ancora in sospeso: va saltato
+            ultimo = righe[-1].giorno
+            w.writerow(["CARD_PAYMENT", "Current", f"{ultimo.isoformat()} 23:00:00", "", "Amazon", "-19.99", "0.00",
+                        "EUR", "PENDING", ""])
+
+
+def scrivi_paypal_csv(percorso: Path, righe: list[Mov]) -> None:
+    saldo = 0
+    with percorso.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["Data", "Ora", "Fuso orario", "Nome", "Tipo", "Stato", "Valuta", "Lordo", "Tariffa", "Netto",
+                    "Indirizzo email mittente", "Indirizzo email destinatario", "Codice transazione", "Titolo oggetto",
+                    "Saldo", "Impatto sul saldo"])
+        for i, m in enumerate(righe):
+            saldo += m.importo
+            w.writerow([f"{m.giorno:%d/%m/%Y}", f"10:{i % 60:02d}:00", "CET", m.extra["Nome"], m.extra["Tipo"],
+                        "Completata", "EUR", _it(m.importo), "0,00", _it(m.importo), "",
+                        "", f"{i:04d}PP{m.giorno:%y%m%d}X", m.testo if m.extra["Nome"] else "", _it(saldo),
+                        "Accredito" if m.importo > 0 else "Addebito"])
+            if m.extra["Nome"] == "Spotify AB":   # autorizzazione: va ignorata
+                w.writerow([f"{m.giorno:%d/%m/%Y}", "09:00:00", "CET", "Spotify AB", "Autorizzazione generica",
+                            "In sospeso", "EUR", _it(m.importo), "0,00", _it(m.importo), "", "", f"A{i:05d}", "",
+                            _it(saldo), "Promemoria"])
+
+
+# ================================================================================ file PDF
+
+class _Pdf:
+    """Pagine A4 con testo posizionato in millimetri."""
+
+    def __init__(self, percorso: Path):
+        self.writer = QPdfWriter(str(percorso))
+        self.writer.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Portrait,
+                                              QMarginsF(0, 0, 0, 0)))
+        self.writer.setResolution(300)
+        self.p = QPainter(self.writer)
+        self.mm = 300 / 25.4
+
+    def testo(self, x_mm: float, y_mm: float, testo: str, dimensione: float = 8, grassetto: bool = False,
+              destra: bool = False) -> None:
+        f = QFont("Helvetica")
+        f.setPointSizeF(dimensione)
+        f.setBold(grassetto)
+        self.p.setFont(f)
+        x, y = x_mm * self.mm, y_mm * self.mm
+        if destra:
+            r = QRectF(x - 80 * self.mm, y - 5 * self.mm, 80 * self.mm, 6 * self.mm)
+            self.p.drawText(r, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom), testo)
+        else:
+            self.p.drawText(int(x), int(y), testo)
+
+    def linea(self, y_mm: float, x0: float = 15, x1: float = 195) -> None:
+        self.p.drawLine(int(x0 * self.mm), int(y_mm * self.mm), int(x1 * self.mm), int(y_mm * self.mm))
+
+    def nuova_pagina(self) -> None:
+        self.writer.newPage()
+
+    def chiudi(self) -> None:
+        self.p.end()
+
+
+def scrivi_poste_pdf(percorso: Path, righe: list[Mov], saldo_iniziale: int = 41230,
+                     saldo_finale: int | None = None) -> None:
+    pdf = _Pdf(percorso)
+    fine = righe[-1].giorno if righe else date.today()
+
+    def intestazione(prima: bool) -> float:
+        pdf.testo(15, 20, "Postepay", 16, True)
+        if prima:
+            pdf.testo(120, 20, f"RENDICONTO AL {fine:%d/%m/%Y}", 9, True)
+            pdf.testo(120, 26, "Postepay Evolution n.************0000", 8)
+            pdf.testo(120, 31, f"Intestato a: {TITOLARE} (DATI INVENTATI)", 8)
+            pdf.testo(15, 40, "CODICE IBAN IT00X0000000000000000000000", 8)
+        y = 52
+        pdf.testo(15, y, "DATA", 8, True)
+        pdf.testo(38, y, "VALUTA", 8, True)
+        pdf.testo(83, y, "ADDEBITI", 8, True, destra=True)
+        pdf.testo(110, y, "ACCREDITI", 8, True, destra=True)
+        pdf.testo(114, y, "DESCRIZIONE OPERAZIONI", 8, True)
+        pdf.linea(y + 1.5)
+        return y + 6
+
+    y = intestazione(True)
+    voci = [Mov(righe[0].giorno if righe else fine, saldo_iniziale, "SALDO INIZIALE", {"saldo": True})] + list(righe)
+    totale = saldo_iniziale + sum(m.importo for m in righe) if saldo_finale is None else saldo_finale
+    voci.append(Mov(fine, totale, "SALDO FINALE", {"saldo": True}))
+    for m in voci:
+        parti = _a_capo(m.testo, 44)
+        if y + 4 * len(parti) > 275:
+            pdf.testo(15, 285, "Il rendiconto si intende approvato se non contestato entro 60 giorni.", 6)
+            pdf.nuova_pagina()
+            y = intestazione(False)
+        pdf.testo(15, y, f"{m.giorno:%d/%m/%Y}", 8)
+        if not m.extra.get("saldo"):
+            pdf.testo(38, y, f"{m.giorno:%d/%m/%Y}", 8)
+        colonna = 83 if m.importo < 0 else 110
+        pdf.testo(colonna, y, _it(abs(m.importo)), 8, destra=True)
+        for i, parte in enumerate(parti):
+            pdf.testo(114, y + 3.6 * i, parte, 7.5)
+        y += 3.6 * len(parti) + 1.8
+    pdf.testo(15, 285, "PostePay S.p.A. - Documento di prova con dati inventati.", 6)
+    pdf.chiudi()
+
+
+def scrivi_tr_pdf(percorso: Path, righe: list[Mov], saldo_iniziale: int = 52340) -> None:
+    """Estratto nello stile di Trade Republic: riepilogo, transazioni con saldo e panoramica finale."""
+    cassa = [m for m in righe if m.extra.get("category") == "CASH" or m.extra.get("category") == "TRADING"]
+    entrate = sum(m.importo for m in cassa if m.importo > 0)
+    uscite = -sum(m.importo for m in cassa if m.importo < 0)
+    finale = saldo_iniziale + entrate - uscite
+    pdf = _Pdf(percorso)
+    pdf.testo(15, 18, "TRADE REPUBLIC BANK GMBH · documento di prova con dati inventati", 7)
+    pdf.testo(15, 28, "ESTRATTO CONTO RIASSUNTIVO", 12, True)
+    pdf.testo(15, 38, "PRODOTTO", 6.5, True)
+    pdf.testo(75, 38, "SALDO INIZIALE", 6.5, True)
+    pdf.testo(110, 38, "IN ENTRATA", 6.5, True)
+    pdf.testo(140, 38, "IN USCITA", 6.5, True)
+    pdf.testo(195, 38, "SALDO FINALE", 6.5, True, destra=True)
+    pdf.linea(39.5)
+    pdf.testo(15, 45, "Conto corrente", 8)
+    pdf.testo(75, 45, _it(saldo_iniziale, True), 8)
+    pdf.testo(110, 45, _it(entrate, True), 8)
+    pdf.testo(140, 45, _it(uscite, True), 8)
+    pdf.testo(195, 45, _it(finale, True), 8, destra=True)
+
+    def tabella(y: float) -> float:
+        pdf.testo(15, y, "TRANSAZIONI SUL CONTO", 12, True)
+        y += 10
+        pdf.testo(160, y - 3, "IN", 6, True)
+        pdf.testo(176, y - 3, "IN", 6, True)
+        pdf.testo(15, y, "DATA", 6.5, True)
+        pdf.testo(32, y, "TIPO", 6.5, True)
+        pdf.testo(62, y, "DESCRIZIONE", 6.5, True)
+        pdf.testo(171, y, "ENTRATA", 6, True, destra=True)
+        pdf.testo(184, y, "USCITA", 6, True, destra=True)
+        pdf.testo(195, y, "SALDO", 6.5, True, destra=True)
+        pdf.linea(y + 1.5)
+        return y + 8
+
+    y = tabella(62)
+    saldo = saldo_iniziale
+    for m in cassa:
+        if y > 265:
+            pdf.nuova_pagina()
+            y = tabella(20)
+        saldo += m.importo
+        tipo = {"CARD_TRANSACTION": ["Transazione con", "carta"], "TRANSFER_INBOUND": ["Bonifico"],
+                "INTEREST_PAYMENT": ["Interessi"], "BUY": ["Commercio"]}.get(m.extra.get("type"), ["Altro"])
+        descr = m.extra.get("counterparty_name") or m.extra.get("name") or m.testo
+        if m.extra.get("type") == "CARD_TRANSACTION":
+            descr = descr + "null"            # come negli estratti veri, a volte compare «null»
+        pdf.testo(15, y, f"{m.giorno.day:02d} {MESI_IT[m.giorno.month - 1]}", 7.5)
+        pdf.testo(15, y + 3.4, f"{m.giorno.year}", 7.5)
+        for i, t in enumerate(tipo):
+            pdf.testo(32, y + 3.4 * i, t, 7.5)
+        pdf.testo(62, y, descr, 7.5)
+        colonna = 171 if m.importo > 0 else 184
+        pdf.testo(colonna, y, _it(abs(m.importo), True), 7.5, destra=True)
+        pdf.testo(195, y, _it(saldo, True), 7.5, destra=True)
+        y += 11
+    if y > 240:
+        pdf.nuova_pagina()
+        y = 20
+    pdf.testo(15, y + 8, "PANORAMICA DEL SALDO", 12, True)
+    pdf.testo(15, y + 16, "CONTI FIDUCIARI", 6.5, True)
+    pdf.testo(195, y + 16, "SALDO", 6.5, True, destra=True)
+    pdf.testo(15, y + 22, "Banca fiduciaria di prova", 8)
+    pdf.testo(195, y + 22, _it(finale, True), 8, destra=True)
+    pdf.chiudi()
+
+
+def _a_capo(testo: str, larghezza: int) -> list[str]:
+    parole, righe, corrente = testo.split(), [], ""
+    for p in parole:
+        if len(corrente) + len(p) + 1 > larghezza and corrente:
+            righe.append(corrente)
+            corrente = p
+        else:
+            corrente = f"{corrente} {p}".strip()
+    if corrente:
+        righe.append(corrente)
+    return righe or [""]
+
+
+# ============================================================================== tutti insieme
+
+def crea_esempi(cartella: str | Path, oggi: date | None = None, mesi: int = 3) -> list[Path]:
+    """Scrive i file di prova nella cartella e restituisce i percorsi."""
+    oggi = oggi or date.today()
+    cartella = Path(cartella)
+    cartella.mkdir(parents=True, exist_ok=True)
+    m = movimenti(oggi, mesi)
+    file = {
+        "Poste - rendiconto di prova.pdf": lambda p: scrivi_poste_pdf(p, m["poste"]),
+        "Trade Republic - esportazione di prova.csv": lambda p: scrivi_tr_csv(p, m["tr"]),
+        "Trade Republic - estratto di prova (ultimo mese).pdf":
+            lambda p: scrivi_tr_pdf(p, [x for x in m["tr"] if x.giorno >= oggi - timedelta(days=31)]),
+        "Revolut - estratto di prova.csv": lambda p: scrivi_revolut_csv(p, m["revolut"]),
+        "PayPal - attivita di prova.csv": lambda p: scrivi_paypal_csv(p, m["paypal"]),
+    }
+    esito = []
+    for nome, scrivi in file.items():
+        p = cartella / nome
+        scrivi(p)
+        esito.append(p)
+    (cartella / "LEGGIMI.txt").write_text(
+        "Estratti conto di PROVA, con dati inventati, per provare «Importa estratto…» nel Bilancio.\n"
+        "Ordine consigliato: Poste, Trade Republic (CSV), Revolut, PayPal; poi il PDF di Trade Republic per\n"
+        "vedere come l'app riconosce i movimenti già importati.\n", encoding="utf-8")
+    return esito
+
+
+__all__ = ["crea_esempi", "movimenti"]

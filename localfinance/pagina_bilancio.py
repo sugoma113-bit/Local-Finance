@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 
 import pandas as pd
 from PySide6.QtCore import QDate, Qt, Signal
@@ -29,8 +30,13 @@ from PySide6.QtWidgets import (
 )
 
 from finanza import bilancio as bil
+from finanza import classifica
+from finanza import importa_estratti as ie
+from finanza import ricorrenti
+from finanza.estratti import ErroreEstratto, leggi as leggi_estratto
 from finanza.formati import analizza_numero
 
+from .dialogo_estratto import DialogoImportaEstratto
 from .grafici_bilancio import BarreBudget, GraficoFlussi
 from .grafici_widget import GraficoSemplice
 from .pagina_dati import _tabella, adatta_altezza
@@ -419,6 +425,11 @@ class PaginaBilancio(PaginaBase):
         self.pulsante_nuovo.clicked.connect(lambda: self.nuovo_movimento())
         self.pulsante_trasferimento = QPushButton("Trasferimento…")
         self.pulsante_trasferimento.clicked.connect(lambda: self.nuovo_movimento("trasferimento"))
+        self.pulsante_importa = QPushButton("Importa estratto…")
+        self.pulsante_importa.setToolTip("Leggi un estratto conto (PDF, CSV o Excel) di Trade Republic, Revolut, "
+                                         "PayPal o Poste: vedrai un'anteprima prima di salvare.")
+        self.pulsante_importa.clicked.connect(lambda: self.importa_estratto())
+        testa.addWidget(self.pulsante_importa)
         testa.addWidget(self.pulsante_nuovo)
         testa.addWidget(self.pulsante_trasferimento)
         self.corpo.addLayout(testa)
@@ -494,8 +505,13 @@ class PaginaBilancio(PaginaBase):
         crea.clicked.connect(self.crea_conti_suggeriti)
         prova = QPushButton("Prova con dati dimostrativi")
         prova.clicked.connect(self.creaDemo.emit)
+        esempi = QPushButton("Estratti conto di prova…")
+        esempi.setToolTip("Crea in una cartella degli estratti conto finti, con dati inventati, per provare "
+                          "l'importazione.")
+        esempi.clicked.connect(lambda: self.crea_estratti_prova())
         r.addWidget(crea)
         r.addWidget(prova)
+        r.addWidget(esempi)
         r.addStretch(1)
         v.addLayout(r)
         return f
@@ -536,6 +552,25 @@ class PaginaBilancio(PaginaBase):
         for f in (f1, f2, f3, f4):
             numeri.addWidget(f, 1)
         lay.addLayout(numeri)
+        self.riquadro_piano, r = _riquadro()
+        r.addWidget(_etichetta("Piano del mese", "titoloRiquadro"))
+        self.testo_piano = _etichetta("", "testoSecondario")
+        r.addWidget(self.testo_piano)
+        griglia = QGridLayout()
+        griglia.setHorizontalSpacing(24)
+        self.voci_piano: dict[str, QLabel] = {}
+        for i, (k, titolo) in enumerate((("entrate", "Entrate tipiche"), ("fisse", "Spese fisse (abbonamenti)"),
+                                         ("variabili", "Spese variabili"), ("disponibile", "Ti avanzano"))):
+            griglia.addWidget(_etichetta(titolo, "testoSecondario"), 0, i)
+            v = QLabel("—")
+            v.setObjectName("titoloRiquadro")
+            self.voci_piano[k] = v
+            griglia.addWidget(v, 1, i)
+        r.addLayout(griglia)
+        self.riga_pac_piano = _etichetta("")
+        self.riga_pac_piano.setTextFormat(Qt.TextFormat.RichText)
+        r.addWidget(self.riga_pac_piano)
+        lay.addWidget(self.riquadro_piano)
         riquadro, r = _riquadro()
         r.addWidget(_etichetta("Dove vanno i soldi", "titoloRiquadro"))
         r.addWidget(_etichetta("A sinistra le entrate del mese, a destra spese per categoria, investimenti e risparmio. "
@@ -590,11 +625,43 @@ class PaginaBilancio(PaginaBase):
                   "budget": x["budget"] if x["budget"] == x["budget"] else None, "media": x["media_3_mesi"]}
                  for x in r.spese.to_dict("records")]
         self.barre_spese.imposta(righe)
-        self.pulsante_da_controllare.setText(f"{r.da_controllare} movimenti senza categoria")
+        self.pulsante_da_controllare.setText(f"{r.da_controllare} movimenti senza categoria" if r.da_controllare != 1
+                                             else "1 movimento senza categoria")
         self.pulsante_da_controllare.setVisible(r.da_controllare > 0)
+        self.aggiorna_piano()
         a = bil.andamento_mensile(self.anno, self.mese, 12)
         self.grafico_mesi.barre_mensili(a, [("entrate", "Entrate", t.verde), ("uscite", "Uscite", t.rosso)],
                                         ("risparmio", "Risparmio", t.principale))
+
+    def aggiorna_piano(self) -> None:
+        """Il piano vale per il mese in corso: negli altri mesi il riquadro si nasconde."""
+        oggi = date.today()
+        corrente = (self.anno, self.mese) == (oggi.year, oggi.month)
+        self.riquadro_piano.setVisible(corrente)
+        if not corrente:
+            return
+        p = ricorrenti.piano_del_mese(oggi)
+        self.piano = p
+        t = self._tema
+        if not p["mesi_usati"]:
+            self.testo_piano.setText("Serve almeno un mese completo di movimenti: importa gli estratti dei mesi scorsi "
+                                     "per vedere quanto ti avanza in un mese tipico.")
+            for v in self.voci_piano.values():
+                v.setText("—")
+            self.riga_pac_piano.setVisible(False)
+            return
+        mesi = "dell'ultimo mese" if p["mesi_usati"] == 1 else f"degli ultimi {p['mesi_usati']} mesi"
+        self.testo_piano.setText(f"Un mese tipico, dalla media {mesi}. A {MESI[oggi.month - 1]} finora: entrati "
+                                 f"{euro(p['entrato_finora'], 0)}, spesi {euro(p['speso_finora'], 0)}.")
+        for k in ("entrate", "fisse", "variabili"):
+            self.voci_piano[k].setText(euro(p[k], 0))
+        self.voci_piano["disponibile"].setText(euro(p["disponibile"], 0, segno=True))
+        colora(self.voci_piano["disponibile"], p["disponibile"], t)
+        self.riga_pac_piano.setVisible(p["semaforo"] is not None)
+        if p["semaforo"]:
+            colore = {"verde": t.verde, "giallo": t.giallo, "rosso": t.rosso}[p["semaforo"]]
+            self.riga_pac_piano.setText(f"Piano di accumulo ({euro(p['pac'], 0)} al mese) "
+                                        f"<span style='color:{colore}'>●</span> {p['testo_pac']}")
 
     def mostra_senza_categoria(self) -> None:
         self.scegli_scheda("movimenti")
@@ -794,6 +861,11 @@ class PaginaBilancio(PaginaBase):
             bt.clicked.connect(azione)
             pulsanti.addWidget(bt)
         pulsanti.addStretch(1)
+        prova = QPushButton("Estratti conto di prova…")
+        prova.setToolTip("Crea in una cartella degli estratti conto finti, con dati inventati, per provare "
+                         "«Importa estratto…».")
+        prova.clicked.connect(lambda: self.crea_estratti_prova())
+        pulsanti.addWidget(prova)
         r.addLayout(pulsanti)
         r.addWidget(_etichetta("«Correggi il saldo»: scrivi il saldo che vedi nell'app della banca; l'app registra la "
                                "differenza come correzione, che non conta come spesa.", "testoSecondario"))
@@ -898,12 +970,55 @@ class PaginaBilancio(PaginaBase):
             pulsanti.addWidget(bt)
         pulsanti.addStretch(1)
         r.addLayout(pulsanti)
-        r.addWidget(_etichetta("«Registra il pagamento» crea l'uscita sul conto e sposta il prossimo rinnovo. Dalla tappa "
-                               "9 i pagamenti arriveranno dagli estratti conto e gli abbonamenti si riconosceranno da soli.",
+        r.addWidget(_etichetta("«Registra il pagamento» crea l'uscita sul conto e sposta il prossimo rinnovo. I pagamenti "
+                               "importati dagli estratti si collegano da soli all'abbonamento con lo stesso nome.",
                                "testoSecondario"))
         lay.addWidget(riquadro)
+        self.riquadro_ricorrenti, rr = _riquadro()
+        rr.addWidget(_etichetta("Pagamenti che si ripetono", "titoloRiquadro"))
+        rr.addWidget(_etichetta("Uscite trovate negli estratti con importi simili a intervalli regolari: aggiungile agli "
+                                "abbonamenti per vedere i rinnovi in arrivo, oppure ignorale.", "testoSecondario"))
+        self.lista_ricorrenti = QVBoxLayout()
+        self.lista_ricorrenti.setSpacing(6)
+        rr.addLayout(self.lista_ricorrenti)
+        lay.addWidget(self.riquadro_ricorrenti)
         lay.addStretch(1)
         return w
+
+    def _ignorati(self) -> set[str]:
+        testo = str(self.preferenze.valore("bilancio/ricorrenti_ignorati", "") or "")
+        return {x for x in testo.split("|") if x}
+
+    def aggiorna_ricorrenti(self) -> None:
+        while self.lista_ricorrenti.count():
+            w = self.lista_ricorrenti.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        self.ricorrenti = ricorrenti.trova(ignorati=self._ignorati())
+        self.riquadro_ricorrenti.setVisible(bool(self.ricorrenti))
+        for p in self.ricorrenti:
+            riga = QFrame()
+            h = QHBoxLayout(riga)
+            h.setContentsMargins(0, 0, 0, 0)
+            circa = "circa " if p["variabile"] else ""
+            h.addWidget(_etichetta(f"<b>{p['nome']}</b> · {circa}{euro(p['importo'])} "
+                                   f"{bil.FREQUENZE[p['frequenza']][0]} · {p['volte']} pagamenti · prossimo il "
+                                   f"{p['prossimo_rinnovo']:%d/%m}"), 1)
+            aggiungi = QPushButton("Aggiungi agli abbonamenti")
+            aggiungi.clicked.connect(lambda _=False, x=p: self.aggiungi_ricorrente(x))
+            ignora = QPushButton("Ignora")
+            ignora.clicked.connect(lambda _=False, x=p: self.ignora_ricorrente(x))
+            h.addWidget(aggiungi)
+            h.addWidget(ignora)
+            self.lista_ricorrenti.addWidget(riga)
+
+    def aggiungi_ricorrente(self, proposta: dict) -> None:
+        ricorrenti.aggiungi(proposta)
+        self._cambiato(f"«{proposta['nome']}» aggiunto agli abbonamenti.")
+
+    def ignora_ricorrente(self, proposta: dict) -> None:
+        self.preferenze.scrivi("bilancio/ricorrenti_ignorati", "|".join(sorted(self._ignorati() | {proposta["chiave"]})))
+        self.aggiorna_ricorrenti()
 
     def aggiorna_abbonamenti(self) -> None:
         df = bil.abbonamenti(tutti=True)
@@ -1050,8 +1165,8 @@ class PaginaBilancio(PaginaBase):
         self.vuoto.setVisible(vuoto)
         self.contenuto.setVisible(not vuoto)
         self.banda_demo.setVisible(bil.ha_demo())
-        for w in (self.pulsante_nuovo, self.pulsante_trasferimento, self.pulsante_prima, self.pulsante_dopo,
-                  self.etichetta_mese):
+        for w in (self.pulsante_nuovo, self.pulsante_trasferimento, self.pulsante_importa, self.pulsante_prima,
+                  self.pulsante_dopo, self.etichetta_mese):
             w.setVisible(not vuoto)
         if vuoto:
             return
@@ -1063,6 +1178,7 @@ class PaginaBilancio(PaginaBase):
         self.aggiorna_movimenti()
         self.aggiorna_conti()
         self.aggiorna_abbonamenti()
+        self.aggiorna_ricorrenti()
         self.aggiorna_categorie()
 
     def sposta_mese(self, passi: int) -> None:
@@ -1088,6 +1204,66 @@ class PaginaBilancio(PaginaBase):
         saldi = {n: s.value() for n, (_, s) in self.caselle_conti.items()}
         n = bil.crea_conti_suggeriti(scelti, saldi)
         self._cambiato(f"Creati {n} conti.")
+
+    def importa_estratto(self, percorso=None) -> None:
+        if len(bil.conti()) == 0:
+            self.avviso.emit("Crea prima i tuoi conti: poi potrai importare gli estratti.")
+            return
+        percorso = percorso or self.dialoghi.apri_file(
+            self, "Importa estratto conto", "Estratti conto (*.pdf *.csv *.txt *.xlsx *.xls)")
+        if not percorso:
+            return
+        try:
+            lettura = leggi_estratto(percorso)
+        except ErroreEstratto as e:
+            self.dialoghi.errore(self, "Estratto non letto", str(e))
+            return
+        dialogo = DialogoImportaEstratto(lettura, self, self._tema)
+        if not self._esegui(dialogo) or dialogo.esito is None:
+            return
+        esito = dialogo.esito
+        conto = dialogo.conto.currentData()
+        parti = [f"Importati {esito.importati} movimenti"]
+        if esito.trasferimenti:
+            parti.append(f"{esito.trasferimenti} trasferimenti tra i tuoi conti")
+        if esito.da_controllare:
+            parti.append(f"{esito.da_controllare} da controllare")
+        abbinati = ricorrenti.abbina_abbonamenti()
+        if abbinati:
+            parti.append(f"{abbinati} pagamenti collegati agli abbonamenti")
+        nuovi = ricorrenti.trova(ignorati=self._ignorati())
+        messaggio = ", ".join(parti) + "."
+        if nuovi:
+            messaggio += (f" Ho trovato {len(nuovi)} pagamenti che si ripetono: li vedi nella scheda Abbonamenti.")
+        self._cambiato(messaggio)
+        if esito.differenza_saldo:
+            if self.dialoghi.conferma(
+                    self, "Saldo diverso",
+                    f"Secondo l'estratto il saldo al {lettura.al:%d/%m/%Y} è {euro(lettura.saldo_finale / 100)}, "
+                    f"nell'app risulta diverso di {euro(esito.differenza_saldo)}. Di solito dipende da movimenti "
+                    "più vecchi inseriti a mano o mancanti. Allineo il saldo a quello dell'estratto?", si="Allinea"):
+                bil.imposta_saldo(conto, lettura.saldo_finale / 100, lettura.al)
+                self._cambiato("Saldo allineato all'estratto.")
+        elif esito.serve_saldo:
+            testo = self.dialoghi.chiedi_testo(
+                self, "Saldo di oggi", f"Il file di {lettura.nome_banca} non riporta i saldi. Scrivi il saldo che vedi "
+                "oggi nell'app della banca, così il Bilancio parte dal numero giusto:")
+            if testo:
+                try:
+                    bil.imposta_saldo(conto, analizza_numero(testo))
+                    self._cambiato("Saldo aggiornato.")
+                except (ValueError, bil.ErroreBilancio) as e:
+                    self.avviso.emit(f"Saldo non salvato: {e}")
+
+    def crea_estratti_prova(self, cartella=None) -> None:
+        from .esempi_estratti import crea_esempi
+        cartella = cartella or self.dialoghi.scegli_cartella(self, "Dove salvo gli estratti di prova?")
+        if not cartella:
+            return
+        file = crea_esempi(Path(cartella) / "Estratti di prova")
+        self.dialoghi.informa(self, "Estratti di prova creati",
+                              f"Ho creato {len(file)} estratti con dati inventati nella cartella «{file[0].parent}». "
+                              "Importali con «Importa estratto…» (prima Poste, poi Trade Republic, Revolut e PayPal).")
 
     def nuovo_movimento(self, tipo: str = "uscita") -> None:
         conto = self.filtro_conto.currentData() if self.scheda == "movimenti" else None
@@ -1118,7 +1294,18 @@ class PaginaBilancio(PaginaBase):
             return
         for m in sel:
             bil.salva_movimento({**m, "categoria": cat, "importo": m["importo"]})
-        self._cambiato(f"Categoria assegnata a {len(sel)} movimenti.")
+        messaggio = f"Categoria assegnata a {len(sel)} movimenti."
+        # sui movimenti importati la scelta diventa una regola per le prossime importazioni
+        importati = [m for m in sel if str(m.get("origine") or "").startswith("estratto:")]
+        nomi = {m["controparte"] or m["descrizione"] for m in importati}
+        altri = 0
+        for nome in nomi:
+            if classifica.impara(nome, cat):
+                altri += ie.applica_regola_agli_altri(nome, cat)
+        if nomi:
+            messaggio += " Me lo ricorderò nelle prossime importazioni"
+            messaggio += f" e l'ho applicata ad altri {altri} movimenti simili." if altri else "."
+        self._cambiato(messaggio)
 
     def elimina_movimenti(self) -> None:
         sel = self.movimenti_selezionati()

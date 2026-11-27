@@ -10,7 +10,7 @@ a = Analysis(
     pathex=[str(RADICE)],
     datas=[(str(RISORSE), "localfinance/risorse")],
     hiddenimports=["PySide6.QtSvg", "PySide6.QtNetwork", "keyring.backends.Windows", "win32ctypes.core",
-                   "openpyxl", "pyzipper", "pyqtgraph"],
+                   "openpyxl", "pyzipper", "pyqtgraph", "pdfplumber", "pdfminer"],
     excludes=["tkinter", "yfinance", "matplotlib", "PySide6.QtWebEngineCore", "PySide6.QtQml", "PySide6.QtQuick",
               "PyQt5", "PyQt6", "PySide2", "pyqtgraph.opengl", "OpenGL"],
     noarchive=False,

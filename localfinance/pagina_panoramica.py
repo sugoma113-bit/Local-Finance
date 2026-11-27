@@ -25,6 +25,11 @@ from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
 from .widget_comuni import colora, euro
 
+PREF_SOGLIA = "bilancio/soglia_spesa_grande"
+PREF_PROMEMORIA_ESTRATTI = "bilancio/promemoria_estratti"
+SOGLIA_PREDEFINITA = 300.0
+
+
 OGGETTI_AVVISO = {"rosso": "avvisoRosso", "giallo": "avvisoGiallo", "blu": "avvisoBlu"}
 PERIODI = (("6M", "6M", "Ultimi 6 mesi"), ("1A", "1A", "Ultimo anno"), ("MAX", "Tutto", "Tutta la storia"))
 MESI = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
@@ -210,7 +215,7 @@ class PaginaPanoramica(PaginaBase):
         self.patrimonio = bil.serie_patrimonio()
         self.aggiorna_patrimonio(saldi, ha_conti, oggi)
         self.aggiorna_mese(ha_conti, oggi)
-        self.avvisi = pano.avvisi(self.valutazione, segnali=segnali)
+        self.avvisi = pano.avvisi(self.valutazione, segnali=segnali, promemoria=self.promemoria())
         self.mostra_avvisi()
 
     def aggiorna_patrimonio(self, saldi: pd.DataFrame, ha_conti: bool, oggi: date) -> None:
@@ -284,6 +289,13 @@ class PaginaPanoramica(PaginaBase):
                                       f"manca l'acquisto di {nome} per {mancano}")
 
     # ---------------------------------------------------------------- avvisi
+    def promemoria(self) -> dict:
+        """Impostazioni dei promemoria del Bilancio (vedi Impostazioni → Bilancio)."""
+        pm: dict = {"soglia": float(self.preferenze.valore(PREF_SOGLIA, SOGLIA_PREDEFINITA) or 0)}
+        if not self.preferenze.booleano(PREF_PROMEMORIA_ESTRATTI, True):
+            pm["giorni_import"] = None
+        return pm
+
     def _alterna_tutti(self) -> None:
         self._tutti = not self._tutti
         self.mostra_avvisi()
@@ -303,7 +315,12 @@ class PaginaPanoramica(PaginaBase):
             r = QHBoxLayout(f)
             r.setContentsMargins(12, 8, 8, 8)
             r.addWidget(_etichetta(a["testo"]), 1)
-            if a.get("ticker") and a["tipo"] != "demo":
+            if a.get("vai"):
+                b = QPushButton("Apri")
+                b.setToolTip("Apri il Bilancio")
+                b.clicked.connect(lambda _=False, v=a["vai"]: self.vaiA.emit(v))
+                r.addWidget(b)
+            elif a.get("ticker") and a["tipo"] != "demo":
                 b = QPushButton("Apri")
                 b.setToolTip(f"Apri {a['ticker']} in Analisi")
                 b.clicked.connect(lambda _=False, t=a["ticker"]: self.apriAnalisi.emit(t))
