@@ -14,8 +14,6 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QMarginsF, QRectF, Qt
-from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPainter, QPdfWriter
 
 TITOLARE = "MARIO ROSSI"
 MESI_IT = ("gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic")
@@ -181,38 +179,76 @@ def scrivi_paypal_csv(percorso: Path, righe: list[Mov]) -> None:
 
 # ================================================================================ file PDF
 
+_LARGHEZZE = dict(zip(
+    " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+    (278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, *([556] * 10), 278, 278, 584,
+     584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722,
+     667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556,
+     222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584)))
+
+
 class _Pdf:
-    """Pagine A4 con testo posizionato in millimetri."""
+    """PDF minimo scritto a mano (font Helvetica standard, testo estraibile ovunque), coordinate in millimetri.
+
+    Non usa Qt: così il testo dei file di prova si legge allo stesso modo su Windows, macOS e Linux."""
+
+    MM = 72 / 25.4
+    ALTEZZA = 842
 
     def __init__(self, percorso: Path):
-        self.writer = QPdfWriter(str(percorso))
-        self.writer.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Portrait,
-                                              QMarginsF(0, 0, 0, 0)))
-        self.writer.setResolution(300)
-        self.p = QPainter(self.writer)
-        self.mm = 300 / 25.4
+        self.percorso = Path(percorso)
+        self.pagine: list[list[str]] = [[]]
+
+    @staticmethod
+    def _larghezza(testo: str, dimensione: float) -> float:
+        return sum(_LARGHEZZE.get(c, 556) for c in testo) * dimensione / 1000
+
+    @staticmethod
+    def _stringa(testo: str) -> str:
+        dati = testo.encode("cp1252", errors="replace").decode("latin-1")
+        return dati.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
     def testo(self, x_mm: float, y_mm: float, testo: str, dimensione: float = 8, grassetto: bool = False,
               destra: bool = False) -> None:
-        f = QFont("Helvetica")
-        f.setPointSizeF(dimensione)
-        f.setBold(grassetto)
-        self.p.setFont(f)
-        x, y = x_mm * self.mm, y_mm * self.mm
+        x = x_mm * self.MM
         if destra:
-            r = QRectF(x - 80 * self.mm, y - 5 * self.mm, 80 * self.mm, 6 * self.mm)
-            self.p.drawText(r, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom), testo)
-        else:
-            self.p.drawText(int(x), int(y), testo)
+            x -= self._larghezza(testo, dimensione)
+        y = self.ALTEZZA - y_mm * self.MM
+        font = "F2" if grassetto else "F1"
+        self.pagine[-1].append(f"BT /{font} {dimensione:.1f} Tf {x:.2f} {y:.2f} Td ({self._stringa(testo)}) Tj ET")
 
     def linea(self, y_mm: float, x0: float = 15, x1: float = 195) -> None:
-        self.p.drawLine(int(x0 * self.mm), int(y_mm * self.mm), int(x1 * self.mm), int(y_mm * self.mm))
+        y = self.ALTEZZA - y_mm * self.MM
+        self.pagine[-1].append(f"0.5 w {x0 * self.MM:.2f} {y:.2f} m {x1 * self.MM:.2f} {y:.2f} l S")
 
     def nuova_pagina(self) -> None:
-        self.writer.newPage()
+        self.pagine.append([])
 
     def chiudi(self) -> None:
-        self.p.end()
+        oggetti: list[bytes] = []
+        n_pagine = len(self.pagine)
+        # 1 catalogo, 2 pagine, 3-4 font, poi per ogni pagina: pagina + contenuto
+        figli = " ".join(f"{5 + 2 * i} 0 R" for i in range(n_pagine))
+        oggetti.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+        oggetti.append(f"<< /Type /Pages /Kids [{figli}] /Count {n_pagine} >>".encode())
+        for nome in ("Helvetica", "Helvetica-Bold"):
+            oggetti.append(f"<< /Type /Font /Subtype /Type1 /BaseFont /{nome} /Encoding /WinAnsiEncoding >>".encode())
+        for i, comandi in enumerate(self.pagine):
+            flusso = "\n".join(comandi).encode("latin-1")
+            oggetti.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {6 + 2 * i} 0 R "
+                           "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>".encode())
+            oggetti.append(b"<< /Length " + str(len(flusso)).encode() + b" >>\nstream\n" + flusso + b"\nendstream")
+        uscita = bytearray(b"%PDF-1.4\n")
+        posizioni = []
+        for k, o in enumerate(oggetti, start=1):
+            posizioni.append(len(uscita))
+            uscita += f"{k} 0 obj\n".encode() + o + b"\nendobj\n"
+        inizio_xref = len(uscita)
+        uscita += f"xref\n0 {len(oggetti) + 1}\n0000000000 65535 f \n".encode()
+        for pos in posizioni:
+            uscita += f"{pos:010d} 00000 n \n".encode()
+        uscita += f"trailer\n<< /Size {len(oggetti) + 1} /Root 1 0 R >>\nstartxref\n{inizio_xref}\n%%EOF\n".encode()
+        self.percorso.write_bytes(bytes(uscita))
 
 
 def scrivi_poste_pdf(percorso: Path, righe: list[Mov], saldo_iniziale: int = 41230,
@@ -282,13 +318,13 @@ def scrivi_tr_pdf(percorso: Path, righe: list[Mov], saldo_iniziale: int = 52340)
     def tabella(y: float) -> float:
         pdf.testo(15, y, "TRANSAZIONI SUL CONTO", 12, True)
         y += 10
-        pdf.testo(160, y - 3, "IN", 6, True)
-        pdf.testo(176, y - 3, "IN", 6, True)
+        pdf.testo(150, y - 3, "IN", 6, True)
+        pdf.testo(167, y - 3, "IN", 6, True)
         pdf.testo(15, y, "DATA", 6.5, True)
         pdf.testo(32, y, "TIPO", 6.5, True)
         pdf.testo(62, y, "DESCRIZIONE", 6.5, True)
-        pdf.testo(171, y, "ENTRATA", 6, True, destra=True)
-        pdf.testo(184, y, "USCITA", 6, True, destra=True)
+        pdf.testo(159, y, "ENTRATA", 6, True, destra=True)
+        pdf.testo(176, y, "USCITA", 6, True, destra=True)
         pdf.testo(195, y, "SALDO", 6.5, True, destra=True)
         pdf.linea(y + 1.5)
         return y + 8
@@ -310,7 +346,7 @@ def scrivi_tr_pdf(percorso: Path, righe: list[Mov], saldo_iniziale: int = 52340)
         for i, t in enumerate(tipo):
             pdf.testo(32, y + 3.4 * i, t, 7.5)
         pdf.testo(62, y, descr, 7.5)
-        colonna = 171 if m.importo > 0 else 184
+        colonna = 159 if m.importo > 0 else 176
         pdf.testo(colonna, y, _it(abs(m.importo), True), 7.5, destra=True)
         pdf.testo(195, y, _it(saldo, True), 7.5, destra=True)
         y += 11
