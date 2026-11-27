@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "pytest-qt>=4.4", "pyflakes>=3"]
+test = ["pytest>=8", "pytest-qt>=4.4", "pytest-xdist>=3.5", "pyflakes>=3"]
 build = ["pyinstaller>=6.10"]
 
 [project.gui-scripts]
