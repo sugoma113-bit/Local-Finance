@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSpinBox,
-    QStackedWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -26,7 +25,16 @@ from .grafici_widget import GraficoSemplice
 from .pagina_dati import _tabella, adatta_altezza
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
-from .widget_comuni import colora, euro, pct, prezzo, quantita, riquadro_numero, senza_scorrimento_laterale
+from .widget_comuni import (
+    Pila,
+    colora,
+    euro,
+    pct,
+    prezzo,
+    quantita,
+    riquadro_numero,
+    senza_scorrimento_laterale,
+)
 
 SCHEDE = (("futuro", "Futuro"), ("piano", "Piano di accumulo"), ("azioni", "Quante azioni"), ("stop", "Prova dello stop"))
 CASUALITA = ((0.5, "metà del passato"), (1.0, "come nel passato"), (1.5, "una volta e mezza"), (2.0, "il doppio"))
@@ -91,7 +99,7 @@ class PaginaPianifica(PaginaBase):
         schede.setSpacing(4)
         self._gruppo = QButtonGroup(self)
         self.pulsanti_schede: dict[str, QPushButton] = {}
-        self.pile = QStackedWidget()
+        self.pile = Pila()
         for k, testo in SCHEDE:
             b = QPushButton(testo)
             b.setCheckable(True)
@@ -203,6 +211,7 @@ class PaginaPianifica(PaginaBase):
         rf.addWidget(riquadro)
         self.risultato_futuro.setVisible(False)
         lay.addWidget(self.risultato_futuro)
+        lay.addStretch(1)
         return w
 
     def aggiorna_fonti(self) -> None:
@@ -353,6 +362,7 @@ class PaginaPianifica(PaginaBase):
         s.addWidget(self.frasi_rate)
         lay.addWidget(riquadro)
         self._domanda_cambiata()
+        lay.addStretch(1)
         return w
 
     def _domanda_cambiata(self, *_):
@@ -564,6 +574,7 @@ class PaginaPianifica(PaginaBase):
         rs.addWidget(riquadro)
         self.risultato_stop.setVisible(False)
         lay.addWidget(self.risultato_stop)
+        lay.addStretch(1)
         return w
 
     def scegli_titolo_stop(self, ticker: str) -> None:

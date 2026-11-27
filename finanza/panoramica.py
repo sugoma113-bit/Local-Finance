@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
@@ -14,7 +14,7 @@ MASSIMO_AVVISI = 3
 GIORNI_VECCHI = 5  # prezzi più vecchi di così (giorni di borsa) vanno aggiornati
 
 # priorità: più è bassa, più l'avviso è importante
-_PRIORITA = {"stop": 0, "personale": 1, "pac": 1, "vicino": 2, "segnale": 3, "vecchi": 4, "senza_prezzi": 5, "cambio": 6, "demo": 7}
+_PRIORITA = {"stop": 0, "personale": 1, "pac": 1, "vicino": 2, "abbonamento": 2, "segnale": 3, "vecchi": 4, "senza_prezzi": 5, "cambio": 6, "demo": 7}
 
 
 def _nome(r) -> str:
@@ -26,7 +26,7 @@ def _e(x: float) -> str:
 
 
 def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dict]] | None = None,
-           personali: list[dict] | None = None) -> list[dict]:
+           personali: list[dict] | None = None, scadenze: list[dict] | None = None) -> list[dict]:
     """Elenco ordinato di avvisi: tipo, livello (rosso, giallo, blu), testo, ticker (o None).
 
     «segnali» = segnali comparsi di recente per titolo; se manca si calcolano (senza casi incrociati,
@@ -96,6 +96,18 @@ def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dic
         esito.append({"tipo": "personale", "livello": "giallo", "ticker": a["ticker"],
                       "testo": f"Il tuo avviso ({quando:%d/%m %H:%M}): {a['scattato_testo']}"
                                + (f" Nota: {a['nota']}" if a.get("nota") else "")})
+    from . import bilancio
+    for a in (scadenze if scadenze is not None else bilancio.scadenze_abbonamenti(3, oggi)):
+        g = a["giorno"]
+        quando = "oggi" if g == oggi else "domani" if g == oggi + timedelta(days=1) else f"il {g:%d/%m}"
+        if a["tipo"] == "prova":
+            testo = f"La prova gratuita di {a['nome']} finisce {quando}: disdici se non ti serve ({_e(a['importo'])} €)."
+        elif a["tipo"] == "passato":
+            testo = f"{a['nome']}: il rinnovo del {g:%d/%m} non è ancora registrato nel Bilancio."
+        else:
+            testo = f"{a['nome']} si rinnova {quando}: {_e(a['importo'])} €."
+        esito.append({"tipo": "abbonamento", "livello": "giallo" if a["tipo"] == "prova" else "blu", "ticker": None,
+                      "testo": testo})
     if v.totali.get("demo"):
         esito.append({"tipo": "demo", "livello": "blu", "ticker": None,
                       "testo": "Stai guardando anche dati dimostrativi (DEMO): sono inventati. Li togli dalla "

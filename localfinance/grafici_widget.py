@@ -504,7 +504,7 @@ class GraficoSemplice(pg.PlotWidget):
         self.enableAutoRange()
 
     def linee(self, tracce: list[dict], log: bool = False, tipo: str = "linea") -> None:
-        """tracce: nome, date, valori, asse ('sinistra' o 'destra')."""
+        """tracce: nome, date, valori, asse ('sinistra' o 'destra'), colore facoltativo."""
         self.pulisci()
         pi = self.getPlotItem()
         self.legenda = pi.addLegend(offset=(10, 10), brush=pg.mkBrush(con_trasparenza(self._tema.superficie, 0.8)))
@@ -522,7 +522,7 @@ class GraficoSemplice(pg.PlotWidget):
         pi.setLogMode(False, log)
         colori = self.colori()
         for i, tr in enumerate(tracce):
-            colore = colori[i % len(colori)]
+            colore = tr.get("colore") or colori[i % len(colori)]
             x = secondi(tr["date"])
             y = np.asarray(tr["valori"], float)
             if tipo == "barre":
@@ -548,6 +548,30 @@ class GraficoSemplice(pg.PlotWidget):
         if self.destra is not None:
             self.destra.enableAutoRange()
             self._allinea_destra()
+
+    def barre_mensili(self, df: pd.DataFrame, colonne: list[tuple[str, str, str]], linea: tuple[str, str, str] | None = None) -> None:
+        """Barre affiancate per mese. colonne: (colonna, nome, colore); linea facoltativa sopra le barre."""
+        self.pulisci()
+        if len(df) == 0:
+            return
+        pi = self.getPlotItem()
+        self.legenda = pi.addLegend(offset=(10, 10), brush=pg.mkBrush(con_trasparenza(self._tema.superficie, 0.8)))
+        self.legenda.setLabelTextColor(self._tema.testo)
+        x = secondi(df.index) + 15 * 86400  # centro del mese
+        larghezza = 26 * 86400 / max(1, len(colonne))
+        for k, (colonna, nome, colore) in enumerate(colonne):
+            spost = (k - (len(colonne) - 1) / 2) * larghezza
+            barre = pg.BarGraphItem(x=x + spost, height=df[colonna].to_numpy(float), width=larghezza * 0.9,
+                                    brush=pg.mkBrush(colore), pen=pg.mkPen(None))
+            pi.addItem(barre)
+            self.legenda.addItem(pg.PlotDataItem(pen=pg.mkPen(colore, width=8)), nome)
+        if linea:
+            colonna, nome, colore = linea
+            pi.addItem(pg.PlotDataItem(x, df[colonna].to_numpy(float), pen=pg.mkPen(colore, width=2), symbol="o",
+                                       symbolSize=6, symbolBrush=colore, name=nome))
+        pi.addLine(y=0, pen=pg.mkPen(self._tema.bordo))
+        pi.setLabel("left", "euro")
+        self.enableAutoRange()
 
     def ventaglio(self, df: pd.DataFrame, reale: pd.Series | None = None) -> None:
         """Scenari futuri: fascia 10–90%, fascia 25–75%, mediana e soldi versati (ed eventuale linea reale)."""

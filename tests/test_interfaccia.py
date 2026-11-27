@@ -101,7 +101,7 @@ def test_navigazione_dalla_barra_aggiorna_titolo_e_selezione(finestra, qtbot):
 
 def test_sezioni_segnaposto_indicano_la_tappa(finestra):
     for s in SEZIONI:
-        if s.chiave in ("impostazioni", "aiuto", "dati", "analisi", "portafoglio", "panoramica", "pianifica",
+        if s.chiave in ("impostazioni", "aiuto", "dati", "analisi", "portafoglio", "panoramica", "pianifica", "bilancio",
                         "mercati"):
             continue
         pagina = finestra.pagina[s.chiave]

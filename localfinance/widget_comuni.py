@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -61,6 +62,39 @@ def senza_scorrimento_laterale(tabella, colonna_elastica: int = 0) -> None:
     h.setMinimumSectionSize(60)
     tabella.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     tabella.setTextElideMode(Qt.TextElideMode.ElideRight)
+
+
+class Pila(QWidget):
+    """Come QStackedWidget, ma alta quanto la scheda visibile: le altre sono nascoste e non occupano spazio."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._lay = QVBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._schede: list[QWidget] = []
+        self._indice = -1
+
+    def addWidget(self, w: QWidget) -> int:  # noqa: N802 - stesso nome di QStackedWidget
+        self._schede.append(w)
+        self._lay.addWidget(w)
+        w.setVisible(False)
+        if self._indice < 0:
+            self.setCurrentIndex(0)
+        return len(self._schede) - 1
+
+    def setCurrentIndex(self, i: int) -> None:  # noqa: N802
+        self._indice = i
+        for k, w in enumerate(self._schede):
+            w.setVisible(k == i)
+
+    def currentIndex(self) -> int:  # noqa: N802
+        return self._indice
+
+    def count(self) -> int:
+        return len(self._schede)
+
+    def widget(self, i: int) -> QWidget:
+        return self._schede[i]
 
 
 def riquadro_numero(titolo: str) -> tuple[QFrame, QLabel, QLabel]:

@@ -344,6 +344,28 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     passi.append(dialogo_operazione)
     passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_dialogo_operazione.png")))
     passi.append(lambda: prova_avvio.dialogo.close())
+    # Bilancio, una schermata per scheda (con i dati dimostrativi)
+    pb = finestra.pagina_bilancio
+    passi.append(lambda: finestra.vai_a("bilancio", salva=False))
+    for chiave in ("riepilogo", "movimenti", "conti", "abbonamenti", "categorie"):
+        passi.append(lambda k=chiave: pb.scegli_scheda(k))
+        passi.append(lambda k=chiave: pb.widget().grab().save(str(cartella / f"B_bilancio_{k}.png")))
+    passi.append(lambda: pb.scegli_scheda("riepilogo"))
+    passi.append(lambda: foto("B_bilancio"))
+
+    def dialogo_movimento():
+        from .pagina_bilancio import DialogoMovimento
+        d = DialogoMovimento(finestra)
+        d.campo_importo.setValue(23.40)
+        d.campo_descrizione.setText("Spesa al mercato")
+        d.show()
+        prova_avvio.dialogo = d
+
+    passi.append(dialogo_movimento)
+    passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_dialogo_movimento.png")))
+    passi.append(lambda: prova_avvio.dialogo.close())
+    passi.append(lambda: finestra.vai_a("panoramica", salva=False))
+    passi.append(lambda: pn.widget().grab().save(str(cartella / "B_panoramica_patrimonio.png")))
     # Mercati
     pm, pp = finestra.pagina_mercati, finestra.pagina_pianifica
     passi.append(lambda: finestra.vai_a("mercati", salva=False))

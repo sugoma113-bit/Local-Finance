@@ -655,7 +655,8 @@ DEMO_TICKER = tuple(d[0] for d in DEMO)
 def ha_demo(percorso=None) -> bool:
     with db.connessione(percorso) as c:
         return bool(c.execute("SELECT 1 FROM operazioni WHERE demo = 1 LIMIT 1").fetchone()
-                    or c.execute("SELECT 1 FROM strumenti WHERE fonte = ? LIMIT 1", (FONTE_DEMO,)).fetchone())
+                    or c.execute("SELECT 1 FROM strumenti WHERE fonte = ? LIMIT 1", (FONTE_DEMO,)).fetchone()
+                    or c.execute("SELECT 1 FROM conti WHERE demo = 1 LIMIT 1").fetchone())
 
 
 def _prezzi_demo(partenza, crescita, vol, seme, giorni: pd.DatetimeIndex, calo_finale: float = 0.0) -> pd.DataFrame:
@@ -738,7 +739,9 @@ def crea_demo(percorso=None, oggi: date | None = None) -> dict:
         c.execute("UPDATE posizioni SET tipo = 'PAC' WHERE ticker = 'DEMO.MONDO'")
         c.execute("UPDATE posizioni SET stop_pct = 10 WHERE ticker = 'DEMO.TECH'")
     sincronizza(percorso)
-    return {"operazioni": len(righe), "strumenti": len(DEMO)}
+    from . import bilancio  # conti, movimenti e abbonamenti dimostrativi
+    b = bilancio.crea_demo(oggi, percorso)
+    return {"operazioni": len(righe), "strumenti": len(DEMO), "movimenti": b["movimenti"], "conti": b["conti"]}
 
 
 def elimina_demo(percorso=None) -> int:
@@ -753,4 +756,6 @@ def elimina_demo(percorso=None) -> int:
     for t in demo:
         db.elimina_strumento(t, percorso)
     sincronizza(percorso)
+    from . import bilancio
+    bilancio.elimina_demo(percorso)
     return n

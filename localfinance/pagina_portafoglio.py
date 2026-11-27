@@ -888,11 +888,13 @@ class PaginaPortafoglio(PaginaBase):
         except ops.ErroreOperazione as e:
             self.avviso.emit(str(e))
             return
-        self._cambiato(f"Creati {esito['strumenti']} titoli e {esito['operazioni']} operazioni dimostrativi (DEMO).")
+        self._cambiato(f"Creati dati dimostrativi (DEMO): {esito['strumenti']} titoli, {esito['operazioni']} operazioni, "
+                       f"{esito.get('conti', 0)} conti e {esito.get('movimenti', 0)} movimenti.")
 
     def cancella_demo(self) -> None:
         if not self.dialoghi.conferma(self, "Cancella dati dimostrativi",
-                                      "Tolgo titoli, prezzi e operazioni dimostrativi (DEMO)? I tuoi dati veri restano.",
+                                      "Tolgo tutti i dati dimostrativi (DEMO): titoli, prezzi, operazioni, conti, movimenti "
+                                      "e abbonamenti? I tuoi dati veri restano.",
                                       si="Cancella"):
             return
         n = ops.elimina_demo()

@@ -38,6 +38,8 @@ SEZIONI: tuple[Sezione, ...] = (
             "periodo e, su richiesta, rischio, segnali, fondamentali e confronto.", 4),
     Sezione("portafoglio", "Portafoglio", "briefcase",
             "Le tue operazioni e posizioni con guadagni, dividendi, andamento, ripartizione e stato dello stop.", 6),
+    Sezione("bilancio", "Bilancio", "wallet",
+            "Conti, entrate e uscite per categoria, trasferimenti, abbonamenti, budget e grafico dei flussi.", 8),
     Sezione("pianifica", "Pianifica", "target",
             "Simulazione futura, piano di accumulo, quante azioni comprare e prova dello stop sullo storico.", 7),
     Sezione("mercati", "Mercati", "world",

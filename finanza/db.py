@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 
-VERSIONE_SCHEMA = 7
+VERSIONE_SCHEMA = 8
 
 COLONNE_POSIZIONI = [
     "ticker",
@@ -392,8 +392,26 @@ def _a_v7(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _a_v8(conn: sqlite3.Connection) -> None:
+    """Bilancio: budget mensile per categoria, segno DEMO su conti e abbonamenti, etichette sui movimenti."""
+    if "demo" not in _colonne(conn, "conti"):
+        conn.execute("ALTER TABLE conti ADD COLUMN demo INTEGER NOT NULL DEFAULT 0")
+    if "demo" not in _colonne(conn, "abbonamenti"):
+        conn.execute("ALTER TABLE abbonamenti ADD COLUMN demo INTEGER NOT NULL DEFAULT 0")
+    if "etichette" not in _colonne(conn, "movimenti"):
+        conn.execute("ALTER TABLE movimenti ADD COLUMN etichette TEXT")
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS budget (
+            categoria TEXT PRIMARY KEY REFERENCES categorie(uuid),
+            importo_cent INTEGER NOT NULL,
+            modificato TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS movimenti_data ON movimenti(data);
+    """)
+
+
 # Passaggi di aggiornamento: l'elemento i porta l'archivio dalla versione i alla i+1.
-_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6, _a_v7)
+_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6, _a_v7, _a_v8)
 assert len(_PASSAGGI) == VERSIONE_SCHEMA
 
 
@@ -949,7 +967,7 @@ def scrivi_impostazione(chiave: str, valore, percorso=None) -> None:
 def svuota(tabelle=("posizioni", "prezzi", "strumenti", "serie_macro", "documenti"), percorso=None) -> None:
     ammesse = {"posizioni", "prezzi", "strumenti", "serie_macro", "documenti", "impostazioni", "simulazioni",
                "movimenti", "abbonamenti", "regole_categorie", "profili_banca", "conti", "uso_fonti", "verifiche",
-               "viste_grafici", "periodi_salvati", "operazioni", "avvisi"}
+               "viste_grafici", "periodi_salvati", "operazioni", "avvisi", "budget"}
     with connessione(percorso) as c:
         for t in tabelle:
             if t in ammesse:

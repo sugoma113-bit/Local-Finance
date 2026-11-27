@@ -29,6 +29,7 @@ from .lavori import Lavoro
 from .pagina_analisi import PaginaAnalisi
 from .pagina_dati import PaginaDati, quando_leggibile
 from .avvisi_ui import PREFERENZA_NOTIFICHE, Notifiche, testo_notifica
+from .pagina_bilancio import PaginaBilancio
 from .pagina_mercati import PaginaMercati
 from .pagina_panoramica import PaginaPanoramica
 from .pagina_pianifica import PaginaPianifica
@@ -201,6 +202,9 @@ class FinestraPrincipale(QMainWindow):
             elif s.chiave == "panoramica":
                 p = PaginaPanoramica(self.preferenze)
                 self.pagina_panoramica = p
+            elif s.chiave == "bilancio":
+                p = PaginaBilancio(self.preferenze, self.dialoghi)
+                self.pagina_bilancio = p
             elif s.chiave == "pianifica":
                 p = PaginaPianifica(self.preferenze)
                 self.pagina_pianifica = p
@@ -233,6 +237,12 @@ class FinestraPrincipale(QMainWindow):
         pa.aggiungiOperazione.connect(self._prima_operazione)
         pa.creaDemo.connect(po.crea_demo)
         po.avvisiCambiati.connect(pa.aggiorna)
+        pb = self.pagina_bilancio
+        pb.avviso.connect(self.avviso.mostra)
+        pb.datiCambiati.connect(pa.aggiorna)
+        pb.creaDemo.connect(po.crea_demo)
+        pb.cancellaDemo.connect(po.cancella_demo)
+        po.datiCambiati.connect(pb.aggiorna)
         po.provaStop.connect(self.prova_stop)
         po.datiCambiati.connect(self.pagina_pianifica.aggiorna_fonti)
         self.pagina_analisi.avvisoRichiesto.connect(lambda t: po.avvisi.nuovo(t or None, self))
@@ -440,6 +450,7 @@ class FinestraPrincipale(QMainWindow):
         self.pagina_panoramica.aggiorna()
         self.pagina_pianifica.aggiorna_fonti()
         self.pagina_mercati.aggiorna()
+        self.pagina_bilancio.aggiorna()
         self._notifica(scattati)
 
     def _controlla_senza_ridisegnare(self) -> list[dict]:

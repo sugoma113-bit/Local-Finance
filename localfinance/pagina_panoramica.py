@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from finanza import grafici as calcoli
+from finanza import bilancio as bil
 from finanza import operazioni as ops
 from finanza import panoramica as pano
 
@@ -83,7 +85,8 @@ class PaginaPanoramica(PaginaBase):
         c.setSpacing(14)
         numeri = QHBoxLayout()
         numeri.setSpacing(14)
-        f1, self.valore_totale, self.sotto_totale = riquadro_numero("Valore del portafoglio")
+        f1, self.valore_totale, self.sotto_totale = riquadro_numero("Patrimonio netto")
+        f1.setToolTip("Saldo dei conti del Bilancio più il valore degli investimenti del Portafoglio.")
         f2, self.valore_oggi, self.sotto_oggi = riquadro_numero("Oggi")
         f3, self.valore_guadagno, self.sotto_guadagno = riquadro_numero("Guadagno totale")
         f4, self.valore_periodo, self.sotto_periodo = riquadro_numero("Rendimento nel periodo")
@@ -92,7 +95,16 @@ class PaginaPanoramica(PaginaBase):
         c.addLayout(numeri)
 
         riquadro, g = _riquadro()
-        g.addWidget(_etichetta("Valore nel tempo", "titoloRiquadro"))
+        testa_g = QHBoxLayout()
+        testa_g.addWidget(_etichetta("Nel tempo", "titoloRiquadro"))
+        testa_g.addStretch(1)
+        self.vista = QComboBox()
+        self.vista.addItem("Patrimonio netto: conti e investimenti", "patrimonio")
+        self.vista.addItem("Portafoglio: valore e soldi versati", "portafoglio")
+        self.vista.setCurrentIndex(max(0, self.vista.findData(self.preferenze.valore("panoramica/vista", "patrimonio"))))
+        self.vista.currentIndexChanged.connect(self._vista_cambiata)
+        testa_g.addWidget(self.vista)
+        g.addLayout(testa_g)
         self.selettore = SelettorePeriodo(str(self.preferenze.valore("panoramica/periodo", "1A")))
         self.selettore.periodoCambiato.connect(self._periodo_cambiato)
         g.addWidget(self.selettore)
@@ -155,27 +167,31 @@ class PaginaPanoramica(PaginaBase):
     # ------------------------------------------------------------------ dati
     def aggiorna(self, segnali: dict | None = None) -> None:
         self.valutazione = ops.valuta()
-        vuoto = self.valutazione.totali["operazioni"] == 0
+        saldi = bil.saldi()
+        ha_conti = len(saldi) > 0
+        vuoto = self.valutazione.totali["operazioni"] == 0 and not ha_conti
         self.benvenuto.setVisible(vuoto)
         self.contenuto.setVisible(not vuoto)
-        self.chip_demo.setVisible(bool(self.valutazione.totali["demo"]))
+        self.chip_demo.setVisible(bool(self.valutazione.totali["demo"]) or bil.ha_demo())
         if vuoto:
             self.data.setText("")
             self.avvisi = []
             return
         self.serie = ops.serie_valore()
+        self.patrimonio = bil.serie_patrimonio()
         t = self.valutazione.totali
         self.data.setText(f"Prezzi al {t['ultimo_giorno']:%d/%m/%Y}" if t["ultimo_giorno"] else "")
-        self.valore_totale.setText(euro(t["valore"]))
-        self.sotto_totale.setText(f"{t['posizioni']} titoli · {euro(t['versato'], 0)} versati")
+        conti_tot = float(saldi["saldo"].sum()) if ha_conti else 0.0
+        self.valore_totale.setText(euro(t["valore"] + conti_tot))
+        self.sotto_totale.setText(f"investimenti {euro(t['valore'], 0)} · conti {euro(conti_tot, 0)}" if ha_conti
+                                  else f"{t['posizioni']} titoli · aggiungi i conti nel Bilancio")
         self.valore_oggi.setText(euro(t["oggi"], segno=True) if t["oggi"] is not None else "—")
         colora(self.valore_oggi, t["oggi"], self._tema)
         self.sotto_oggi.setText(pct(t["oggi_pct"], decimali=2) if t["oggi_pct"] is not None else "")
         self.valore_guadagno.setText(euro(t["guadagno_totale"], segno=True))
         colora(self.valore_guadagno, t["guadagno_totale"], self._tema)
         self.sotto_guadagno.setText(f"{pct(t['guadagno_totale_pct'])} · dividendi {euro(t['dividendi'], 0)}")
-        if len(self.serie):
-            self.selettore.imposta_limiti(self.serie.index[0].date(), self.serie.index[-1].date())
+        self._limiti()
         self.aggiorna_grafico()
         self.avvisi = pano.avvisi(self.valutazione, segnali=segnali)
         self.mostra_avvisi()
@@ -185,17 +201,39 @@ class PaginaPanoramica(PaginaBase):
         self.preferenze.scrivi("panoramica/periodo", self.selettore.chiave or "")
         self.aggiorna_grafico()
 
+    def _vista_cambiata(self, *_):
+        self.preferenze.scrivi("panoramica/vista", self.vista.currentData())
+        self._limiti()
+        self.aggiorna_grafico()
+
+    def _limiti(self) -> None:
+        base = self.patrimonio if self.vista.currentData() == "patrimonio" and len(self.patrimonio) else self.serie
+        if len(base):
+            self.selettore.imposta_limiti(base.index[0].date(), base.index[-1].date())
+
     def aggiorna_grafico(self) -> None:
         s = self.serie
         if len(s) and self.selettore.inizio is not None:
             s = calcoli.taglia(s, self.selettore.inizio, self.selettore.fine)
         self.grafico.pulisci()
+        patrimonio = getattr(self, "patrimonio", None)
+        if self.vista.currentData() == "patrimonio" and patrimonio is not None and len(patrimonio):
+            p = patrimonio
+            if self.selettore.inizio is not None:
+                p = calcoli.taglia(p, self.selettore.inizio, self.selettore.fine)
+            if len(p):
+                t = self._tema
+                self.grafico.linee([{"nome": "Patrimonio netto", "date": p.index, "valori": p["totale"].to_numpy()},
+                                    {"nome": "Conti", "date": p.index, "valori": p["conti"].to_numpy(), "colore": t.giallo},
+                                    {"nome": "Investimenti", "date": p.index, "valori": p["investimenti"].to_numpy(),
+                                     "colore": t.verde}])
         if len(s) < 1:
             self.valore_periodo.setText("—")
-            self.sotto_periodo.setText("")
+            self.sotto_periodo.setText("nessun investimento")
             return
-        self.grafico.linee([{"nome": "Valore", "date": s.index, "valori": s["valore"].to_numpy()},
-                            {"nome": "Soldi versati (netti)", "date": s.index, "valori": s["versato"].to_numpy()}])
+        if self.vista.currentData() != "patrimonio" or patrimonio is None or len(patrimonio) == 0:
+            self.grafico.linee([{"nome": "Valore", "date": s.index, "valori": s["valore"].to_numpy()},
+                                {"nome": "Soldi versati (netti)", "date": s.index, "valori": s["versato"].to_numpy()}])
         if len(s) >= 2 and s["indice"].iloc[0] > 0:
             r = float(s["indice"].iloc[-1] / s["indice"].iloc[0] - 1)
             self.valore_periodo.setText(pct(r))
