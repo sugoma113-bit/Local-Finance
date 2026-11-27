@@ -100,6 +100,8 @@ class DialogoImportaEstratto(QDialog):
         for i in range(len(COLONNE)):
             intest.setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
         intest.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        intest.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.tabella.setColumnWidth(0, 40)
         lay.addWidget(self.tabella, 1)
         lay.addWidget(_etichetta("Le categorie che cambi qui vengono ricordate per le prossime importazioni. "
                                  "Le righe «Forse già presenti» sono escluse: spuntale se sono davvero operazioni "
