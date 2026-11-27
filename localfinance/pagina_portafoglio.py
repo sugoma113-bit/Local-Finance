@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -495,6 +496,26 @@ class PaginaPortafoglio(PaginaBase):
         p.addWidget(self.chiuse)
         c.addWidget(riquadro)
 
+        # migliori e peggiori (spostati qui dalla Panoramica)
+        riquadro, mp = _riquadro()
+        mp.addWidget(_etichetta("Migliori e peggiori", "titoloRiquadro"))
+        griglia = QGridLayout()
+        griglia.setHorizontalSpacing(16)
+        griglia.setVerticalSpacing(6)
+        self.voci_mp: dict[str, QLabel] = {}
+        for i, (chiave, titolo) in enumerate((("migliore", "Migliore dall'acquisto"),
+                                             ("peggiore", "Peggiore dall'acquisto"),
+                                             ("oggi_migliore", "Migliore di oggi"),
+                                             ("oggi_peggiore", "Peggiore di oggi"))):
+            griglia.addWidget(_etichetta(titolo, "testoSecondario"), i // 2, (i % 2) * 2)
+            v = _etichetta("—")
+            self.voci_mp[chiave] = v
+            griglia.addWidget(v, i // 2, (i % 2) * 2 + 1)
+        griglia.setColumnStretch(1, 1)
+        griglia.setColumnStretch(3, 1)
+        mp.addLayout(griglia)
+        c.addWidget(riquadro)
+
         # ripartizione
         riquadro, rp = _riquadro()
         testa_r = QHBoxLayout()
@@ -580,6 +601,7 @@ class PaginaPortafoglio(PaginaBase):
         self.aggiorna_grafico()
         self.aggiorna_posizioni()
         self.aggiorna_ripartizione()
+        self.mostra_migliori_peggiori()
         self._riempi_filtro()
         self.aggiorna_operazioni()
 
@@ -740,6 +762,20 @@ class PaginaPortafoglio(PaginaBase):
         for b in (self.pulsante_titolo, self.pulsante_analisi, self.pulsante_operazione_titolo,
                   self.pulsante_avviso_titolo, self.pulsante_prova_stop):
             b.setEnabled(scelto)
+
+    def mostra_migliori_peggiori(self) -> None:
+        from finanza import panoramica as pano
+        mp = pano.migliori_peggiori(self.valutazione)
+        t = self._tema
+        for chiave, etichetta in self.voci_mp.items():
+            r = mp[chiave]
+            if r is None:
+                etichetta.setText("—")
+                etichetta.setStyleSheet("")
+                continue
+            valore = r["oggi_pct"] if chiave.startswith("oggi") else r["guadagno_pct"]
+            etichetta.setText(f"{r['nome'] or r['ticker']}  {pct(valore)}")
+            etichetta.setStyleSheet(f"color: {t.verde if valore > 0 else t.rosso if valore < 0 else t.testo};")
 
     def aggiorna_ripartizione(self) -> None:
         if self.valutazione is None:

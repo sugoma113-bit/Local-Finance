@@ -178,6 +178,9 @@ def test_avvisi_in_ordine_e_al_massimo_tre(finestra):
     assert pa.lista_avvisi.count() <= pano.MASSIMO_AVVISI
     mp = pano.migliori_peggiori(v)
     assert mp["migliore"]["ticker"] == "SU" and mp["peggiore"]["ticker"] == "GIU"
+    po = finestra.pagina_portafoglio
+    po.aggiorna()
+    assert po.voci_mp["migliore"].text().startswith("Titolo SU")
 
 
 def test_panoramica_pulsanti_di_benvenuto(finestra, monkeypatch):

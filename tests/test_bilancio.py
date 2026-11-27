@@ -194,3 +194,22 @@ def test_migrazione_v8(tmp_path):
         c.execute("PRAGMA user_version = 7")
     db.dimentica_preparazione()
     assert b.budget(vecchio) == {} and len(b.conti(vecchio)) == 0
+
+
+def test_variazione_mese_e_stato_pac():
+    from finanza import panoramica as pano
+    giorni = pd.date_range("2026-09-25", "2026-10-10", freq="D")
+    p = pd.DataFrame({"totale": [100.0 + i for i in range(len(giorni))]}, index=giorni)
+    # ultimo giorno di settembre = 105, ultimo dato = 115
+    assert pano.variazione_mese(p, date(2026, 10, 10)) == 10
+    assert pano.variazione_mese(p.iloc[7:], date(2026, 10, 10)) == 8   # niente mese prima: dal primo dato
+    assert pano.variazione_mese(pd.DataFrame(), date(2026, 10, 10)) is None
+    o.crea_demo()
+    v = o.valuta()
+    s = pano.stato_pac(v, o.elenco())
+    assert s["titoli"] == 1
+    inizio = date.today().replace(day=1)
+    ops = o.elenco()
+    ops = ops[~((ops["ticker"] == "DEMO.MONDO") & (pd.to_datetime(ops["data"]).dt.date >= inizio))]
+    s2 = pano.stato_pac(v, ops)
+    assert not s2["in_regola"] and s2["mancanti"]

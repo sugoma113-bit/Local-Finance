@@ -194,3 +194,43 @@ class BarreBudget(QWidget):
             p.drawText(QRectF(x0 + area + 12, y, col_testo, self.ALTEZZA - 4), Qt.AlignmentFlag.AlignVCenter,
                        metrica.elidedText(self.testo(r), Qt.TextElideMode.ElideRight, col_testo))
         p.end()
+
+
+class BarraMese(QWidget):
+    """Una sola barra: quanto è stato speso rispetto a quanto è entrato nel mese."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.entrate = 0.0
+        self.uscite = 0.0
+        self._tema: Tema = TEMI["B"]
+        self.setFixedHeight(14)
+
+    def applica_tema(self, t: Tema) -> None:
+        self._tema = t
+        self.update()
+
+    def imposta(self, entrate: float, uscite: float) -> None:
+        self.entrate, self.uscite = max(0.0, entrate), max(0.0, uscite)
+        self.update()
+
+    def quota(self) -> float:
+        """Parte delle entrate già spesa (1 = tutto; oltre 1 = speso più di quanto entrato)."""
+        if self.entrate <= 0:
+            return 1.0 if self.uscite > 0 else 0.0
+        return self.uscite / self.entrate
+
+    def paintEvent(self, _evento) -> None:
+        t = self._tema
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fondo = QRectF(0, 2, self.width(), self.height() - 4)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(t.bordo))
+        p.drawRoundedRect(fondo, 5, 5)
+        q = self.quota()
+        if q <= 0:
+            return
+        colore = t.verde if q < 0.8 else t.giallo if q <= 1 else t.rosso
+        p.setBrush(QColor(colore))
+        p.drawRoundedRect(QRectF(0, fondo.top(), max(4.0, fondo.width() * min(q, 1.0)), fondo.height()), 5, 5)

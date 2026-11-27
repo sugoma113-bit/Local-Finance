@@ -132,3 +132,36 @@ def migliori_peggiori(v: Valutazione) -> dict:
         esito["oggi_migliore"] = o.loc[o["oggi_pct"].idxmax()].to_dict()
         esito["oggi_peggiore"] = o.loc[o["oggi_pct"].idxmin()].to_dict()
     return esito
+
+
+# ======================================================== blocchi della pagina iniziale
+
+def variazione_mese(patrimonio: pd.DataFrame, oggi: date | None = None) -> float | None:
+    """Di quanto è cambiato il patrimonio netto dall'ultimo giorno del mese scorso (o dal primo dato)."""
+    if patrimonio is None or len(patrimonio) == 0:
+        return None
+    oggi = oggi or date.today()
+    t = patrimonio["totale"]
+    prima = t[t.index < pd.Timestamp(oggi.year, oggi.month, 1)]
+    base = float(prima.iloc[-1]) if len(prima) else float(t.iloc[0])
+    return float(t.iloc[-1]) - base
+
+
+def stato_pac(v: Valutazione, operazioni: pd.DataFrame, oggi: date | None = None) -> dict | None:
+    """Piani di accumulo: quanti hanno già un acquisto nel mese corrente. None se non ce ne sono."""
+    pos = v.posizioni
+    if len(pos) == 0 or "piano" not in pos:
+        return None
+    piani = pos[pos["piano"].astype(bool)]
+    if len(piani) == 0:
+        return None
+    oggi = oggi or date.today()
+    inizio = date(oggi.year, oggi.month, 1)
+    fatti, mancanti = [], []
+    for r in piani.to_dict("records"):
+        o = operazioni[(operazioni["ticker"] == r["ticker"]) & (operazioni["tipo"] == "acquisto")] \
+            if len(operazioni) else operazioni
+        giorni = pd.to_datetime(o["data"]).dt.date if len(o) else pd.Series(dtype=object)
+        nome = r.get("nome") or r["ticker"]
+        (fatti if any(inizio <= g <= oggi for g in giorni) else mancanti).append(nome)
+    return {"titoli": len(piani), "fatti": fatti, "mancanti": mancanti, "in_regola": not mancanti}

@@ -223,12 +223,21 @@ def test_panoramica_patrimonio_netto_e_demo(finestra):
     pa = finestra.pagina_panoramica
     finestra.pagina_bilancio.creaDemo.emit()
     assert pa.chip_demo.isVisibleTo(pa) and "conti" in pa.sotto_totale.text()
-    assert pa.vista.currentData() == "patrimonio" and pa.grafico.legenda is not None
+    assert "investimenti" in pa.sotto_totale.text() and "questo mese" in pa.variazione.text()
     totale = sum(b.saldi()["saldo"]) + o.valuta().totali["valore"]
     from localfinance.widget_comuni import euro
     assert pa.valore_totale.text() == euro(totale)
-    pa.vista.setCurrentIndex(pa.vista.findData("portafoglio"))
-    assert finestra.preferenze.valore("panoramica/vista") == "portafoglio"
+    # blocco del mese: barra dello speso e piano di accumulo dimostrativo
+    assert pa.barra_mese.isVisibleTo(pa) and "Spesi" in pa.testo_mese.text()
+    assert pa.pac is not None and pa.riga_pac.isVisibleTo(pa)
+    # periodi del grafico: solo 6M, 1A e Tutto
+    assert set(pa.pulsanti_periodo) == {"6M", "1A", "MAX"}
+    pa.scegli_periodo("6M")
+    assert finestra.preferenze.valore("panoramica/periodo") == "6M" and pa.pulsanti_periodo["6M"].isChecked()
+    vinti = []
+    pa.vaiA.connect(vinti.append)
+    pa.sotto_totale.linkActivated.emit("bilancio")
+    assert vinti == ["bilancio"]
     finestra.pagina_bilancio.cancellaDemo.emit()
     assert not b.ha_demo() and pa.benvenuto.isVisibleTo(pa)
 
@@ -238,7 +247,9 @@ def test_solo_conti_senza_investimenti(finestra):
     pa = finestra.pagina_panoramica
     pa.aggiorna()
     assert pa.contenuto.isVisibleTo(pa) and pa.valore_totale.text() == "50,00 €"
-    assert pa.sotto_periodo.text() == "nessun investimento"
+    assert "investimenti" not in pa.sotto_totale.text() and "conti" in pa.sotto_totale.text()
+    assert pa.pac is None and not pa.riga_pac.isVisibleTo(pa)
+    assert "Nessuna spesa" in pa.testo_mese.text() and not pa.barra_mese.isVisibleTo(pa)
 
 
 def test_dialogo_conto_e_tipo(finestra, qtbot):

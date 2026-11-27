@@ -1,31 +1,42 @@
-"""Panoramica: la pagina iniziale con valore, andamento, avvisi da guardare oggi, migliori e peggiori."""
+"""Panoramica: la pagina iniziale, ridotta a tre domande.
+
+1. «Quanto ho?»: patrimonio netto, variazione del mese, conti e investimenti, un grafico pulito.
+2. «Come va questo mese?»: speso rispetto alle entrate, cosa resta, piano di accumulo.
+3. «Da fare»: al massimo tre avvisi (o «Tutto a posto»).
+
+I dettagli (guadagni, rendimenti, migliori e peggiori) stanno nel Portafoglio e nel Bilancio."""
 
 from __future__ import annotations
 
-import pandas as pd
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import (
-    QComboBox,
-    QFrame,
-    QGridLayout,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from datetime import date
 
-from finanza import grafici as calcoli
+import pandas as pd
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
 from finanza import bilancio as bil
+from finanza import grafici as calcoli
 from finanza import operazioni as ops
 from finanza import panoramica as pano
 
+from .grafici_bilancio import BarraMese
 from .grafici_widget import GraficoSemplice
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
-from .widget_comuni import SelettorePeriodo, colora, euro, pct, riquadro_numero
+from .widget_comuni import colora, euro
 
 OGGETTI_AVVISO = {"rosso": "avvisoRosso", "giallo": "avvisoGiallo", "blu": "avvisoBlu"}
+PERIODI = (("6M", "6M", "Ultimi 6 mesi"), ("1A", "1A", "Ultimo anno"), ("MAX", "Tutto", "Tutta la storia"))
+MESI = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
+        "novembre", "dicembre")
+
+
+def _collegamento(testo: str) -> QPushButton:
+    b = QPushButton(testo)
+    b.setFlat(True)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    b.setObjectName("collegamento")
+    return b
 
 
 class PaginaPanoramica(PaginaBase):
@@ -39,18 +50,22 @@ class PaginaPanoramica(PaginaBase):
         self.preferenze = preferenze
         self._tema: Tema = TEMI["B"]
         self.valutazione: ops.Valutazione | None = None
-        self.serie = pd.DataFrame()
+        self.patrimonio = pd.DataFrame()
         self.avvisi: list[dict] = []
+        self.pac: dict | None = None
         self._tutti = False
+        periodo = str(self.preferenze.valore("panoramica/periodo", "1A"))
+        self.periodo = periodo if periodo in {p[0] for p in PERIODI} else "1A"
         self._costruisci()
         self.aggiorna()
 
+    # ------------------------------------------------------------ costruzione
     def _costruisci(self) -> None:
         testa = QHBoxLayout()
         testa.addWidget(_etichetta("Panoramica", "titoloPagina"))
         self.chip_demo = QLabel("DEMO")
         self.chip_demo.setObjectName("etichettaDemo")
-        self.chip_demo.setToolTip("Nel portafoglio ci sono dati dimostrativi.")
+        self.chip_demo.setToolTip("Ci sono dati dimostrativi: li cancelli dal Portafoglio o dal Bilancio.")
         testa.addWidget(self.chip_demo)
         testa.addStretch(1)
         self.data = _etichetta("", "testoSecondario", a_capo=False)
@@ -61,19 +76,18 @@ class PaginaPanoramica(PaginaBase):
         self.benvenuto, b = _riquadro()
         b.addWidget(_etichetta("Benvenuto in Local Finance", "titoloRiquadro"))
         b.addWidget(_etichetta(
-            "Qui vedrai il valore del tuo portafoglio, come sta andando e le cose da guardare oggi (stop vicini, "
-            "segnali comparsi, prezzi da aggiornare). Per cominciare inserisci le tue operazioni, oppure prova "
-            "con i dati dimostrativi: sono inventati, segnati con DEMO e si cancellano con un clic.",
-            "testoSecondario"))
+            "Qui vedrai quanto hai, come va il mese e le poche cose da fare oggi. Per cominciare inserisci "
+            "le tue operazioni o i tuoi conti, oppure prova con i dati dimostrativi: sono inventati, segnati "
+            "con DEMO e si cancellano con un clic.", "testoSecondario"))
         r = QHBoxLayout()
         primo = QPushButton("Aggiungi la prima operazione")
         primo.setObjectName("principale")
         primo.clicked.connect(self.aggiungiOperazione.emit)
+        conti = QPushButton("Aggiungi i conti")
+        conti.clicked.connect(lambda: self.vaiA.emit("bilancio"))
         prova = QPushButton("Prova con dati dimostrativi")
         prova.clicked.connect(self.creaDemo.emit)
-        analisi = QPushButton("Analizza uno strumento")
-        analisi.clicked.connect(lambda: self.vaiA.emit("analisi"))
-        for w in (primo, prova, analisi):
+        for w in (primo, conti, prova):
             r.addWidget(w)
         r.addStretch(1)
         b.addLayout(r)
@@ -83,85 +97,98 @@ class PaginaPanoramica(PaginaBase):
         c = QVBoxLayout(self.contenuto)
         c.setContentsMargins(0, 0, 0, 0)
         c.setSpacing(14)
-        numeri = QHBoxLayout()
-        numeri.setSpacing(14)
-        f1, self.valore_totale, self.sotto_totale = riquadro_numero("Patrimonio netto")
-        f1.setToolTip("Saldo dei conti del Bilancio più il valore degli investimenti del Portafoglio.")
-        f2, self.valore_oggi, self.sotto_oggi = riquadro_numero("Oggi")
-        f3, self.valore_guadagno, self.sotto_guadagno = riquadro_numero("Guadagno totale")
-        f4, self.valore_periodo, self.sotto_periodo = riquadro_numero("Rendimento nel periodo")
-        for f in (f1, f2, f3, f4):
-            numeri.addWidget(f, 1)
-        c.addLayout(numeri)
-
-        riquadro, g = _riquadro()
-        testa_g = QHBoxLayout()
-        testa_g.addWidget(_etichetta("Nel tempo", "titoloRiquadro"))
-        testa_g.addStretch(1)
-        self.vista = QComboBox()
-        self.vista.addItem("Patrimonio netto: conti e investimenti", "patrimonio")
-        self.vista.addItem("Portafoglio: valore e soldi versati", "portafoglio")
-        self.vista.setCurrentIndex(max(0, self.vista.findData(self.preferenze.valore("panoramica/vista", "patrimonio"))))
-        self.vista.currentIndexChanged.connect(self._vista_cambiata)
-        testa_g.addWidget(self.vista)
-        g.addLayout(testa_g)
-        self.selettore = SelettorePeriodo(str(self.preferenze.valore("panoramica/periodo", "1A")))
-        self.selettore.periodoCambiato.connect(self._periodo_cambiato)
-        g.addWidget(self.selettore)
-        self.grafico = GraficoSemplice()
-        self.grafico.setMinimumHeight(260)
-        g.addWidget(self.grafico)
-        c.addWidget(riquadro)
-
-        riga = QHBoxLayout()
-        riga.setSpacing(14)
-        riquadro, a = _riquadro()
-        testa_a = QHBoxLayout()
-        testa_a.addWidget(_etichetta("Da guardare oggi", "titoloRiquadro"))
-        testa_a.addStretch(1)
-        self.pulsante_tutti = QPushButton("Mostra tutti")
-        self.pulsante_tutti.clicked.connect(self._alterna_tutti)
-        testa_a.addWidget(self.pulsante_tutti)
-        a.addLayout(testa_a)
-        self.lista_avvisi = QVBoxLayout()
-        self.lista_avvisi.setSpacing(8)
-        a.addLayout(self.lista_avvisi)
-        a.addStretch(1)
-        riga.addWidget(riquadro, 3)
-
-        riquadro, m = _riquadro()
-        m.addWidget(_etichetta("Migliori e peggiori", "titoloRiquadro"))
-        griglia = QGridLayout()
-        griglia.setHorizontalSpacing(16)
-        griglia.setVerticalSpacing(6)
-        self.voci_mp: dict[str, QLabel] = {}
-        for i, (chiave, titolo) in enumerate((("migliore", "Migliore dall'acquisto"),
-                                             ("peggiore", "Peggiore dall'acquisto"),
-                                             ("oggi_migliore", "Migliore di oggi"),
-                                             ("oggi_peggiore", "Peggiore di oggi"))):
-            griglia.addWidget(_etichetta(titolo, "testoSecondario"), i, 0)
-            v = _etichetta("—")
-            self.voci_mp[chiave] = v
-            griglia.addWidget(v, i, 1)
-        griglia.setColumnStretch(1, 1)
-        m.addLayout(griglia)
-        apri = QPushButton("Apri il portafoglio")
-        apri.clicked.connect(lambda: self.vaiA.emit("portafoglio"))
-        r = QHBoxLayout()
-        r.addWidget(apri)
-        r.addStretch(1)
-        m.addStretch(1)
-        m.addLayout(r)
-        riga.addWidget(riquadro, 2)
-        c.addLayout(riga)
+        c.addWidget(self._blocco_patrimonio())
+        c.addWidget(self._blocco_mese())
+        c.addWidget(self._blocco_da_fare())
         c.addWidget(_etichetta("Numeri calcolati sui prezzi salvati: premi «Aggiorna dati» per quelli di oggi. "
                                "Non è consulenza finanziaria.", "testoSecondario"))
         self.corpo.addWidget(self.contenuto)
         self.corpo.addStretch(1)
 
+    def _blocco_patrimonio(self) -> QFrame:
+        riquadro, g = _riquadro()
+        testa = QHBoxLayout()
+        sinistra = QVBoxLayout()
+        sinistra.setSpacing(2)
+        sinistra.addWidget(_etichetta("Patrimonio netto", "testoSecondario"))
+        riga = QHBoxLayout()
+        self.valore_totale = QLabel("—")
+        self.valore_totale.setObjectName("numeroGrande")
+        self.valore_totale.setToolTip("Saldo dei conti del Bilancio più il valore degli investimenti del Portafoglio.")
+        riga.addWidget(self.valore_totale)
+        self.variazione = _etichetta("", a_capo=False)
+        self.variazione.setToolTip("Differenza rispetto all'ultimo giorno del mese scorso.")
+        riga.addWidget(self.variazione, 0, Qt.AlignmentFlag.AlignBottom)
+        riga.addStretch(1)
+        sinistra.addLayout(riga)
+        self.sotto_totale = _etichetta("", "testoSecondario")
+        self.sotto_totale.setTextFormat(Qt.TextFormat.RichText)
+        self.sotto_totale.linkActivated.connect(self.vaiA.emit)
+        sinistra.addWidget(self.sotto_totale)
+        testa.addLayout(sinistra, 1)
+        periodi = QHBoxLayout()
+        periodi.setSpacing(4)
+        self._gruppo = QButtonGroup(self)
+        self.pulsanti_periodo: dict[str, QPushButton] = {}
+        for chiave, testo, spiegazione in PERIODI:
+            p = QPushButton(testo)
+            p.setCheckable(True)
+            p.setToolTip(spiegazione)
+            p.setObjectName("pulsantePeriodo")
+            p.setChecked(chiave == self.periodo)
+            p.clicked.connect(lambda _=False, k=chiave: self.scegli_periodo(k))
+            self._gruppo.addButton(p)
+            self.pulsanti_periodo[chiave] = p
+            periodi.addWidget(p)
+        testa.addLayout(periodi)
+        testa.setAlignment(periodi, Qt.AlignmentFlag.AlignTop)
+        g.addLayout(testa)
+        self.grafico = GraficoSemplice()
+        self.grafico.setFixedHeight(240)
+        g.addWidget(self.grafico)
+        return riquadro
+
+    def _blocco_mese(self) -> QFrame:
+        riquadro, m = _riquadro()
+        testa = QHBoxLayout()
+        self.titolo_mese = _etichetta("Come va questo mese?", "titoloRiquadro")
+        testa.addWidget(self.titolo_mese)
+        testa.addStretch(1)
+        apri = _collegamento("Apri il Bilancio →")
+        apri.clicked.connect(lambda: self.vaiA.emit("bilancio"))
+        testa.addWidget(apri)
+        m.addLayout(testa)
+        self.testo_mese = _etichetta("")
+        self.testo_mese.setTextFormat(Qt.TextFormat.RichText)
+        m.addWidget(self.testo_mese)
+        self.barra_mese = BarraMese()
+        m.addWidget(self.barra_mese)
+        self.resto_mese = _etichetta("", "testoSecondario")
+        m.addWidget(self.resto_mese)
+        self.riga_pac = _etichetta("")
+        self.riga_pac.setTextFormat(Qt.TextFormat.RichText)
+        self.riga_pac.linkActivated.connect(self.vaiA.emit)
+        m.addWidget(self.riga_pac)
+        return riquadro
+
+    def _blocco_da_fare(self) -> QFrame:
+        riquadro, a = _riquadro()
+        testa = QHBoxLayout()
+        testa.addWidget(_etichetta("Da fare", "titoloRiquadro"))
+        testa.addStretch(1)
+        self.pulsante_tutti = _collegamento("Mostra tutti")
+        self.pulsante_tutti.clicked.connect(self._alterna_tutti)
+        testa.addWidget(self.pulsante_tutti)
+        a.addLayout(testa)
+        self.lista_avvisi = QVBoxLayout()
+        self.lista_avvisi.setSpacing(8)
+        a.addLayout(self.lista_avvisi)
+        return riquadro
+
     def applica_tema(self, t: Tema) -> None:
         self._tema = t
         self.grafico.applica_tema(t)
+        self.barra_mese.applica_tema(t)
         self.aggiorna()
 
     # ------------------------------------------------------------------ dati
@@ -177,72 +204,86 @@ class PaginaPanoramica(PaginaBase):
             self.data.setText("")
             self.avvisi = []
             return
-        self.serie = ops.serie_valore()
-        self.patrimonio = bil.serie_patrimonio()
+        oggi = date.today()
         t = self.valutazione.totali
         self.data.setText(f"Prezzi al {t['ultimo_giorno']:%d/%m/%Y}" if t["ultimo_giorno"] else "")
-        conti_tot = float(saldi["saldo"].sum()) if ha_conti else 0.0
-        self.valore_totale.setText(euro(t["valore"] + conti_tot))
-        self.sotto_totale.setText(f"investimenti {euro(t['valore'], 0)} · conti {euro(conti_tot, 0)}" if ha_conti
-                                  else f"{t['posizioni']} titoli · aggiungi i conti nel Bilancio")
-        self.valore_oggi.setText(euro(t["oggi"], segno=True) if t["oggi"] is not None else "—")
-        colora(self.valore_oggi, t["oggi"], self._tema)
-        self.sotto_oggi.setText(pct(t["oggi_pct"], decimali=2) if t["oggi_pct"] is not None else "")
-        self.valore_guadagno.setText(euro(t["guadagno_totale"], segno=True))
-        colora(self.valore_guadagno, t["guadagno_totale"], self._tema)
-        self.sotto_guadagno.setText(f"{pct(t['guadagno_totale_pct'])} · dividendi {euro(t['dividendi'], 0)}")
-        self._limiti()
-        self.aggiorna_grafico()
+        self.patrimonio = bil.serie_patrimonio()
+        self.aggiorna_patrimonio(saldi, ha_conti, oggi)
+        self.aggiorna_mese(ha_conti, oggi)
         self.avvisi = pano.avvisi(self.valutazione, segnali=segnali)
         self.mostra_avvisi()
-        self.mostra_migliori_peggiori()
 
-    def _periodo_cambiato(self, *_):
-        self.preferenze.scrivi("panoramica/periodo", self.selettore.chiave or "")
+    def aggiorna_patrimonio(self, saldi: pd.DataFrame, ha_conti: bool, oggi: date) -> None:
+        t = self.valutazione.totali
+        conti_tot = float(saldi["saldo"].sum()) if ha_conti else 0.0
+        self.valore_totale.setText(euro(t["valore"] + conti_tot))
+        d = pano.variazione_mese(self.patrimonio, oggi)
+        if d is None:
+            self.variazione.setText("")
+        else:
+            self.variazione.setText(f"{euro(d, 0, segno=True)} questo mese")
+        colora(self.variazione, d, self._tema)
+        c = self._tema.principale
+        stile = f"color:{c}; text-decoration:none;"
+        parti = [f"<a href='portafoglio' style='{stile}'>investimenti {euro(t['valore'], 0)}</a>"
+                 if t["operazioni"] else ""]
+        parti.append(f"<a href='bilancio' style='{stile}'>conti {euro(conti_tot, 0)}</a>" if ha_conti
+                     else f"<a href='bilancio' style='{stile}'>aggiungi i conti nel Bilancio</a>")
+        self.sotto_totale.setText(" · ".join(p for p in parti if p))
         self.aggiorna_grafico()
 
-    def _vista_cambiata(self, *_):
-        self.preferenze.scrivi("panoramica/vista", self.vista.currentData())
-        self._limiti()
+    def scegli_periodo(self, chiave: str) -> None:
+        self.periodo = chiave
+        self.preferenze.scrivi("panoramica/periodo", chiave)
+        for k, b in self.pulsanti_periodo.items():
+            b.setChecked(k == chiave)
         self.aggiorna_grafico()
-
-    def _limiti(self) -> None:
-        base = self.patrimonio if self.vista.currentData() == "patrimonio" and len(self.patrimonio) else self.serie
-        if len(base):
-            self.selettore.imposta_limiti(base.index[0].date(), base.index[-1].date())
 
     def aggiorna_grafico(self) -> None:
-        s = self.serie
-        if len(s) and self.selettore.inizio is not None:
-            s = calcoli.taglia(s, self.selettore.inizio, self.selettore.fine)
         self.grafico.pulisci()
-        patrimonio = getattr(self, "patrimonio", None)
-        if self.vista.currentData() == "patrimonio" and patrimonio is not None and len(patrimonio):
-            p = patrimonio
-            if self.selettore.inizio is not None:
-                p = calcoli.taglia(p, self.selettore.inizio, self.selettore.fine)
-            if len(p):
-                t = self._tema
-                self.grafico.linee([{"nome": "Patrimonio netto", "date": p.index, "valori": p["totale"].to_numpy()},
-                                    {"nome": "Conti", "date": p.index, "valori": p["conti"].to_numpy(), "colore": t.giallo},
-                                    {"nome": "Investimenti", "date": p.index, "valori": p["investimenti"].to_numpy(),
-                                     "colore": t.verde}])
-        if len(s) < 1:
-            self.valore_periodo.setText("—")
-            self.sotto_periodo.setText("nessun investimento")
+        p = self.patrimonio
+        if p is None or len(p) == 0:
             return
-        if self.vista.currentData() != "patrimonio" or patrimonio is None or len(patrimonio) == 0:
-            self.grafico.linee([{"nome": "Valore", "date": s.index, "valori": s["valore"].to_numpy()},
-                                {"nome": "Soldi versati (netti)", "date": s.index, "valori": s["versato"].to_numpy()}])
-        if len(s) >= 2 and s["indice"].iloc[0] > 0:
-            r = float(s["indice"].iloc[-1] / s["indice"].iloc[0] - 1)
-            self.valore_periodo.setText(pct(r))
-            colora(self.valore_periodo, r, self._tema)
-            self.sotto_periodo.setText(f"dal {s.index[0]:%d/%m/%Y} al {s.index[-1]:%d/%m/%Y}")
-        else:
-            self.valore_periodo.setText("—")
-            self.sotto_periodo.setText("periodo troppo breve")
+        inizio, fine = calcoli.intervallo(self.periodo, p.index[0].date(), p.index[-1].date())
+        p = calcoli.taglia(p, max(inizio, p.index[0].date()), fine)
+        if len(p):
+            self.grafico.linee([{"nome": "Patrimonio netto", "date": p.index, "valori": p["totale"].to_numpy()}])
 
+    def aggiorna_mese(self, ha_conti: bool, oggi: date) -> None:
+        nome = MESI[oggi.month - 1]
+        self.titolo_mese.setText(f"Come va {nome}?")
+        r = bil.riepilogo(oggi.year, oggi.month)
+        self.riepilogo = r
+        con_movimenti = ha_conti and (r.entrate > 0 or r.uscite > 0)
+        self.barra_mese.setVisible(con_movimenti)
+        self.resto_mese.setVisible(con_movimenti)
+        if not ha_conti:
+            self.testo_mese.setText("Aggiungi i tuoi conti nel Bilancio per vedere qui quanto spendi e quanto ti resta.")
+        elif not con_movimenti:
+            self.testo_mese.setText(f"Nessuna spesa né entrata registrata a {nome}.")
+        else:
+            self.barra_mese.imposta(r.entrate, r.uscite)
+            if r.entrate > 0:
+                self.testo_mese.setText(f"Spesi <b>{euro(r.uscite, 0)}</b> su {euro(r.entrate, 0)} entrati")
+            else:
+                self.testo_mese.setText(f"Spesi <b>{euro(r.uscite, 0)}</b>, nessuna entrata ancora")
+            if r.risparmio >= 0:
+                self.resto_mese.setText(f"Restano {euro(r.risparmio, 0)}")
+            else:
+                self.resto_mese.setText(f"Hai speso {euro(-r.risparmio, 0)} più di quanto è entrato")
+        self.pac = pano.stato_pac(self.valutazione, ops.elenco(), oggi)
+        self.riga_pac.setVisible(self.pac is not None)
+        if self.pac is not None:
+            t = self._tema
+            if self.pac["in_regola"]:
+                self.riga_pac.setText(f"Piano di accumulo <span style='color:{t.verde}'>●</span> in regola: "
+                                      f"acquisto di {nome} fatto")
+            else:
+                mancano = ", ".join(self.pac["mancanti"])
+                self.riga_pac.setText(f"Piano di accumulo <span style='color:{t.giallo}'>●</span> da fare: "
+                                      f"manca l'acquisto di {nome} per {mancano}")
+
+    # ---------------------------------------------------------------- avvisi
     def _alterna_tutti(self) -> None:
         self._tutti = not self._tutti
         self.mostra_avvisi()
@@ -254,8 +295,8 @@ class PaginaPanoramica(PaginaBase):
                 w.deleteLater()
         mostrati = self.avvisi if self._tutti else self.avvisi[:pano.MASSIMO_AVVISI]
         if not self.avvisi:
-            self.lista_avvisi.addWidget(_etichetta("Niente di particolare oggi: nessuno stop vicino né segnali "
-                                                   "nuovi sui tuoi titoli.", "testoSecondario"))
+            self.lista_avvisi.addWidget(_etichetta("Tutto a posto: nessuno stop vicino, nessun segnale nuovo, "
+                                                   "nessun rinnovo in arrivo.", "testoSecondario"))
         for a in mostrati:
             f = QFrame()
             f.setObjectName(OGGETTI_AVVISO[a["livello"]])
@@ -271,20 +312,6 @@ class PaginaPanoramica(PaginaBase):
         altri = len(self.avvisi) - pano.MASSIMO_AVVISI
         self.pulsante_tutti.setVisible(altri > 0)
         self.pulsante_tutti.setText("Mostra meno" if self._tutti else f"Mostra tutti ({len(self.avvisi)})")
-
-    def mostra_migliori_peggiori(self) -> None:
-        mp = pano.migliori_peggiori(self.valutazione)
-        t = self._tema
-        for chiave, etichetta in self.voci_mp.items():
-            r = mp[chiave]
-            if r is None:
-                etichetta.setText("—")
-                etichetta.setStyleSheet("")
-                continue
-            valore = r["oggi_pct"] if chiave.startswith("oggi") else r["guadagno_pct"]
-            nome = r["nome"] or r["ticker"]
-            etichetta.setText(f"{nome}  {pct(valore)}")
-            etichetta.setStyleSheet(f"color: {t.verde if valore > 0 else t.rosso if valore < 0 else t.testo};")
 
 
 __all__ = ["PaginaPanoramica"]
