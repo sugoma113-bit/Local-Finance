@@ -2,7 +2,7 @@ name: Prove e Setup.exe
 
 on:
   push:
-    branches: [main, "rilascio/**"]
+    branches: [main, "rilascio/**", "pubblica/**"]
   pull_request:
   workflow_dispatch:
 
@@ -135,3 +135,35 @@ jobs:
             Versione di prova. Scarica il file `LocalFinance-Setup-...exe` qui sotto e avvialo.
             Windows può mostrare «Windows ha protetto il PC»: clicca **Ulteriori informazioni** e poi **Esegui comunque** (il programma non è firmato digitalmente).
           files: installer/Output/*.exe
+      - name: Versione da pubblicare
+        # Un ramo «pubblica/v<versione>» pubblica la versione definitiva nel repository pubblico dei rilasci,
+        # da cui l'app scarica gli aggiornamenti. La versione del ramo deve coincidere con quella dell'app.
+        if: startsWith(github.ref, 'refs/heads/pubblica/')
+        id: pubblica
+        shell: pwsh
+        env:
+          RILASCI_TOKEN: ${{ secrets.RILASCI_TOKEN }}
+        run: |
+          $nome = "${{ github.ref_name }}".Substring("pubblica/".Length)
+          $versione = $nome.TrimStart("v")
+          if ($versione -ne "${{ steps.versione.outputs.valore }}") { throw "Il ramo dice $versione ma l'app è ${{ steps.versione.outputs.valore }}" }
+          if (-not $env:RILASCI_TOKEN) { throw "Manca il segreto RILASCI_TOKEN (vedi README)" }
+          $setup = Get-ChildItem installer\Output\LocalFinance-Setup-*.exe | Select-Object -First 1
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$($setup.FullName).sha256", "$hash  $($setup.Name)`n")
+          python strumenti/note_versione.py $versione installer\Output\note.md
+          "nome=v$versione" >> $env:GITHUB_OUTPUT
+      - name: Pubblicazione nel repository pubblico dei rilasci
+        if: startsWith(github.ref, 'refs/heads/pubblica/')
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: sugoma113-bit/Local-Finance-rilasci
+          token: ${{ secrets.RILASCI_TOKEN }}
+          tag_name: ${{ steps.pubblica.outputs.nome }}
+          name: Local Finance ${{ steps.pubblica.outputs.nome }}
+          body_path: installer/Output/note.md
+          prerelease: false
+          make_latest: "true"
+          files: |
+            installer/Output/LocalFinance-Setup-*.exe
+            installer/Output/LocalFinance-Setup-*.exe.sha256

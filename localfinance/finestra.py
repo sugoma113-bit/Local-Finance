@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QColor, QFont, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -38,7 +39,9 @@ from .menu import LARGHEZZA_STRISCIA, BarraLaterale
 from .preferenze import Preferenze
 from .risorse import file_icona_colorata, icona, icona_app
 from .servizi import copie as srv_copie
-from .sezioni import SEZIONI, PaginaAiuto, PaginaSegnaposto, sezione
+from .pagina_aiuto import PaginaAiuto
+from .servizi import aggiornamenti as srv_agg
+from .sezioni import SEZIONI, PaginaSegnaposto, sezione
 from .temi import CHIAVE_PERSONALIZZATO, SCALE_TESTO, Tema, con_daltonici, foglio_di_stile, tema, tema_personalizzato
 
 log = logging.getLogger(__name__)
@@ -83,6 +86,15 @@ class BarraSuperiore(QFrame):
         self.titolo = QLabel()
         self.titolo.setObjectName("titoloSezione")
         lay.addWidget(self.titolo)
+        self.aiuto = QToolButton()
+        self.aiuto.setObjectName("pulsanteAiuto")
+        self.aiuto.setAutoRaise(True)
+        self.aiuto.setFixedSize(30, 30)
+        self.aiuto.setIconSize(QSize(18, 18))
+        self.aiuto.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.aiuto.setToolTip("Aiuto di questa sezione (F1)")
+        self.aiuto.setAccessibleName("Aiuto di questa sezione")
+        lay.addWidget(self.aiuto)
         lay.addStretch(1)
         self.icona_stato = QLabel()
         self.stato = QLabel("Verifico la connessione…")
@@ -138,12 +150,14 @@ class BarraSuperiore(QFrame):
     def applica_tema(self, t: Tema) -> None:
         self._tema = t
         self.aggiorna.setIcon(icona("refresh", t.su_principale, lato=16))
+        self.aiuto.setIcon(icona("help", t.testo_secondario, lato=18))
         self._ridisegna_icona()
 
 
 class FinestraPrincipale(QMainWindow):
     def __init__(self, preferenze: Preferenze | None = None, controllo_connessione: bool = True,
-                 dialoghi: Dialoghi | None = None, copie_automatiche: bool = True):
+                 dialoghi: Dialoghi | None = None, copie_automatiche: bool = True,
+                 controllo_aggiornamenti: bool = True):
         super().__init__()
         self.preferenze = preferenze or Preferenze()
         self.dialoghi = dialoghi or Dialoghi(self.preferenze)
@@ -190,6 +204,9 @@ class FinestraPrincipale(QMainWindow):
                 self.pagina_impostazioni = p
             elif s.chiave == "aiuto":
                 p = PaginaAiuto()
+                p.riapriPrimoAvvio.connect(self.riapri_primo_avvio)
+                p.controllaAggiornamenti.connect(lambda: self.controlla_aggiornamenti(manuale=True))
+                self.pagina_aiuto = p
             elif s.chiave == "dati":
                 p = PaginaDati(self.dialoghi)
                 self.pagina_dati = p
@@ -225,6 +242,8 @@ class FinestraPrincipale(QMainWindow):
         self.pagina_impostazioni.segnaliCambiati.connect(self.pagina_analisi.segnali_cambiati)
         self.pagina_impostazioni.fontiCambiate.connect(self.pagina_dati.aggiorna_vista)
         self.pagina_impostazioni.archivioCambiato.connect(self.ricarica_pagine)
+        self.pagina_impostazioni.controllaAggiornamenti.connect(lambda: self.controlla_aggiornamenti(manuale=True))
+        self.pagina_impostazioni.riapriPrimoAvvio.connect(self.riapri_primo_avvio)
         self.pagina_impostazioni.segnaliCambiati.connect(self.pagina_panoramica.aggiorna)
         po, pa = self.pagina_portafoglio, self.pagina_panoramica
         po.avviso.connect(self.avviso.mostra)
@@ -262,6 +281,12 @@ class FinestraPrincipale(QMainWindow):
         bl.larghezzaConfermata.connect(self._larghezza_confermata)
         bl.espansioneCambiata.connect(lambda _: self.avviso.raise_())
         self.barra.aggiorna.clicked.connect(self.aggiorna_dati)
+        self.barra.aiuto.clicked.connect(self.aiuto_sezione)
+        QShortcut(QKeySequence(Qt.Key.Key_F1), self, activated=self.aiuto_sezione)
+        QShortcut(QKeySequence(Qt.Key.Key_F5), self, activated=self.aggiorna_dati)
+        for i, s_ in enumerate(SEZIONI[:9]):
+            QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self, activated=lambda c=s_.chiave: self.vai_a(c))
+        self._controllo: Lavoro | None = None
         self.barra.mostra_ultimo_aggiornamento(aggiornamento.ultimo_aggiornamento())
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._esc)
         QApplication.instance().installEventFilter(self)
@@ -279,6 +304,8 @@ class FinestraPrincipale(QMainWindow):
         self.connessione.stato.connect(self.barra.imposta_online)
         if controllo_connessione:
             self.connessione.avvia()
+        if controllo_aggiornamenti:
+            QTimer.singleShot(8000, self._controllo_automatico)
 
     # ---------------------------------------------------------------- sezioni
     @property
@@ -521,12 +548,131 @@ class FinestraPrincipale(QMainWindow):
         except Exception:
             log.exception("Copia automatica non riuscita")
 
+    # ------------------------------------------------------------------ aiuto
+    def aiuto_sezione(self) -> None:
+        """F1 o «?»: guida della sezione in cui ci si trova."""
+        chiave = self.sezione_corrente
+        if chiave != "aiuto":
+            self.pagina_aiuto.apri_guida(chiave)
+        self.vai_a("aiuto")
+
+    # ------------------------------------------------------------ primo avvio
+    def avvia_partenza(self, partenza: str) -> None:
+        """Esegue la scelta «Come vuoi iniziare?» del primo avvio guidato."""
+        if partenza == "demo":
+            self.pagina_portafoglio.crea_demo()
+            self.vai_a("panoramica")
+        elif partenza == "estratto":
+            from finanza import bilancio
+            self.vai_a("bilancio")
+            if len(bilancio.conti()) == 0:
+                self.avviso.mostra("Scegli qui i tuoi conti e premi «Crea i conti»: poi «Importa estratto».", 8000)
+            else:
+                self.pagina_bilancio.importa_estratto()
+        elif partenza == "v2":
+            self.vai_a("impostazioni")
+            self.pagina_impostazioni.importa_versione2()
+        else:
+            self.vai_a("panoramica")
+
+    def riapri_primo_avvio(self, esegui=None) -> None:
+        from .primo_avvio import PrimoAvvio
+
+        p = self.preferenze
+        d = PrimoAvvio(self, cartella=p.cartella_dati, tema_attuale=p.tema, riaperto=True,
+                       aggiornamenti=p.controlla_aggiornamenti or not p.aggiornamenti_scelti)
+        (esegui or (lambda x: x.exec()))(d)
+        scelte = d.scelte
+        if d.tema_cambiato:
+            self.imposta_tema(scelte.tema)
+        else:
+            self.applica_aspetto()  # toglie l'eventuale anteprima
+        p.controlla_aggiornamenti = scelte.aggiornamenti
+        p.salva()
+        self.pagina_impostazioni.aggiorna_tutto()
+        self.avvia_partenza(scelte.partenza)
+
+    def mostra_novita_se_serve(self, esegui=None) -> bool:
+        """Dopo un aggiornamento mostra le novità (una volta per versione)."""
+        from .aggiornamenti_ui import DialogoNovita
+
+        p = self.preferenze
+        vista = p.ultima_versione_vista
+        p.ultima_versione_vista = __version__
+        p.salva()
+        if not vista or not srv_agg.piu_recente(__version__, vista):
+            return False
+        d = DialogoNovita(vista, chiedi_aggiornamenti=not p.aggiornamenti_scelti, parent=self)
+        (esegui or (lambda x: x.exec()))(d)
+        if not p.aggiornamenti_scelti:
+            p.controlla_aggiornamenti = d.casella_aggiornamenti.isChecked()
+            p.salva()
+            self.pagina_impostazioni.aggiorna_tutto()
+        return True
+
+    # -------------------------------------------------------- aggiornamenti
+    def _controllo_automatico(self) -> None:
+        p = self.preferenze
+        if p.controlla_aggiornamenti and srv_agg.e_ora_di_controllare(p.ultimo_controllo_aggiornamenti):
+            self.controlla_aggiornamenti(manuale=False)
+
+    def controlla_aggiornamenti(self, manuale: bool = False) -> Lavoro | None:
+        if self._controllo is not None:
+            return self._controllo
+        lavoro = Lavoro(srv_agg.controlla, parent=self)
+        # metodi della finestra (non lambda): così le risposte arrivano nel thread dell'interfaccia
+        self._controllo_manuale = manuale
+        lavoro.finito.connect(self._fine_controllo)
+        lavoro.errore.connect(self._fine_controllo_errore)
+        lavoro.finished.connect(self._controllo_terminato)
+        self._controllo = lavoro
+        if manuale:
+            self.avviso.mostra("Controllo se c'è una nuova versione…")
+        lavoro.start()
+        return lavoro
+
+    def _fine_controllo(self, rilascio) -> None:
+        self._esito_controllo(rilascio, self._controllo_manuale)
+
+    def _fine_controllo_errore(self, messaggio: str) -> None:
+        self._errore_controllo(messaggio, self._controllo_manuale)
+
+    def _controllo_terminato(self) -> None:
+        self._controllo = None
+
+    def _esito_controllo(self, rilascio, manuale: bool, esegui=None) -> None:
+        p = self.preferenze
+        p.ultimo_controllo_aggiornamenti = datetime.now()
+        p.salva()
+        self.pagina_impostazioni.aggiorna_tutto()
+        if rilascio is None:
+            if manuale:
+                self.avviso.mostra(f"Hai già l'ultima versione ({__version__}).")
+            return
+        if not manuale and rilascio.versione == p.versione_saltata:
+            log.info("Versione %s disponibile ma saltata dall'utente", rilascio.versione)
+            return
+        from .aggiornamenti_ui import DialogoAggiornamento
+
+        d = DialogoAggiornamento(rilascio, p, self)
+        (esegui or (lambda x: x.exec()))(d)
+        if d.esito == "installato":
+            self.close()
+            QApplication.instance().quit()
+
+    def _errore_controllo(self, messaggio: str, manuale: bool) -> None:
+        log.info("Controllo aggiornamenti non riuscito: %s", messaggio)
+        if manuale:
+            self.dialoghi.errore(self, "Controllo non riuscito", messaggio)
+
     # ----------------------------------------------------------------- eventi
     def resizeEvent(self, evento) -> None:
         super().resizeEvent(evento)
         self.avviso.riposiziona()
 
     def closeEvent(self, evento: QCloseEvent) -> None:
+        if self._controllo is not None:
+            self._controllo.wait(16000)
         if self._aggiornamento is not None:
             self._aggiornamento.annulla()
             self._aggiornamento.wait(30000)

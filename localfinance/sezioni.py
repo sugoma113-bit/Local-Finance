@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import NOME_APP, __version__
 from .risorse import pixmap_icona
 from .temi import Tema
 
@@ -49,7 +48,7 @@ SEZIONI: tuple[Sezione, ...] = (
     Sezione("impostazioni", "Impostazioni", "settings",
             "Aspetto, menu, cartella dei dati, chiavi delle fonti, esportazione e copia di sicurezza.", 2, in_fondo=True),
     Sezione("aiuto", "Aiuto", "help",
-            "Glossario con ricerca e spiegazioni dei termini tecnici.", 8, in_fondo=True),
+            "Guida di ogni sezione, glossario con ricerca, scorciatoie e novità di ogni versione.", 10, in_fondo=True),
 )
 PER_CHIAVE = {s.chiave: s for s in SEZIONI}
 
@@ -124,40 +123,3 @@ class PaginaSegnaposto(PaginaBase):
 
     def applica_tema(self, tema: Tema) -> None:
         self._icona.setPixmap(pixmap_icona(self.sezione.icona, tema.principale, 40, self.devicePixelRatioF()))
-
-
-class PaginaAiuto(PaginaBase):
-    """Versione e crediti; il glossario arriva con la tappa 8."""
-
-    def __init__(self):
-        super().__init__()
-        self.corpo.addWidget(_etichetta("Aiuto", "titoloPagina"))
-        f, lay = _riquadro()
-        lay.addWidget(_etichetta(f"{NOME_APP} · versione {__version__}", "titoloRiquadro"))
-        lay.addWidget(_etichetta(
-            "Programma personale di analisi finanziaria che funziona sul tuo computer. "
-            "Non dà certezze e non è consulenza finanziaria.", "testoSecondario"))
-        self.corpo.addWidget(f)
-
-        f, lay = _riquadro()
-        lay.addWidget(_etichetta("Glossario", "titoloRiquadro"))
-        lay.addWidget(_etichetta("Il glossario con ricerca e i «?» accanto ai termini tecnici arrivano con la tappa 8.",
-                                 "testoSecondario"))
-        self.corpo.addWidget(f)
-
-        f, lay = _riquadro()
-        lay.addWidget(_etichetta("Crediti e licenze", "titoloRiquadro"))
-        crediti = QLabel(
-            "Icone: Tabler Icons, licenza MIT (tabler.io/icons)<br>"
-            "Interfaccia: Qt for Python (PySide6), licenza LGPL v3<br>"
-            "Installatore: Inno Setup (jrsoftware.org)<br>"
-            "Excel: openpyxl (licenza MIT) · Cassaforte delle chiavi: keyring (licenza MIT) · "
-            "Copie con password: pyzipper (licenza MIT) · Grafici: pyqtgraph (licenza MIT)<br>"
-            "Dati: BCE, FRED, SEC EDGAR, Tiingo, Stooq, Alpha Vantage, EODHD, OpenFIGI (ciascuno secondo le "
-            "proprie condizioni d'uso, per uso personale)")
-        crediti.setObjectName("testoSecondario")
-        crediti.setTextFormat(Qt.TextFormat.RichText)
-        crediti.setWordWrap(True)
-        lay.addWidget(crediti)
-        self.corpo.addWidget(f)
-        self.corpo.addStretch(1)

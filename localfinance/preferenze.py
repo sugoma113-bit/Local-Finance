@@ -151,6 +151,56 @@ class Preferenze:
     def ultima_copia_automatica(self, v: datetime | None) -> None:
         self._s.setValue("copie/ultima", v.isoformat(timespec="seconds") if v else "")
 
+    # primo avvio e aggiornamenti
+    @property
+    def primo_avvio_fatto(self) -> bool:
+        return self._bool("avvio/fatto", False)
+
+    @primo_avvio_fatto.setter
+    def primo_avvio_fatto(self, v: bool) -> None:
+        self._s.setValue("avvio/fatto", "true" if v else "false")
+
+    @property
+    def ultima_versione_vista(self) -> str:
+        return str(self._s.value("avvio/versione", "") or "")
+
+    @ultima_versione_vista.setter
+    def ultima_versione_vista(self, v: str) -> None:
+        self._s.setValue("avvio/versione", str(v or ""))
+
+    @property
+    def controlla_aggiornamenti(self) -> bool:
+        return self._bool("aggiornamenti/controlla", False)
+
+    @controlla_aggiornamenti.setter
+    def controlla_aggiornamenti(self, v: bool) -> None:
+        self._s.setValue("aggiornamenti/controlla", "true" if v else "false")
+
+    @property
+    def aggiornamenti_scelti(self) -> bool:
+        """True se l'utente ha già deciso (sì o no) sul controllo automatico."""
+        return self._s.value("aggiornamenti/controlla") not in (None, "")
+
+    @property
+    def ultimo_controllo_aggiornamenti(self) -> datetime | None:
+        v = self._s.value("aggiornamenti/ultimo")
+        try:
+            return datetime.fromisoformat(str(v)) if v else None
+        except ValueError:
+            return None
+
+    @ultimo_controllo_aggiornamenti.setter
+    def ultimo_controllo_aggiornamenti(self, v: datetime | None) -> None:
+        self._s.setValue("aggiornamenti/ultimo", v.isoformat(timespec="seconds") if v else "")
+
+    @property
+    def versione_saltata(self) -> str:
+        return str(self._s.value("aggiornamenti/saltata", "") or "")
+
+    @versione_saltata.setter
+    def versione_saltata(self, v: str) -> None:
+        self._s.setValue("aggiornamenti/saltata", str(v or ""))
+
     # valori liberi (per esempio le scelte della sezione Analisi)
     def valore(self, chiave: str, predefinito=None):
         v = self._s.value(chiave)

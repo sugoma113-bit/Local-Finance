@@ -49,6 +49,17 @@ TERMINI = {
     "Tasso BCE sui depositi": "Tasso di riferimento della Banca centrale europea. Quando sale, il denaro costa di più e le obbligazioni esistenti perdono valore; quando scende accade il contrario.",
     "Curva dei rendimenti": "Confronto tra i rendimenti dei titoli di Stato a breve e a lungo termine. Se il breve rende più del lungo si dice «invertita», segnale storicamente associato a rallentamenti.",
     "Spread": "Differenza di rendimento tra due titoli, per esempio tra BTP italiani e titoli più sicuri: misura il rischio percepito.",
+    "Rendimento ponderato per il tempo": "Rendimento che non dipende da quando e quanto hai versato: misura solo come sono andati gli investimenti. È quello giusto per confrontarsi con un indice.",
+    "Dividendo": "Parte degli utili che una società distribuisce agli azionisti, di solito in denaro. Negli ETF «ad accumulazione» viene reinvestito invece di essere pagato.",
+    "Candela": "Disegno di una giornata di prezzi: il corpo va dall'apertura alla chiusura, le linee sottili arrivano al massimo e al minimo. Verde se la chiusura è sopra l'apertura.",
+    "Heikin-Ashi": "Candele «mediate» con il giorno precedente: smussano le oscillazioni e rendono più leggibile la tendenza, ma non mostrano i prezzi reali.",
+    "€STR": "Tasso a cui le banche dell'area euro si prestano denaro per un giorno, pubblicato dalla BCE. L'app lo usa come tasso privo di rischio.",
+    "Cambio BCE": "Il cambio di riferimento pubblicato ogni giorno lavorativo dalla Banca centrale europea, usato per convertire in euro i valori in altre valute.",
+    "Patrimonio netto": "Tutto quello che hai (conti più investimenti) meno i debiti. Nella Panoramica è la somma dei conti del Bilancio e del portafoglio.",
+    "Estratto conto": "Il documento della banca con tutti i movimenti di un periodo e i saldi. L'app lo importa e controlla che i saldi tornino.",
+    "Trasferimento tra conti": "Spostamento di denaro tra due conti tuoi: non è né un'entrata né una spesa, quindi non entra nel bilancio del mese.",
+    "Budget": "Limite di spesa mensile che fissi per una categoria. Nel Bilancio vedi quanto ne hai già usato.",
+    "Abbonamento": "Pagamento che si ripete a scadenza fissa (mensile, annuale). L'app li riconosce dagli estratti e ricorda rinnovi e fine delle prove gratuite.",
     "Plusvalenza": "Guadagno realizzato vendendo a un prezzo più alto di quello d'acquisto. In Italia è di norma tassata al 26% (12,5% per i titoli di Stato): verifica sempre le regole in vigore per il tuo caso.",
 }
 

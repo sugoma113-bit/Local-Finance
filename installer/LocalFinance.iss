@@ -47,6 +47,15 @@ Name: "{autodesktop}\Local Finance"; Filename: "{app}\LocalFinance.exe"; Tasks: 
 
 [Run]
 Filename: "{app}\LocalFinance.exe"; Description: "Avvia Local Finance"; Flags: nowait postinstall skipifsilent
+; aggiornamento lanciato dall'app (Setup /SILENT /RIAVVIA=1): alla fine riapre Local Finance
+Filename: "{app}\LocalFinance.exe"; Flags: nowait; Check: RiavviaDopoAggiornamento
 
 ; I dati dell'utente (archivio, preferenze, copie) NON stanno nella cartella del programma:
 ; la disinstallazione toglie solo il programma e non tocca i tuoi dati.
+
+[Code]
+function RiavviaDopoAggiornamento: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RIAVVIA|0}') = '1');
+end;
+

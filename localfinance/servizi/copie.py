@@ -29,7 +29,7 @@ FILE_PREFERENZE = "preferenze.ini"
 FILE_SCHEDA = "contenuto.json"
 CARTELLA_COPIE = "copie-automatiche"
 # Sezioni delle preferenze che restano legate a questo computer e non si ripristinano.
-SEZIONI_LOCALI = ("dati", "finestra", "esportazioni", "copie")
+SEZIONI_LOCALI = ("dati", "finestra", "esportazioni", "copie", "avvio", "aggiornamenti")
 
 _CONTEGGI = {
     "posizioni": "SELECT COUNT(*) FROM posizioni",

@@ -1,0 +1,157 @@
+"""Testi dell'Aiuto: guida per ogni sezione, scorciatoie e novità di ogni versione.
+
+Tutto è scritto qui dentro, così l'Aiuto funziona anche senza internet.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+
+# ------------------------------------------------------------------ guida
+# Per ogni sezione: una frase che dice a cosa serve, poi i passi o i punti da sapere.
+GUIDA: dict[str, tuple[str, list[str]]] = {
+    "panoramica": (
+        "La pagina da aprire ogni giorno: in tre blocchi dice quanto hai, come va il mese e cosa c'è da fare.",
+        [
+            "«Quanto ho?» somma portafoglio e conti del Bilancio (patrimonio netto) e mostra il rendimento del "
+            "periodo scelto.",
+            "«Come va il mese?» confronta entrate, uscite e budget del mese in corso.",
+            "«Da fare» raccoglie al massimo tre avvisi: stop raggiunti o vicini, estratti da importare, "
+            "spese grandi da controllare.",
+            "I collegamenti nei blocchi portano alla sezione con i dettagli.",
+        ],
+    ),
+    "analisi": (
+        "Studia uno strumento: quattro numeri chiave con una frase di lettura, il grafico e, se vuoi, i dettagli.",
+        [
+            "Cerca tra gli strumenti salvati; se non c'è, premi Invio e l'app lo cerca nelle fonti per aggiungerlo.",
+            "Scegli il periodo con i pulsanti sopra il grafico o con «Periodo libero»; i periodi si possono salvare.",
+            "«Mostra dettagli» apre rischio, segnali, fondamentali e confronto con altri strumenti.",
+            "«Crea grafico» incrocia i dati che vuoi (prezzo, medie, volumi, rendimenti) e salva il grafico.",
+            "I segnali dicono cosa è successo in passato dopo casi simili: non sono previsioni.",
+        ],
+    ),
+    "portafoglio": (
+        "Le tue operazioni e posizioni: prezzo medio, guadagni, dividendi, andamento e stato dello stop.",
+        [
+            "Aggiungi acquisti, vendite e dividendi a mano o importali da un file CSV o Excel (c'è un modello).",
+            "Il rendimento è «ponderato per il tempo»: i versamenti non lo gonfiano.",
+            "Lo stop può essere fisso sul prezzo di carico o «che sale col massimo».",
+            "Gli avvisi personalizzati (prezzo, stop, segnali) arrivano come notifiche di Windows.",
+            "I dati dimostrativi DEMO servono a provare l'app e si cancellano con un clic.",
+        ],
+    ),
+    "bilancio": (
+        "Il denaro di tutti i giorni: conti, entrate e uscite, abbonamenti, budget e Piano del mese.",
+        [
+            "Importa l'estratto conto (Trade Republic, Revolut, PayPal, Poste): prima vedi un'anteprima e "
+            "controlli i saldi, poi confermi.",
+            "Le categorie si imparano: correggi un movimento e l'app propone la stessa regola per i simili.",
+            "I trasferimenti tra conti tuoi e i pagamenti PayPal abbinati non vengono contati due volte.",
+            "«Da controllare» raccoglie i movimenti dubbi; i doppioni vengono riconosciuti e saltati.",
+            "Il Piano del mese dice quanto puoi spendere senza intaccare il piano di accumulo.",
+        ],
+    ),
+    "pianifica": (
+        "Prove sul futuro e sul passato, per decidere con i numeri davanti.",
+        [
+            "«Futuro» simula migliaia di scenari dai dati storici: guarda il ventaglio, non un numero solo.",
+            "«Piano di accumulo» calcola il piano e confronta investire tutto subito o a rate.",
+            "«Quante azioni» parte da quanto sei disposto a perdere se scatta lo stop.",
+            "«Prova dello stop» verifica uno stop-loss sullo storico di uno strumento.",
+        ],
+    ),
+    "mercati": (
+        "Il quadro generale: tassi, inflazione, rendimenti e cambi, ciascuno con una frase di lettura.",
+        [
+            "I dati arrivano da fonti ufficiali (BCE, FRED) e si aggiornano con «Aggiorna dati».",
+            "Senza connessione vedi gli ultimi valori scaricati.",
+        ],
+    ),
+    "dati": (
+        "Gli strumenti salvati, da dove arrivano i loro prezzi e se le fonti funzionano.",
+        [
+            "Aggiungi uno strumento per ticker o ISIN; l'app sceglie la fonte migliore e tiene delle riserve.",
+            "Puoi importare prezzi da un file dell'emittente.",
+            "«Verifica tra fonti» confronta gli ultimi prezzi di fonti diverse.",
+        ],
+    ),
+    "impostazioni": (
+        "Aspetto, cartelle, copie di sicurezza, chiavi delle fonti, segnali, notifiche e aggiornamenti.",
+        [
+            "Le chiavi delle fonti stanno nella cassaforte di Windows, non nei file dell'app.",
+            "Le copie di sicurezza possono avere una password; ogni settimana l'app ne fa una automatica.",
+            "Da qui puoi riaprire il primo avvio guidato e controllare gli aggiornamenti.",
+        ],
+    ),
+    "aiuto": (
+        "Questa pagina: guida, glossario, scorciatoie e novità, tutto disponibile anche senza internet.",
+        ["Premi F1 in qualsiasi sezione per aprire qui la sua guida."],
+    ),
+}
+
+SCORCIATOIE: list[tuple[str, str]] = [
+    ("F1", "Apre l'Aiuto della sezione in cui ti trovi"),
+    ("F5", "Aggiorna i dati (di nuovo per annullare)"),
+    ("Ctrl+1 … Ctrl+9", "Va alla sezione corrispondente del menu, nell'ordine"),
+    ("Tab sulla barra delle icone", "Allarga il menu mostrando i nomi"),
+    ("Esc", "Richiude il menu allargato"),
+]
+
+# ------------------------------------------------------------------ novità
+# Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
+NOVITA: list[tuple[str, list[str]]] = [
+    ("0.10.0", [
+        "Primo avvio guidato: cartella dei dati, tema, come iniziare e aggiornamenti, in cinque passi.",
+        "Aiuto completo: guida per ogni sezione (anche con F1), glossario con ricerca, scorciatoie, novità.",
+        "Aggiornamenti automatici facoltativi, con verifica del file e copia di sicurezza prima di installare.",
+        "Nuove scorciatoie: F1, F5 e Ctrl+1 … Ctrl+9.",
+    ]),
+    ("0.9.0", [
+        "Importazione degli estratti conto con anteprima e controllo dei saldi.",
+        "Categorie imparate, «Da controllare», doppioni, trasferimenti tra conti e abbinamento PayPal.",
+        "Pagamenti ricorrenti, promemoria e Piano del mese con semaforo del piano di accumulo.",
+    ]),
+    ("0.8.0", [
+        "Bilancio: conti, movimenti con categorie ed etichette, abbonamenti, budget e grafico dei flussi.",
+        "Patrimonio netto nella Panoramica.",
+    ]),
+    ("0.7.0", [
+        "Pianifica: scenari futuri, piano di accumulo, quante azioni comprare, prova dello stop.",
+        "Mercati con frasi di lettura e avvisi personalizzati con notifica di Windows.",
+    ]),
+    ("0.6.0", [
+        "Portafoglio e Panoramica: operazioni, prezzo medio, guadagni, dividendi, rendimento e stop.",
+    ]),
+    ("0.5.0", ["Segnali tecnici e di candela con quello che è successo dopo nella storia."]),
+    ("0.4.0", ["Analisi: numeri chiave, grafici, periodi e «Crea grafico»."]),
+    ("0.3.0", ["Fonti dati ufficiali con riserve, verifica tra fonti e ricerca per ISIN."]),
+    ("0.2.0", ["Impostazioni: cartella dei dati, esportazioni, copie di sicurezza, cassaforte, temi."]),
+    ("0.1.0", ["Prima versione: finestra, menu a icone e temi scuri."]),
+]
+
+
+def _semplice(testo: str) -> str:
+    t = unicodedata.normalize("NFKD", str(testo or "")).encode("ascii", "ignore").decode().lower()
+    return " ".join(t.split())
+
+
+def cerca_guida(testo: str) -> list[str]:
+    """Chiavi delle sezioni la cui guida contiene tutte le parole cercate."""
+    parole = _semplice(testo).split()
+    if not parole:
+        return list(GUIDA)
+    trovate = []
+    for chiave, (frase, punti) in GUIDA.items():
+        tutto = _semplice(" ".join([chiave, frase, *punti]))
+        if all(p in tutto for p in parole):
+            trovate.append(chiave)
+    return trovate
+
+
+def novita_dopo(versione_vista: str, attuale: str) -> list[tuple[str, list[str]]]:
+    """Le novità delle versioni successive a quella vista l'ultima volta, fino all'attuale."""
+    from .servizi.aggiornamenti import numeri_versione
+
+    da, a = numeri_versione(versione_vista), numeri_versione(attuale)
+    return [(v, punti) for v, punti in NOVITA if da < numeri_versione(v) <= a]

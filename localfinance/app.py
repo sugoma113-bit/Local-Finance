@@ -81,7 +81,7 @@ def scegli_cartella_dati(preferenze: Preferenze) -> Path | None:
 
     salvata = preferenze.cartella_dati
     if salvata is None:
-        # in attesa del primo avvio guidato (tappa 10): cartella predefinita
+        # di riserva (il primo avvio guidato la sceglie prima): cartella predefinita
         c = srv_cartella.cartella_predefinita()
         preferenze.cartella_dati = c
         preferenze.salva()
@@ -113,6 +113,38 @@ def scegli_cartella_dati(preferenze: Preferenze) -> Path | None:
             continue
         return None
     return Path(salvata)
+
+
+def esegui_primo_avvio(preferenze: Preferenze, esegui=None):
+    """Primo avvio guidato: salva cartella, tema e scelta sugli aggiornamenti; restituisce le scelte."""
+    from .primo_avvio import PrimoAvvio
+
+    d = PrimoAvvio(cartella=srv_cartella.cartella_predefinita(), tema_attuale=preferenze.tema)
+    (esegui or (lambda x: x.exec()))(d)
+    s = d.scelte
+    preferenze.cartella_dati = s.cartella
+    preferenze.tema = s.tema
+    preferenze.controlla_aggiornamenti = s.aggiornamenti
+    preferenze.primo_avvio_fatto = True
+    preferenze.ultima_versione_vista = __version__
+    preferenze.salva()
+    log.info("Primo avvio: cartella %s, tema %s, partenza %s, aggiornamenti %s",
+             s.cartella, s.tema, s.partenza, s.aggiornamenti)
+    return s
+
+
+def prepara_avvio(preferenze: Preferenze, esegui=None):
+    """Prima della finestra: primo avvio guidato se serve. Chi usava già l'app (cartella salvata,
+    versioni precedenti alla 0.10) non lo rivede: vedrà invece le novità."""
+    if preferenze.primo_avvio_fatto:
+        return None
+    if preferenze.cartella_dati is None:
+        return esegui_primo_avvio(preferenze, esegui)
+    preferenze.primo_avvio_fatto = True
+    if not preferenze.ultima_versione_vista:
+        preferenze.ultima_versione_vista = "0.9.0"  # le versioni precedenti non lo registravano
+    preferenze.salva()
+    return None
 
 
 def controlla_archivio(finestra_padre=None) -> bool:
@@ -450,6 +482,53 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     passi.append(lambda: prova_avvio.dialogo.grab().save(str(cartella / "B_dialogo_avviso.png")))
     passi.append(lambda: prova_avvio.dialogo.close())
     passi.append(lambda: (operazioni.elimina_demo(), finestra.ricarica_pagine()))
+    # tappa 10: primo avvio guidato (ogni passo), Aiuto, aggiornamento disponibile, novità
+    def primo_avvio_aperto():
+        from .primo_avvio import PrimoAvvio
+        d = PrimoAvvio(finestra, cartella=cartella / "dati-prova", tema_attuale="B")
+        d.resize(700, 500)
+        d.show()
+        prova_avvio.primo = d
+
+    passi.append(primo_avvio_aperto)
+    for i, nome in enumerate(("benvenuto", "cartella", "tema", "partenza", "aggiornamenti")):
+        passi.append(lambda i=i: prova_avvio.primo.vai(i))
+        passi.append(lambda nome=nome: (QApplication.processEvents(),
+                                        prova_avvio.primo.grab().save(str(cartella / f"C_primo_avvio_{nome}.png"))))
+    passi.append(lambda: (prova_avvio.primo.done(0), finestra.applica_aspetto()))
+    pai = finestra.pagina_aiuto
+    passi.append(lambda: (finestra.vai_a("bilancio", salva=False), finestra.aiuto_sezione()))
+    passi.append(lambda: foto("C_aiuto_guida_bilancio"))
+    for scheda in ("glossario", "scorciatoie", "novita", "info"):
+        passi.append(lambda scheda=scheda: pai.scegli_scheda(scheda))
+        passi.append(lambda scheda=scheda: pai.widget().grab().save(str(cartella / f"C_aiuto_{scheda}.png")))
+    passi.append(lambda: pai.scegli_scheda("guida"))
+
+    def dialogo_aggiornamento():
+        from .aggiornamenti_ui import DialogoAggiornamento
+        from .servizi.aggiornamenti import Rilascio
+        r = Rilascio(versione="9.9.9", note="## Novità\n- Esempio di nota di versione\n- Seconda voce",
+                     pubblicato="2026-12-20", url_setup="", nome_setup="LocalFinance-Setup-9.9.9.exe",
+                     dimensione=70_000_000)
+        d = DialogoAggiornamento(r, None, finestra)
+        d.show()
+        prova_avvio.agg = d
+
+    passi.append(dialogo_aggiornamento)
+    passi.append(lambda: prova_avvio.agg.grab().save(str(cartella / "C_dialogo_aggiornamento.png")))
+    passi.append(lambda: prova_avvio.agg.close())
+
+    def dialogo_novita():
+        from .aggiornamenti_ui import DialogoNovita
+        d = DialogoNovita("0.9.0", chiedi_aggiornamenti=True, parent=finestra)
+        d.show()
+        prova_avvio.novita = d
+
+    passi.append(dialogo_novita)
+    passi.append(lambda: prova_avvio.novita.grab().save(str(cartella / "C_dialogo_novita.png")))
+    passi.append(lambda: prova_avvio.novita.close())
+    passi.append(lambda: (finestra.vai_a("impostazioni", salva=False),
+                          foto_impostazioni_intera("C_impostazioni_aggiornamenti")))
     # testo grande e colori per daltonici
     passi.append(lambda: setattr(p, "dimensione_testo", "grande"))
     passi.append(lambda: setattr(p, "daltonici", True))
@@ -492,7 +571,8 @@ def main(argv: list[str] | None = None) -> int:
         if not controlla_archivio():
             return 1
         dati_di_prova()
-        finestra = FinestraPrincipale(prefs, controllo_connessione=False, copie_automatiche=False)
+        finestra = FinestraPrincipale(prefs, controllo_connessione=False, copie_automatiche=False,
+                                      controllo_aggiornamenti=False)
         finestra.barra_laterale.animata = False  # schermate senza animazioni a metà
         finestra.resize(1280, 800)
         finestra.show()
@@ -504,6 +584,7 @@ def main(argv: list[str] | None = None) -> int:
         istanza = Istanza(parent=app)
         istanza.avvia()
         prefs = Preferenze()
+        scelte = prepara_avvio(prefs)
         cartella_dati = scegli_cartella_dati(prefs)
         if cartella_dati is None:
             return 0
@@ -514,6 +595,10 @@ def main(argv: list[str] | None = None) -> int:
         finestra = FinestraPrincipale(prefs)
         istanza.richiestaMostra.connect(finestra.mostra_in_primo_piano)
         finestra.show()
+        if scelte is not None:
+            QTimer.singleShot(300, lambda: finestra.avvia_partenza(scelte.partenza))
+        else:
+            QTimer.singleShot(600, finestra.mostra_novita_se_serve)
     codice = app.exec()
     log.info("Chiusura con codice %s", codice)
     return codice

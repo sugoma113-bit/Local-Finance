@@ -376,9 +376,16 @@ def _a_capo(testo: str, larghezza: int) -> list[str]:
 
 # ============================================================================== tutti insieme
 
+def fine_periodo(oggi: date) -> date:
+    """Ultimo giorno coperto dagli estratti di prova: oggi se il mese è già completo (tutti i movimenti
+    cadono entro il 28), altrimenti la fine del mese scorso. Così ci sono sempre mesi interi, anche
+    nei primi giorni del mese."""
+    return oggi if oggi.day >= 28 else date(oggi.year, oggi.month, 1) - timedelta(days=1)
+
+
 def crea_esempi(cartella: str | Path, oggi: date | None = None, mesi: int = 3) -> list[Path]:
     """Scrive i file di prova nella cartella e restituisce i percorsi."""
-    oggi = oggi or date.today()
+    oggi = oggi or fine_periodo(date.today())  # con una data precisa (test) si usa quella
     cartella = Path(cartella)
     cartella.mkdir(parents=True, exist_ok=True)
     m = movimenti(oggi, mesi)
@@ -402,4 +409,4 @@ def crea_esempi(cartella: str | Path, oggi: date | None = None, mesi: int = 3) -
     return esito
 
 
-__all__ = ["crea_esempi", "movimenti"]
+__all__ = ["crea_esempi", "fine_periodo", "movimenti"]

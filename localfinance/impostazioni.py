@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from finanza import aggiornamento, dati, db
 from finanza import segnali as motore_segnali
 
+from . import __version__
 from .dialoghi import Dialoghi
 from .lavori import Lavoro
 from .preferenze import LARGHEZZA_MENU_PREDEFINITA, Preferenze
@@ -99,6 +100,8 @@ class PaginaImpostazioni(PaginaBase):
     segnaliCambiati = Signal()
     archivioCambiato = Signal()  # dati ripristinati, importati o spostati: le pagine si ricaricano
     avviso = Signal(str)
+    controllaAggiornamenti = Signal()
+    riapriPrimoAvvio = Signal()
 
     def __init__(self, preferenze: Preferenze, dialoghi: Dialoghi | None = None):
         super().__init__()
@@ -116,6 +119,7 @@ class PaginaImpostazioni(PaginaBase):
         self._costruisci_notifiche()
         self._costruisci_bilancio()
         self._costruisci_versione2()
+        self._costruisci_aggiornamenti()
         self.corpo.addStretch(1)
         self.aggiorna_tutto()
 
@@ -907,6 +911,42 @@ class PaginaImpostazioni(PaginaBase):
         self.archivioCambiato.emit()
         return esito
 
+    # ========================================================== aggiornamenti
+    def _costruisci_aggiornamenti(self) -> None:
+        from .servizi import aggiornamenti as srv_agg
+
+        f, lay = _riquadro()
+        lay.addWidget(_etichetta("Aggiornamenti e primo avvio", "titoloRiquadro"))
+        lay.addWidget(_etichetta(
+            "Il controllo legge solo la pagina pubblica delle versioni, senza inviare dati tuoi. Niente viene "
+            "installato senza il tuo «Aggiorna»; prima di installare l'app verifica il file e fa una copia di "
+            f"sicurezza. Versione installata: {__version__}.", "testoSecondario"))
+        self.casella_aggiornamenti = QCheckBox("Controlla all'avvio se c'è una nuova versione (una volta al giorno)")
+        self.casella_aggiornamenti.toggled.connect(self._aggiornamenti_cambiati)
+        lay.addWidget(self.casella_aggiornamenti)
+        self.ultimo_controllo = _etichetta("", "testoSecondario")
+        lay.addWidget(self.ultimo_controllo)
+        ora = QPushButton("Controlla ora")
+        ora.clicked.connect(lambda: self.controllaAggiornamenti.emit())
+        guidato = QPushButton("Riapri il primo avvio guidato…")
+        guidato.clicked.connect(lambda: self.riapriPrimoAvvio.emit())
+        pagina = QLabel(f"<a href='{srv_agg.PAGINA_RILASCI}'>Pagina delle versioni</a>")
+        pagina.setOpenExternalLinks(True)
+        lay.addLayout(_riga(ora, guidato, pagina))
+        self.corpo.addWidget(f)
+
+    def _aggiornamenti_cambiati(self, attivo: bool) -> None:
+        self.preferenze.controlla_aggiornamenti = attivo
+        self.preferenze.salva()
+
+    def _aggiorna_aggiornamenti(self) -> None:
+        p = self.preferenze
+        self.casella_aggiornamenti.blockSignals(True)
+        self.casella_aggiornamenti.setChecked(p.controlla_aggiornamenti)
+        self.casella_aggiornamenti.blockSignals(False)
+        u = p.ultimo_controllo_aggiornamenti
+        self.ultimo_controllo.setText(f"Ultimo controllo: {u:%d/%m/%Y alle %H:%M}." if u else "Nessun controllo fatto finora.")
+
     # ================================================================ comune
     @contextmanager
     def _attesa(self):
@@ -928,6 +968,7 @@ class PaginaImpostazioni(PaginaBase):
         self._aggiorna_chiavi()
         self._aggiorna_investimenti()
         self._aggiorna_segnali()
+        self._aggiorna_aggiornamenti()
 
     def applica_tema(self, tema: Tema) -> None:
         self._aggiorna_aspetto()

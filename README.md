@@ -35,7 +35,7 @@ La disinstallazione (da *Impostazioni → App* di Windows) toglie il programma e
 | 7 | Pianifica (scenari futuri, calcolatore del piano di accumulo, tutto subito o a rate, quante azioni comprare, prova dello stop sullo storico), Mercati (tassi, inflazione, rendimenti, cambi con frasi di lettura e grafici) e avvisi personalizzati con notifica di Windows | ✅ |
 | 8 | Bilancio A: conti (Trade Republic, Revolut, Poste Italiane, PayPal, Contanti), movimenti per giorno con categorie ed etichette, trasferimenti e correzioni del saldo, abbonamenti con rinnovi e prove gratuite, budget per categoria, grafico dei flussi, patrimonio netto nella Panoramica | ✅ |
 | 9 | Bilancio B: importazione degli estratti conto (Trade Republic CSV e PDF, Revolut, PayPal, Poste PDF ed Excel) con controllo dei saldi e anteprima, classificazione con regole imparate e «Da controllare», doppioni, trasferimenti tra conti propri e abbinamento PayPal, pagamenti ricorrenti, promemoria (estratti mensili, spese grandi), Piano del mese con semaforo del piano di accumulo, estratti di prova | ✅ |
-| 10 | Primo avvio, Aiuto e aggiornamenti automatici | in arrivo |
+| 10 | Primo avvio guidato (cartella, tema, come iniziare, aggiornamenti), Aiuto completo (guida per sezione con F1, glossario, scorciatoie, novità), aggiornamenti automatici facoltativi con verifica SHA-256 e copia di sicurezza | ✅ |
 | 11 | Collaudo 1.0 | in arrivo |
 | 12 | Assistente IA locale (Ollama) | in arrivo |
 
@@ -50,6 +50,22 @@ python -m localfinance       # avvia l'app
 Il file `Setup.exe` viene costruito da GitHub Actions (`.github/workflows/build.yml`): test su Linux e Windows,
 eseguibile con PyInstaller, installatore con Inno Setup, poi installazione silenziosa, avvio di prova con schermate
 di tutte le sezioni nei due temi e disinstallazione.
+
+## Versioni di prova e versioni pubblicate
+
+- **Versione di prova**: un ramo `rilascio/<nome>` (es. `rilascio/v0.10.0-tappa10`) pubblica il Setup come
+  «pre-release» in questo repository privato.
+- **Versione pubblicata**: un ramo `pubblica/v<versione>` (deve coincidere con `localfinance/__init__.py`) pubblica
+  Setup, impronta `.sha256` e note (prese da `localfinance/aiuto.py`) nel repository **pubblico**
+  `sugoma113-bit/Local-Finance-rilasci`, da cui l'app controlla e scarica gli aggiornamenti. Il codice resta privato.
+
+Preparazione, una volta sola:
+1. Crea su GitHub il repository pubblico `Local-Finance-rilasci` spuntando «Add a README file» (serve almeno un
+   commit per poter creare le versioni).
+2. Crea un token «fine-grained» (Settings → Developer settings → Personal access tokens → Fine-grained tokens) con
+   accesso al solo repository `Local-Finance-rilasci` e permesso **Contents: Read and write**.
+3. In questo repository privato: Settings → Secrets and variables → Actions → New repository secret, nome
+   `RILASCI_TOKEN`, valore il token.
 
 ## Riconoscimenti
 

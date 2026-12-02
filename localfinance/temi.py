@@ -250,6 +250,8 @@ QPushButton:hover {{ border-color: {t.principale}; }}
 QPushButton:pressed {{ background: {selezione}; }}
 QPushButton#principale {{ background: {t.principale}; color: {t.su_principale}; border: 1px solid {t.principale}; font-weight: 600; }}
 QPushButton#principale:hover {{ background: {con_trasparenza(t.principale, 0.85)}; }}
+QToolButton#pulsanteAiuto {{ padding: 0px; border: none; border-radius: 15px; background: transparent; }}
+QToolButton#pulsanteAiuto:hover {{ background: {passaggio}; }}
 
 #riquadro {{ background: {t.superficie}; border: 1px solid {t.bordo}; border-radius: 12px; }}
 #titoloRiquadro {{ font-size: {pt(11.5)}; font-weight: 600; }}
