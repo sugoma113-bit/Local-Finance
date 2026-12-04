@@ -62,18 +62,38 @@ def test_descrivi_cfi():
     assert esma.descrivi_cfi("DBFTFB")[0] == "Altro"
 
 
-def test_query_nome_tutte_le_parole_in_piu_scritture():
-    q = esma.query_nome("msci world")
-    assert q.count(" AND ") == 1
-    for v in ("*MSCI*", "*Msci*", "*msci*", "*WORLD*", "*World*", "*world*"):
-        assert f"gnr_full_name:{v}" in q
-    assert esma.query_nome("S&P 500") .startswith("(gnr_full_name:*S\\&P*")  # caratteri speciali protetti
+def test_query_maiuscole_e_minuscole_qualsiasi():
+    import re
+    q = esma.query_inizio("vanguard ftse")
+    rx = re.compile(q.split(":", 1)[1].strip("/").replace("\\ ", " "))
+    for nome in ("VANGUARD FTSE ALL-WORLD", "Vanguard FTSE All-World UCITS ETF", "vanguard ftse"):
+        assert rx.fullmatch(nome)
+    assert not rx.fullmatch("iShares Vanguard FTSE")  # «inizia con»
+    q2 = esma.query_nome("msci world")
+    rx2 = re.compile(q2.split(":", 1)[1].strip("/"))
+    assert rx2.fullmatch("iShares Core MSCI World UCITS ETF") and not rx2.fullmatch("MSCI Europe")
+    assert esma.query_inizio("S&P 500/x") == "gnr_full_name:/[Ss]\\&[Pp]\\ 500\\/[Xx].*/"
+
+
+def test_ricerca_lenta_ripiega_sui_nomi_che_iniziano(solr, monkeypatch):
+    chiamate = []
+    vero = esma._interroga
+
+    def finto(q, filtro, timeout):
+        chiamate.append(q)
+        if q.startswith("gnr_full_name:/.*"):
+            raise ErroreFonte("Il registro ESMA ha un problema temporaneo (errore 504): riprova più tardi.")
+        return vero(q, filtro, timeout)
+
+    monkeypatch.setattr(esma, "_interroga", finto)
+    r, note = esma.cerca_con_note("vanguard", "etf")
+    assert len(chiamate) == 2 and r and note and "inizio del nome" in note[0]
 
 
 def test_cerca_raggruppa_per_isin_e_ordina(solr):
     r = esma.cerca("vanguard", "etf")
     q = solr.richieste[-1]
-    assert q["fq"] == [esma.FILTRI_CFI["etf"]] and "gnr_full_name:*Vanguard*" in q["q"][0]
+    assert q["fq"] == [esma.FILTRI_CFI["etf"]] and q["q"][0].startswith("gnr_full_name:/.*[Vv][Aa][Nn]")
     isin = [s.isin for s in r]
     assert isin.count("IE00BK5BQT80") == 1
     acc = r[0]

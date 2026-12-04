@@ -94,30 +94,37 @@ def descrivi_cfi(cfi: str) -> tuple[str, str]:
 
 # ------------------------------------------------------------------ ricerca
 
-_SPECIALI = re.compile(r'([+\-!(){}\[\]^"~*?:\\/&|])')
+def _parole(testo: str) -> list[str]:
+    return [p for p in re.split(r"\s+", testo.strip()) if p][:6]
 
 
-def _esc(parola: str) -> str:
-    return _SPECIALI.sub(r"\\\1", parola)
+def _rx(testo: str) -> str:
+    """Espressione regolare che riconosce il testo con maiuscole e minuscole qualsiasi.
 
-
-def _scritture(parola: str) -> list[str]:
-    """Il nome nel registro può essere in maiuscolo, con iniziali maiuscole o come scritto."""
+    Il nome nel registro è un campo intero che distingue maiuscole e minuscole («iShares Core MSCI World»):
+    ogni lettera diventa [Aa]. Gli altri caratteri vengono protetti.
+    """
     out = []
-    for v in (parola.upper(), parola.capitalize(), parola.lower(), parola):
-        if v not in out:
-            out.append(v)
-    return out
+    for ch in testo:
+        if ch.isalpha() and ch.upper() != ch.lower():
+            out.append(f"[{ch.upper()}{ch.lower()}]")
+        elif ch.isalnum():
+            out.append(ch)
+        elif ch == " ":
+            out.append("\\ ")
+        else:
+            out.append("\\" + ch)
+    return "".join(out)
+
+
+def query_inizio(testo: str) -> str:
+    """Nomi che iniziano con il testo cercato: veloce, perché il registro ha milioni di voci."""
+    return "gnr_full_name:/" + _rx(" ".join(_parole(testo))) + ".*/"
 
 
 def query_nome(testo: str) -> str:
-    """Tutte le parole cercate devono comparire nel nome, in qualsiasi punto."""
-    parole = [p for p in re.split(r"\s+", testo.strip()) if p][:6]
-    clausole = []
-    for p in parole:
-        varianti = " OR ".join(f"gnr_full_name:*{_esc(v)}*" for v in _scritture(p))
-        clausole.append(f"({varianti})")
-    return " AND ".join(clausole)
+    """Nomi che contengono tutte le parole, in quest'ordine, in qualsiasi punto: più lenta, usata se serve."""
+    return "gnr_full_name:/.*" + ".*".join(_rx(p) for p in _parole(testo)) + ".*/"
 
 
 def _primo(doc: dict, *chiavi: str) -> str:
@@ -155,23 +162,43 @@ def raggruppa(docs: list[dict]) -> list[Strumento]:
     return list(per_isin.values())
 
 
-def cerca(testo: str, tipo: str = "tutti", massimo: int = 40, timeout: float = 25) -> list[Strumento]:
-    """Strumenti per nome (anche parziale) o ISIN, filtrati per tipo: «tutti», «azioni», «etf»."""
+def _interroga(q: str, filtro: str, timeout: float) -> list[dict]:
+    dati = scarica_json(_base(), {"q": q, "fq": filtro, "rows": 600, "wt": "json"}, None, timeout, NOME)
+    try:
+        return list(dati["response"]["docs"])
+    except (KeyError, TypeError) as e:
+        raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.") from e
+
+
+def cerca_con_note(testo: str, tipo: str = "tutti", massimo: int = 40,
+                   timeout: float = 25) -> tuple[list[Strumento], list[str]]:
+    """Strumenti per nome o ISIN, filtrati per tipo («tutti», «azioni», «etf»), più eventuali note.
+
+    Prima cerca i nomi che iniziano con il testo (veloce); se i risultati sono pochi, cerca le parole in
+    qualsiasi punto del nome. Se il registro è troppo lento per la seconda ricerca, restano i primi risultati.
+    """
     t = (testo or "").strip()
     if len(t) < 2:
         raise ErroreFonte("Scrivi almeno due lettere del nome, oppure un codice ISIN.")
     filtro = FILTRI_CFI.get(tipo, FILTRI_CFI["tutti"])
+    note: list[str] = []
     if isin_valido(t.upper()):
-        q = f"isin:{t.upper()}"
+        docs = _interroga(f"isin:{t.upper()}", filtro, timeout)
     else:
-        q = query_nome(t)
-    dati = scarica_json(_base(), {"q": q, "fq": filtro, "rows": 600, "wt": "json"}, None, timeout, NOME)
-    try:
-        docs = dati["response"]["docs"]
-    except (KeyError, TypeError) as e:
-        raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.") from e
+        docs = _interroga(query_inizio(t), filtro, timeout)
+        if len({d.get("isin") for d in docs}) < 10:
+            try:
+                docs += _interroga(query_nome(t), filtro, timeout)
+            except ErroreFonte:
+                note.append("Il registro ESMA è lento a cercare le parole in mezzo al nome: ti mostro i nomi che "
+                            "iniziano così. Prova con l'inizio del nome (per esempio «iShares Core MSCI World») "
+                            "o con l'ISIN.")
     risultati = raggruppa(docs)
     chiave = t.lower()
     # prima chi inizia con il testo cercato, poi i più negoziati (più sedi), poi in ordine alfabetico
     risultati.sort(key=lambda s: (not s.nome.lower().startswith(chiave), -len(s.sedi), s.nome.lower()))
-    return risultati[:massimo]
+    return risultati[:massimo], note
+
+
+def cerca(testo: str, tipo: str = "tutti", massimo: int = 40, timeout: float = 25) -> list[Strumento]:
+    return cerca_con_note(testo, tipo, massimo, timeout)[0]

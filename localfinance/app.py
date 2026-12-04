@@ -219,13 +219,24 @@ def controlli_funzionali(cartella: Path) -> str:
             except Exception as e:  # noqa: BLE001 - qui si registra, non si ferma la prova
                 righe.append(f"BCE {ind['codice']}: ERRORE {e}")
         from finanza.fonti import esma
-        for testo, tipo in (("MSCI World", "etf"), ("Ferrari", "azioni"), ("IE00BK5BQT80", "tutti")):
-            trovati = esma.cerca(testo, tipo)
-            if not trovati:
+        import time
+        for testo, tipo, obbligatorio in (("Vanguard FTSE", "etf", True), ("Ferrari", "azioni", True),
+                                          ("IE00BK5BQT80", "tutti", True), ("MSCI World", "etf", False)):
+            inizio = time.monotonic()
+            try:
+                trovati, note = esma.cerca_con_note(testo, tipo)
+            except Exception as e:  # noqa: BLE001
+                if obbligatorio:
+                    raise
+                righe.append(f"ESMA «{testo}»: non riuscita ({e})")
+                continue
+            secondi = time.monotonic() - inizio
+            if obbligatorio and not trovati:
                 raise RuntimeError(f"il registro ESMA non ha trovato «{testo}»")
-            t = trovati[0]
-            righe.append(f"ESMA «{testo}»: {len(trovati)} risultati; primo {t.nome} ({t.isin}, {t.cfi}, "
-                         f"{len(t.sedi)} sedi)")
+            primo = f"; primo {trovati[0].nome} ({trovati[0].isin}, {trovati[0].cfi}, {len(trovati[0].sedi)} sedi)" \
+                if trovati else ""
+            righe.append(f"ESMA «{testo}»: {len(trovati)} risultati in {secondi:.1f} s{primo}"
+                         + (f" [nota: {note[0][:60]}…]" if note else ""))
     return "\n".join(righe) + "\n"
 
 

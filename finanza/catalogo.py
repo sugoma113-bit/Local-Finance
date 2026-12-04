@@ -70,7 +70,9 @@ def cerca(testo: str, tipo: str = "tutti", area: str = "europa", massimo: int = 
     note: list[str] = []
     if area in ("europa", "tutte"):
         try:
-            for s in esma.cerca(testo, tipo, massimo):
+            trovati, note_esma = esma.cerca_con_note(testo, tipo, massimo)
+            note += note_esma
+            for s in trovati:
                 voci.append(Voce(origine="ESMA", nome=s.nome, tipo=s.tipo, dettaglio=s.dettaglio, isin=s.isin,
                                  valuta=s.valuta, sedi=s.sedi_leggibili, inizio=s.inizio, lei=s.lei))
         except ErroreFonte as e:
