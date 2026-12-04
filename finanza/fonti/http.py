@@ -117,7 +117,7 @@ def scarica(
     if parametri:
         puliti = {k: v for k, v in parametri.items() if v is not None}
         separatore = "&" if "?" in url else "?"
-        url = url + separatore + urllib.parse.urlencode(puliti)
+        url = url + separatore + urllib.parse.urlencode(puliti, doseq=True)  # liste = parametro ripetuto
     testa = {"User-Agent": AGENTE, "Accept-Encoding": "gzip, deflate", "Accept": "*/*"}
     testa.update(intestazioni or {})
     richiesta = urllib.request.Request(url, headers=testa, method="GET")

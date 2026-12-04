@@ -221,7 +221,7 @@ def controlli_funzionali(cartella: Path) -> str:
         from finanza.fonti import esma
         import time
         for testo, tipo, obbligatorio in (("Vanguard FTSE", "etf", True), ("Ferrari", "azioni", True),
-                                          ("IE00BK5BQT80", "tutti", True), ("MSCI World", "etf", False)):
+                                          ("IE00BK5BQT80", "tutti", True), ("MSCI World", "etf", True)):
             inizio = time.monotonic()
             try:
                 trovati, note = esma.cerca_con_note(testo, tipo)
@@ -236,7 +236,7 @@ def controlli_funzionali(cartella: Path) -> str:
             primo = f"; primo {trovati[0].nome} ({trovati[0].isin}, {trovati[0].cfi}, {len(trovati[0].sedi)} sedi)" \
                 if trovati else ""
             righe.append(f"ESMA «{testo}»: {len(trovati)} risultati in {secondi:.1f} s{primo}"
-                         + (f" [nota: {note[0][:60]}…]" if note else ""))
+                         + (f" [{note[0][:40]}…]" if note else ""))
     return "\n".join(righe) + "\n"
 
 
@@ -472,11 +472,11 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
         pm.scegli_scheda("cerca")
         pm.cerca.campo.setText("vanguard all-world")
         pm.cerca.mostra_risultati({"voci": [
-            Voce("ESMA", "Vanguard FTSE All-World UCITS ETF USD Accumulating", "ETF",
+            Voce("ESMA", "Vanguard FTSE All-World UCITS ETF (USD) Accumulating", "ETF ad accumulazione",
                  "Fondo quotato in borsa (ETF), investe in titoli, accumula i proventi (non distribuisce).",
-                 isin="IE00BK5BQT80", valuta="USD", sedi=["Xetra", "Borsa Italiana ETFplus", "Euronext Amsterdam"],
+                 isin="IE00BK5BQT80", valuta="USD", sedi=["Borsa Italiana ETFplus", "Xetra", "Francoforte", "Euronext Amsterdam", "altre 11 sedi"],
                  inizio="2019-07-23"),
-            Voce("ESMA", "Vanguard FTSE All-World UCITS ETF USD Distributing", "ETF",
+            Voce("ESMA", "Vanguard FTSE All-World UCITS ETF", "ETF a distribuzione",
                  "Fondo quotato in borsa (ETF), investe in titoli, distribuisce i proventi.", isin="IE00B3RBWM25",
                  valuta="USD", sedi=["Xetra", "Borsa Italiana ETFplus"], inizio="2012-05-22"),
         ], "note": []})

@@ -15,16 +15,26 @@ from finanza.fonti.http import ErroreFonte
 
 DOCS = [
     # due sedi per lo stesso ETF, una per un altro ETF, un'azione
-    {"isin": "IE00BK5BQT80", "mic": "XETR", "gnr_full_name": "Vanguard FTSE All-World UCITS ETF USD Accumulating",
+    {"isin": "IE00BK5BQT80", "mic": "XETR", "gnr_full_name": "VANGUARD FTSE ALL-WORLD UCITS ETF",
+     "gnr_cfi_code": "CEOGES", "gnr_notional_curr_code": "USD"},
+    {"isin": "IE00BK5BQT80", "mic": "STUB", "gnr_full_name": "Vanguard FTSE All-World UCITS ETF (USD) Accumulating",
      "gnr_cfi_code": "CEOGES", "gnr_notional_curr_code": "USD", "lei": "549300LEI0000000001",
      "mrkt_trdng_start_date": "2019-07-24T00:00:00Z"},
-    {"isin": "IE00BK5BQT80", "mic": "ETFP", "gnr_full_name": "Vanguard FTSE All-World UCITS ETF USD Accumulating",
+    {"isin": "IE00BK5BQT80", "mic": "ETFP", "gnr_full_name": "Vanguard FTSE All-World U.ETF Reg. Shs USD Acc. oN",
      "gnr_cfi_code": "CEOGES", "gnr_notional_curr_code": "USD", "mrkt_trdng_start_date": "2019-07-25T00:00:00Z"},
     {"isin": "IE00B3RBWM25", "mic": "XAMS", "gnr_full_name": "Vanguard FTSE All-World UCITS ETF USD Distributing",
      "gnr_cfi_code": "CEOIES", "gnr_notional_curr_code": "USD"},
     {"isin": "NL0011585146", "mic": "MTAA", "gnr_full_name": "FERRARI N.V.", "gnr_cfi_code": "ESVUFR",
      "gnr_notional_curr_code": "EUR"},
 ]
+
+
+def _raggruppata(docs, ngroups=None):
+    gruppi = {}
+    for d in docs:
+        gruppi.setdefault(d["isin"].lower(), []).append(d)
+    return {"grouped": {"isin": {"matches": len(docs), "ngroups": ngroups or len(gruppi), "groups": [
+        {"groupValue": k, "doclist": {"numFound": len(v), "docs": v}} for k, v in gruppi.items()]}}}
 
 
 class _Solr(BaseHTTPRequestHandler):
@@ -45,7 +55,7 @@ class _Solr(BaseHTTPRequestHandler):
 def solr(monkeypatch):
     server = HTTPServer(("127.0.0.1", 0), _Solr)
     server.richieste = []
-    server.risposta = {"response": {"numFound": len(DOCS), "docs": DOCS}}
+    server.risposta = _raggruppata(DOCS)
     server.codice = 200
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv("LOCALFINANCE_ESMA_URL", f"http://127.0.0.1:{server.server_address[1]}/select")
@@ -55,62 +65,65 @@ def solr(monkeypatch):
 
 
 def test_descrivi_cfi():
-    assert esma.descrivi_cfi("CEOGES")[0] == "ETF" and "accumula" in esma.descrivi_cfi("CEOGES")[1]
+    assert esma.descrivi_cfi("CEOGES")[0] == "ETF ad accumulazione" and "accumula" in esma.descrivi_cfi("CEOGES")[1]
+    assert esma.descrivi_cfi("CEOIES")[0] == "ETF a distribuzione" and esma.descrivi_cfi("CEXXXX")[0] == "ETF"
     assert "distribuisce" in esma.descrivi_cfi("CEOIES")[1]
     assert esma.descrivi_cfi("ESVUFR") == ("Azione", "Azione ordinaria con diritto di voto.")
     assert esma.descrivi_cfi("EPNXXX")[0] == "Azione"
     assert esma.descrivi_cfi("DBFTFB")[0] == "Altro"
 
 
-def test_query_maiuscole_e_minuscole_qualsiasi():
-    import re
-    q = esma.query_inizio("vanguard ftse")
-    rx = re.compile(q.split(":", 1)[1].strip("/").replace("\\ ", " "))
-    for nome in ("VANGUARD FTSE ALL-WORLD", "Vanguard FTSE All-World UCITS ETF", "vanguard ftse"):
-        assert rx.fullmatch(nome)
-    assert not rx.fullmatch("iShares Vanguard FTSE")  # «inizia con»
-    q2 = esma.query_nome("msci world")
-    rx2 = re.compile(q2.split(":", 1)[1].strip("/"))
-    assert rx2.fullmatch("iShares Core MSCI World UCITS ETF") and not rx2.fullmatch("MSCI Europe")
-    assert esma.query_inizio("S&P 500/x") == "gnr_full_name:/[Ss]\\&[Pp]\\ 500\\/[Xx].*/"
+def test_parole_e_query():
+    assert esma.parole("Vanguard FTSE All-World") == ["vanguard", "ftse", "all", "world"]
+    assert esma.parole("S&P 500") == ["500"]  # le lettere singole mandano il registro in timeout
+    assert esma.query_nome("msci world") == "gnr_full_name:msci* AND gnr_full_name:world*"
 
 
-def test_ricerca_lenta_ripiega_sui_nomi_che_iniziano(solr, monkeypatch):
-    chiamate = []
-    vero = esma._interroga
-
-    def finto(q, filtro, timeout):
-        chiamate.append(q)
-        if q.startswith("gnr_full_name:/.*"):
-            raise ErroreFonte("Il registro ESMA ha un problema temporaneo (errore 504): riprova più tardi.")
-        return vero(q, filtro, timeout)
-
-    monkeypatch.setattr(esma, "_interroga", finto)
-    r, note = esma.cerca_con_note("vanguard", "etf")
-    assert len(chiamate) == 2 and r and note and "inizio del nome" in note[0]
+def test_nome_migliore():
+    nomi = ["VANGUARD FTSE ALL-WORLD UCITS ETF", "Vanguard FTSE All-World U.ETF Reg. Shs USD Acc. oN",
+            "Vanguard FTSE All-World U.ETF Reg. Shs USD Acc. oN", "Vanguard FTSE All-World UCITS ETF (USD) Accumulating"]
+    assert esma.nome_migliore(nomi) == "Vanguard FTSE All-World UCITS ETF (USD) Accumulating"
+    assert esma.nome_migliore(["FERRARI NV"]) == "FERRARI NV" and esma.nome_migliore([]) == ""
+    assert esma.nome_migliore(["Vanguard FTSE All-World UCITS ETFS"] * 4 + ["Vanguard FTSE All-World UCITS ETF"] * 3) \
+        == "Vanguard FTSE All-World UCITS ETF"  # senza il finale tecnico «ETFS»
 
 
 def test_cerca_raggruppa_per_isin_e_ordina(solr):
-    r = esma.cerca("vanguard", "etf")
+    r, note = esma.cerca_con_note("vanguard all world", "etf")
     q = solr.richieste[-1]
-    assert q["fq"] == [esma.FILTRI_CFI["etf"]] and q["q"][0].startswith("gnr_full_name:/.*[Vv][Aa][Nn]")
-    isin = [s.isin for s in r]
-    assert isin.count("IE00BK5BQT80") == 1
+    assert q["q"] == ["gnr_full_name:vanguard* AND gnr_full_name:all* AND gnr_full_name:world*"]
+    assert q["fq"] == [esma.FILTRI_CFI["etf"], esma.FILTRO_ATTIVI] and q["group.field"] == ["isin"]
+    assert [s.isin for s in r][0] == "IE00BK5BQT80" and not note
     acc = r[0]
-    assert acc.isin == "IE00BK5BQT80" and acc.sedi == ["XETR", "ETFP"]  # più sedi → prima
-    assert acc.sedi_leggibili == ["Xetra", "Borsa Italiana ETFplus"]
+    assert acc.nome == "Vanguard FTSE All-World UCITS ETF (USD) Accumulating"
+    assert acc.sedi == ["XETR", "STUB", "ETFP"] and acc.borse_principali == 3
+    assert acc.sedi_leggibili == ["Borsa Italiana ETFplus", "Xetra", "Stoccarda"]  # prima l'Italia
     assert acc.inizio == "2019-07-24" and acc.valuta == "USD" and acc.lei.startswith("5493")
+
+
+def test_parole_intere_prima(solr):
+    solr.risposta = _raggruppata([
+        {"isin": "SE0011256312", "mic": "XSTO", "gnr_full_name": "Eniro Group AB", "gnr_cfi_code": "ESVUFR"},
+        {"isin": "SE0011256312", "mic": "XETR", "gnr_full_name": "Eniro Group AB", "gnr_cfi_code": "ESVUFR"},
+        {"isin": "IT0003132476", "mic": "MTAA", "gnr_full_name": "Eni SpA", "gnr_cfi_code": "ESVUFR"}])
+    assert [s.nome for s in esma.cerca("eni", "azioni")] == ["Eni SpA", "Eniro Group AB"]
+
+
+def test_cerca_molti_risultati_e_sedi_minori(solr):
+    solr.risposta = _raggruppata([dict(DOCS[3], mic="SGMX"), dict(DOCS[3], mic="ZZZZ")], ngroups=167)
+    r, note = esma.cerca_con_note("ferrari", "azioni")
+    assert r[0].sedi_leggibili == ["altre 2 sedi"] and "Trovati 167" in note[0]
 
 
 def test_cerca_per_isin_e_errori(solr):
     esma.cerca("ie00bk5bqt80")
     assert solr.richieste[-1]["q"] == ["isin:IE00BK5BQT80"]
     with pytest.raises(ErroreFonte, match="due lettere"):
-        esma.cerca("a")
-    solr.risposta = {"errore": "strano"}
+        esma.cerca("a b")
+    solr.risposta = {"response": {"docs": []}}
     with pytest.raises(ErroreFonte, match="formato"):
         esma.cerca("ferrari")
-    solr.codice = 500
+    solr.codice = 504
     with pytest.raises(ErroreFonte):
         esma.cerca("ferrari")
 

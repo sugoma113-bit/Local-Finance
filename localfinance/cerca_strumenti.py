@@ -174,7 +174,7 @@ class CercaStrumenti(QWidget):
         self.voci = list(esito.get("voci") or [])
         self.tabella.setRowCount(len(self.voci))
         for i, v in enumerate(self.voci):
-            sedi = ", ".join(v.sedi[:4]) + (f" e altre {len(v.sedi) - 4}" if len(v.sedi) > 4 else "")
+            sedi = ", ".join(v.sedi[:5]) + (f" e altre {len(v.sedi) - 5}" if len(v.sedi) > 5 else "")
             for j, testo in enumerate((v.nome, v.tipo, v.codice, v.valuta, sedi)):
                 it = QTableWidgetItem(testo)
                 if j == 0:
@@ -182,9 +182,8 @@ class CercaStrumenti(QWidget):
                 self.tabella.setItem(i, j, it)
         note = [escape(n) for n in esito.get("note") or []]
         if self.voci:
-            testa = (f"{len(self.voci)} risultati" + (" (i primi 40: scrivi qualcosa in più per restringere)"
-                                                      if len(self.voci) >= 40 else "")
-                     + ". Scegline uno per vedere la scheda; doppio clic o «Analizza» per aprirlo.")
+            testa = (f"{len(self.voci)} risultati. Scegline uno per vedere la scheda; doppio clic o «Analizza» "
+                     "per aprirlo.")
         else:
             testa = "Nessun risultato: prova con meno parole o con il codice ISIN." if self.campo.text().strip() else ""
         self.messaggio.setText("<br>".join([testa, *note]))
