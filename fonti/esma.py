@@ -50,6 +50,9 @@ SEDI = {
 }
 
 
+ORDINE_SEDI = list(dict.fromkeys(SEDI.values()))
+
+
 @dataclass
 class Strumento:
     isin: str
@@ -64,7 +67,7 @@ class Strumento:
 
     @property
     def sedi_leggibili(self) -> list[str]:
-        """Le borse principali per nome, poi quante altre sedi (sistemi multilaterali e simili)."""
+        """Le borse principali per nome (prima l'Italia, poi le più grandi), poi quante altre sedi."""
         nomi, altre = [], 0
         for m in self.sedi:
             n = SEDI.get(m)
@@ -72,6 +75,7 @@ class Strumento:
                 altre += 1
             elif n not in nomi:
                 nomi.append(n)
+        nomi.sort(key=ORDINE_SEDI.index)
         if altre:
             nomi.append(f"altre {altre} sedi" if altre > 1 else "un'altra sede")
         return nomi
@@ -129,7 +133,9 @@ def nome_migliore(nomi: list[str]) -> str:
         return ""
 
     def punteggio(n: str):
-        return (n.upper() == n, n.count("."), len(n) > 70, -conta[n], -len(n))
+        # finali tecnici aggiunti da alcune sedi («… ETFS», «… SHRS», «… CMN», «… oN»)
+        coda = bool(re.search(r"\s(ETFS|SHRS|CMN|oN|Inhaber-Anteile)$", n))
+        return (n.upper() == n, coda, n.count("."), len(n) > 70, -conta[n], -len(n))
 
     return min(conta, key=punteggio)
 
@@ -179,7 +185,7 @@ def cerca_con_note(testo: str, tipo: str = "tutti", massimo: int = MASSIMO,
             raise ErroreFonte("Scrivi almeno una parola di due lettere del nome, oppure un codice ISIN.")
         q = query_nome(t)
     parametri = {"q": q, "fq": [FILTRI_CFI.get(tipo, FILTRI_CFI["tutti"]), FILTRO_ATTIVI], "rows": massimo,
-                 "wt": "json", "group": "true", "group.field": "isin", "group.limit": 100, "group.ngroups": "true"}
+                 "wt": "json", "group": "true", "group.field": "isin", "group.limit": 80, "group.ngroups": "true"}
     dati = scarica_json(_base(), parametri, None, timeout, NOME)
     try:
         gruppo = dati["grouped"]["isin"]
@@ -192,8 +198,13 @@ def cerca_con_note(testo: str, tipo: str = "tutti", massimo: int = MASSIMO,
     if totale > len(risultati):
         note.append(f"Trovati {totale} strumenti: ti mostro i {len(risultati)} più pertinenti. "
                     "Aggiungi una parola per restringere (per esempio il nome dell'emittente).")
-    # gli strumenti negoziati in più borse principali sono quelli che di solito si cercano
-    risultati.sort(key=lambda s: (-s.borse_principali, -len(s.sedi), s.nome.lower()))
+    # prima chi contiene le parole intere cercate («Eni» prima di «Eniro»), poi chi è negoziato in più borse
+    cercate = set(parole(t))
+
+    def esatte(s: Strumento) -> int:
+        return len(cercate & set(parole(s.nome)))
+
+    risultati.sort(key=lambda s: (-esatte(s), -s.borse_principali, -len(s.sedi), s.nome.lower()))
     return risultati, note
 
 
