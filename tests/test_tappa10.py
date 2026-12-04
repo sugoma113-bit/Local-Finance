@@ -419,8 +419,7 @@ def test_esito_controllo(finestra, github):
 def test_controllo_in_sottofondo(finestra, github, qtbot):
     github.pubblica(__version__)
     lavoro = finestra.controlla_aggiornamenti(manuale=True)
-    with qtbot.waitSignal(lavoro.finished, timeout=10000):
-        pass
+    qtbot.waitUntil(lavoro.isFinished, timeout=10000)
     qtbot.waitUntil(lambda: finestra._controllo is None, timeout=5000)
     assert finestra.preferenze.ultimo_controllo_aggiornamenti is not None
 

@@ -173,8 +173,7 @@ def test_aggiorna_dati_in_sottofondo(finestra, qtbot, monkeypatch):
     finestra.barra.imposta_online(True)
     lavoro = finestra.aggiorna_dati()
     assert finestra.aggiornamento_in_corso and finestra.barra.aggiorna.text() == "Annulla"
-    with qtbot.waitSignal(lavoro.finished, timeout=5000):
-        pass
+    qtbot.waitUntil(lavoro.isFinished, timeout=8000)
     qtbot.waitUntil(lambda: not finestra.aggiornamento_in_corso, timeout=3000)
     assert finestra.barra.aggiorna.text() == "Aggiorna dati"
     assert finestra.barra.data.text().startswith("Dati aggiornati oggi alle")
@@ -201,8 +200,7 @@ def test_aggiorna_dati_annullabile(finestra, qtbot, monkeypatch):
     lavoro = finestra.aggiorna_dati()
     qtbot.waitUntil(lambda: "di 200" in finestra.barra.data.text(), timeout=3000)
     assert finestra.aggiorna_dati() is None  # secondo clic = annulla
-    with qtbot.waitSignal(lavoro.finished, timeout=5000):
-        pass
+    qtbot.waitUntil(lavoro.isFinished, timeout=8000)  # (un waitSignal arriverebbe tardi se il lavoro è già finito)
     qtbot.waitUntil(lambda: "interrotto" in finestra.avviso.text(), timeout=3000)
     assert not avvisi and not finestra.aggiornamento_in_corso
 
