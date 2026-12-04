@@ -53,7 +53,7 @@ def github(monkeypatch):
     server.base = base
     monkeypatch.setenv("LOCALFINANCE_RILASCI_API", base)
 
-    def pubblica(versione="0.11.0", digest=True, file_sha=False, contenuto=SETUP, sha=None):
+    def pubblica(versione="0.99.0", digest=True, file_sha=False, contenuto=SETUP, sha=None):
         nome = f"LocalFinance-Setup-{versione}.exe"
         sha = sha or hashlib.sha256(contenuto).hexdigest()
         asset = {"name": nome, "size": len(contenuto), "browser_download_url": f"{base}/scarica/{nome}"}
@@ -97,9 +97,9 @@ def test_ora_di_controllare():
 # --------------------------------------------------------- controllo e scaricamento
 
 def test_controllo_trova_la_versione_nuova_senza_inviare_dati(github):
-    github.pubblica("0.11.0")
+    github.pubblica("0.99.0")
     r = agg.controlla()
-    assert r is not None and r.versione == "0.11.0"
+    assert r is not None and r.versione == "0.99.0"
     assert r.sha256 and r.pubblicato == "2026-12-20" and "Cosa nuova" in r.note
     richiesta = github.richieste[-1]
     assert richiesta["percorso"] == f"/repos/{agg.REPOSITORY}/releases/latest"  # nessun parametro, nessun dato
@@ -127,7 +127,7 @@ def test_rilascio_senza_setup(github):
 
 @pytest.mark.parametrize("digest,file_sha", [(True, False), (False, True)])
 def test_scarica_e_verifica(github, tmp_path, digest, file_sha):
-    github.pubblica("0.11.0", digest=digest, file_sha=file_sha)
+    github.pubblica("0.99.0", digest=digest, file_sha=file_sha)
     passi = []
     file = agg.scarica(agg.controlla(), tmp_path, avanzamento=lambda f, t, _: passi.append((f, t)))
     assert file.read_bytes() == SETUP
@@ -136,21 +136,21 @@ def test_scarica_e_verifica(github, tmp_path, digest, file_sha):
 
 
 def test_scarica_rifiuta_file_alterato(github, tmp_path):
-    github.pubblica("0.11.0", contenuto=SETUP, sha=hashlib.sha256(b"altro").hexdigest())
+    github.pubblica("0.99.0", contenuto=SETUP, sha=hashlib.sha256(b"altro").hexdigest())
     with pytest.raises(agg.ErroreAggiornamento, match="impronta"):
         agg.scarica(agg.controlla(), tmp_path)
     assert not list(tmp_path.iterdir())  # niente file mezzo scaricato o sbagliato
 
 
 def test_scarica_senza_impronta_non_parte(github, tmp_path):
-    github.pubblica("0.11.0", digest=False, file_sha=False)
+    github.pubblica("0.99.0", digest=False, file_sha=False)
     with pytest.raises(agg.ErroreAggiornamento, match="impronta"):
         agg.scarica(agg.controlla(), tmp_path)
     assert all("/scarica/" not in r["percorso"] for r in github.richieste)  # nemmeno scaricato
 
 
 def test_scarica_annullato(github, tmp_path):
-    github.pubblica("0.11.0")
+    github.pubblica("0.99.0")
     with pytest.raises(agg.ErroreAggiornamento, match="annullato"):
         agg.scarica(agg.controlla(), tmp_path, annullato=lambda: True)
     assert not list(tmp_path.iterdir())
@@ -164,10 +164,10 @@ def test_preferenze_nuove_e_copie(tmp_path):
     p.controlla_aggiornamenti = False
     assert p.aggiornamenti_scelti
     p.ultimo_controllo_aggiornamenti = datetime(2026, 12, 1, 9, 30)
-    p.versione_saltata = "0.11.0"
+    p.versione_saltata = "0.99.0"
     p.salva()
     q = Preferenze(str(tmp_path / "p.ini"))
-    assert q.ultimo_controllo_aggiornamenti == datetime(2026, 12, 1, 9, 30) and q.versione_saltata == "0.11.0"
+    assert q.ultimo_controllo_aggiornamenti == datetime(2026, 12, 1, 9, 30) and q.versione_saltata == "0.99.0"
     from localfinance.servizi import copie
     assert {"avvio", "aggiornamenti"} <= set(copie.SEZIONI_LOCALI)  # non viaggiano con le copie
 
@@ -404,12 +404,12 @@ def test_esito_controllo(finestra, github):
     assert p.ultimo_controllo_aggiornamenti is not None
     assert "Ultimo controllo" in finestra.pagina_impostazioni.ultimo_controllo.text()
 
-    github.pubblica("0.11.0")
+    github.pubblica("0.99.0")
     r = agg.controlla()
     mostrati = []
     finestra._esito_controllo(r, manuale=False, esegui=lambda d: mostrati.append(d))
     assert len(mostrati) == 1
-    p.versione_saltata = "0.11.0"
+    p.versione_saltata = "0.99.0"
     finestra._esito_controllo(r, manuale=False, esegui=lambda d: mostrati.append(d))
     assert len(mostrati) == 1  # saltata: in automatico non si ripropone
     finestra._esito_controllo(r, manuale=True, esegui=lambda d: mostrati.append(d))
@@ -431,7 +431,7 @@ def test_dialogo_aggiornamento_installa_dopo_copia(qtbot, github, tmp_path, db_t
 
     with db.connessione():
         pass  # crea l'archivio
-    github.pubblica("0.11.0")
+    github.pubblica("0.99.0")
     r = agg.controlla()
     installati = []
     d = DialogoAggiornamento(r, Preferenze(str(tmp_path / "p.ini")), installa=installati.append,
@@ -440,14 +440,14 @@ def test_dialogo_aggiornamento_installa_dopo_copia(qtbot, github, tmp_path, db_t
     d.avvia()
     qtbot.waitUntil(lambda: d.esito == "installato", timeout=15000)
     assert installati and installati[0].read_bytes() == SETUP
-    copie = list((db_temporaneo.parent / "copie-automatiche").glob("prima-di-aggiornare-a-0.11.0-*.zip"))
+    copie = list((db_temporaneo.parent / "copie-automatiche").glob("prima-di-aggiornare-a-0.99.0-*.zip"))
     assert len(copie) == 1
 
 
 def test_dialogo_aggiornamento_errore_e_salta(qtbot, github, tmp_path):
     from localfinance.aggiornamenti_ui import DialogoAggiornamento
 
-    github.pubblica("0.11.0", sha=hashlib.sha256(b"altro").hexdigest())
+    github.pubblica("0.99.0", sha=hashlib.sha256(b"altro").hexdigest())
     r = agg.controlla()
     installati = []
     p = Preferenze(str(tmp_path / "p.ini"))
@@ -458,7 +458,7 @@ def test_dialogo_aggiornamento_errore_e_salta(qtbot, github, tmp_path):
     qtbot.waitUntil(lambda: d.aggiorna.isEnabled(), timeout=15000)
     assert not installati and "impronta" in d.messaggio.text() and d.aggiorna.text() == "Riprova"
     d.salta.click()
-    assert d.esito == "saltata" and p.versione_saltata == "0.11.0"
+    assert d.esito == "saltata" and p.versione_saltata == "0.99.0"
 
 
 @pytest.mark.parametrize("oggi,fine", [("2026-12-02", "2026-11-30"), ("2026-12-27", "2026-11-30"),

@@ -41,6 +41,7 @@ def _macro():
 
 def test_mercati_vuota_poi_con_dati(finestra):
     pm = finestra.pagina_mercati
+    pm.scegli_scheda("economia")  # dalla 0.11 la prima scheda è la ricerca degli strumenti
     assert pm.vuoto.isVisibleTo(pm) and not pm.contenuto.isVisibleTo(pm)
     _macro()
     pm.aggiorna()

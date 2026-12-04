@@ -42,7 +42,8 @@ SEZIONI: tuple[Sezione, ...] = (
     Sezione("pianifica", "Pianifica", "target",
             "Simulazione futura, piano di accumulo, quante azioni comprare e prova dello stop sullo storico.", 7),
     Sezione("mercati", "Mercati", "world",
-            "Tasso BCE, inflazione dell'area euro, rendimento a 10 anni e cambio euro-dollaro, con una frase di lettura.", 7),
+            "Ricerca di azioni ed ETF nei registri ufficiali (ESMA e SEC) e quadro economico: tassi, inflazione, "
+            "rendimenti e cambi, con una frase di lettura.", 7),
     Sezione("dati", "Dati", "database",
             "Strumenti salvati con fonte e stato, aggiunta di strumenti, importazione di file e verifica delle fonti.", 3),
     Sezione("impostazioni", "Impostazioni", "settings",

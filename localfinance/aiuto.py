@@ -62,10 +62,16 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         ],
     ),
     "mercati": (
-        "Il quadro generale: tassi, inflazione, rendimenti e cambi, ciascuno con una frase di lettura.",
+        "Due schede: la ricerca di azioni ed ETF nei registri ufficiali e il quadro economico.",
         [
-            "I dati arrivano da fonti ufficiali (BCE, FRED) e si aggiornano con «Aggiorna dati».",
-            "Senza connessione vedi gli ultimi valori scaricati.",
+            "«Cerca azioni ed ETF»: scrivi un nome anche parziale («MSCI World», «Ferrari») o un ISIN. L'Europa "
+            "viene dal registro FIRDS dell'ESMA, gli Stati Uniti dall'elenco della SEC (serve il contatto SEC).",
+            "Scegli un risultato per vedere la scheda: tipo, ISIN, valuta, borse dove si negozia, accumulazione o "
+            "distribuzione per gli ETF.",
+            "«Analizza» (o doppio clic) apre lo strumento in Analisi; se non è salvato, scegli la borsa e l'app ne "
+            "scarica i prezzi.",
+            "«Economia»: tassi, inflazione, rendimenti e cambi da BCE e FRED, aggiornati con «Aggiorna dati». Se "
+            "qualcosa non arriva, la scheda dice quale indicatore e perché.",
         ],
     ),
     "dati": (
@@ -101,6 +107,11 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.11.0", [
+        "Mercati → «Cerca azioni ed ETF»: tutte le azioni e gli ETF delle borse europee (registro ufficiale "
+        "dell'ESMA) e le società USA (elenco della SEC), per nome o ISIN, con scheda e «Analizza».",
+        "Mercati → «Economia»: se gli indicatori non arrivano, la pagina dice quali e perché.",
+    ]),
     ("0.10.0", [
         "Primo avvio guidato: cartella dei dati, tema, come iniziare e aggiornamenti, in cinque passi.",
         "Aiuto completo: guida per ogni sezione (anche con F1), glossario con ricerca, scorciatoie, novità.",

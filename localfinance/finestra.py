@@ -227,6 +227,7 @@ class FinestraPrincipale(QMainWindow):
                 self.pagina_pianifica = p
             elif s.chiave == "mercati":
                 p = PaginaMercati(self.preferenze)
+                p.analizzaStrumento.connect(self.analizza_da_catalogo)
                 self.pagina_mercati = p
             else:
                 p = PaginaSegnaposto(s)
@@ -460,6 +461,8 @@ class FinestraPrincipale(QMainWindow):
 
     def _fine_aggiornamento(self, esito: dict) -> None:
         self.pagina_dati.registra_esiti(esito["strumenti"])
+        if esito.get("macro"):
+            self.pagina_mercati.registra_esiti(esito["macro"])
         self.pagina_analisi.ricarica_strumenti()
         self._prezzi_cambiati()
         self.avviso.mostra(esito["riepilogo"], 8000)
@@ -547,6 +550,15 @@ class FinestraPrincipale(QMainWindow):
                 log.info("Copia automatica: %s", fatta)
         except Exception:
             log.exception("Copia automatica non riuscita")
+
+    # --------------------------------------------------------------- catalogo
+    def analizza_da_catalogo(self, codice: str) -> None:
+        """Da Mercati → Cerca: apre lo strumento in Analisi; se non è salvato, propone di aggiungerlo."""
+        self.vai_a("analisi")
+        if db.strumento(codice):
+            self.pagina_analisi.mostra(codice)
+        else:
+            self.pagina_analisi.aggiungi(codice)
 
     # ------------------------------------------------------------------ aiuto
     def aiuto_sezione(self) -> None:

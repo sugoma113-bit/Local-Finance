@@ -1,15 +1,18 @@
-"""Pagina Mercati: tassi, inflazione, rendimenti e cambi da BCE (e FRED con chiave), con frasi di lettura."""
+"""Pagina Mercati: ricerca di azioni ed ETF nei registri ufficiali, e quadro economico (tassi, inflazione,
+rendimenti e cambi da BCE, e FRED con chiave) con frasi di lettura."""
 
 from __future__ import annotations
 
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -17,12 +20,14 @@ from PySide6.QtWidgets import (
 from finanza import chiavi, macro
 from finanza import grafici as calcoli
 
+from .cerca_strumenti import CercaStrumenti
 from .grafici_widget import GraficoSemplice
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
-from .widget_comuni import SelettorePeriodo
+from .widget_comuni import Pila, SelettorePeriodo
 
 GRUPPI = ("Area euro", "Cambi", "Stati Uniti")
+SCHEDE = (("cerca", "Cerca azioni ed ETF"), ("economia", "Economia: tassi, inflazione e cambi"))
 
 
 def _numero(x: float, decimali: int = 2) -> str:
@@ -67,13 +72,17 @@ class SchedaIndicatore(QFrame):
 
 
 class PaginaMercati(PaginaBase):
+    analizzaStrumento = Signal(str)
+
     def __init__(self, preferenze):
         super().__init__()
         self.preferenze = preferenze
         self._tema: Tema = TEMI["B"]
         self.schede: dict[str, SchedaIndicatore] = {}
+        self.ultimi_esiti: list[dict] = []
         self._costruisci()
         self.aggiorna()
+        self.scegli_scheda(str(self.preferenze.valore("mercati/scheda", "cerca")))
 
     def _costruisci(self) -> None:
         testa = QHBoxLayout()
@@ -83,12 +92,41 @@ class PaginaMercati(PaginaBase):
         testa.addWidget(self.data)
         self.corpo.addLayout(testa)
 
+        riga = QHBoxLayout()
+        riga.setSpacing(4)
+        self._gruppo_schede = QButtonGroup(self)
+        self.pulsanti_schede: dict[str, QPushButton] = {}
+        for chiave, testo in SCHEDE:
+            b = QPushButton(testo)
+            b.setCheckable(True)
+            b.setObjectName("pulsantePeriodo")
+            b.clicked.connect(lambda _=False, c=chiave: self.scegli_scheda(c))
+            self._gruppo_schede.addButton(b)
+            self.pulsanti_schede[chiave] = b
+            riga.addWidget(b)
+        riga.addStretch(1)
+        self.corpo.addLayout(riga)
+        self.pila = Pila()
+        self.corpo.addWidget(self.pila)
+
+        self.cerca = CercaStrumenti(self.preferenze)
+        self.cerca.analizza.connect(self.analizzaStrumento.emit)
+        self._indice_schede = {"cerca": self.pila.addWidget(self.cerca)}
+        economia = QWidget()
+        self._corpo_economia = QVBoxLayout(economia)
+        self._corpo_economia.setContentsMargins(0, 0, 0, 0)
+        self._corpo_economia.setSpacing(14)
+        self._indice_schede["economia"] = self.pila.addWidget(economia)
+
         self.vuoto, v = _riquadro()
         v.addWidget(_etichetta("Nessun dato ancora", "titoloRiquadro"))
         v.addWidget(_etichetta("Premi «Aggiorna dati» in alto: l'app scarica dalla Banca centrale europea tasso "
                                "ufficiale, inflazione, rendimenti dei titoli di Stato e cambi (non serve nessuna "
                                "chiave).", "testoSecondario"))
-        self.corpo.addWidget(self.vuoto)
+        self.esiti_vuoto = _etichetta("", "testoSecondario")
+        self.esiti_vuoto.setTextFormat(Qt.TextFormat.RichText)
+        v.addWidget(self.esiti_vuoto)
+        self._corpo_economia.addWidget(self.vuoto)
 
         self.contenuto = QWidget()
         c = QVBoxLayout(self.contenuto)
@@ -132,8 +170,26 @@ class PaginaMercati(PaginaBase):
         c.addWidget(riquadro)
         c.addWidget(_etichetta("Fonti: Banca centrale europea (Data Portal) e, con la chiave gratuita, FRED della "
                                "Federal Reserve di St. Louis. Frasi descrittive, nessuna previsione.", "testoSecondario"))
-        self.corpo.addWidget(self.contenuto)
+        self._corpo_economia.addWidget(self.contenuto)
         self.corpo.addStretch(1)
+
+    # -------------------------------------------------------------- schede
+    @property
+    def scheda(self) -> str:
+        return self._scheda
+
+    def scegli_scheda(self, chiave: str) -> None:
+        chiave = chiave if chiave in self._indice_schede else "cerca"
+        self._scheda = chiave
+        self.pulsanti_schede[chiave].setChecked(True)
+        self.pila.setCurrentIndex(self._indice_schede[chiave])
+        self.preferenze.scrivi("mercati/scheda", chiave)
+        self.data.setVisible(chiave == "economia")
+
+    def registra_esiti(self, esiti: list[dict]) -> None:
+        """Esiti dell'ultimo scaricamento degli indicatori: se qualcosa non va, la pagina dice cosa."""
+        self.ultimi_esiti = list(esiti or [])
+        self.aggiorna()
 
     def applica_tema(self, t: Tema) -> None:
         self._tema = t
@@ -145,6 +201,7 @@ class PaginaMercati(PaginaBase):
         quadro = macro.quadro()
         self.vuoto.setVisible(not quadro)
         self.contenuto.setVisible(bool(quadro))
+        self.esiti_vuoto.setText(self._testo_esiti())
         quando = macro.aggiornato_il()
         self.data.setText(f"Aggiornati il {pd.Timestamp(quando):%d/%m/%Y alle %H:%M}" if quando else "")
         if not quadro:
@@ -198,6 +255,22 @@ class PaginaMercati(PaginaBase):
         for combo in (self.indicatore, self.confronto):
             combo.blockSignals(False)
         self._indicatore_cambiato()
+
+    def _testo_esiti(self) -> str:
+        e = self.ultimi_esiti
+        if not e:
+            return ""
+        ok = [x for x in e if x["stato"] == "ok"]
+        errori = [x for x in e if x["stato"] == "errore"]
+        saltati = [x for x in e if x["stato"] == "saltato"]
+        righe = [f"Ultimo aggiornamento: {len(ok)} indicatori scaricati su {len(e)}."]
+        righe += [f"• {x['nome']}: {x['dettaglio']}" for x in errori[:8]]
+        if saltati:
+            righe.append(f"{len(saltati)} indicatori USA saltati: serve la chiave FRED.")
+        if ok and not macro.quadro():
+            righe.append("I dati sono stati scaricati ma non riesco a leggerli: segnalamelo, con questo messaggio.")
+        from html import escape
+        return "<br>".join(escape(r) for r in righe)
 
     def mostra(self, codice: str) -> None:
         i = self.indicatore.findData(codice)

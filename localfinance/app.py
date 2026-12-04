@@ -208,6 +208,24 @@ def controlli_funzionali(cartella: Path) -> str:
         if len(serie) == 0:
             raise RuntimeError("la BCE non ha restituito il cambio euro-dollaro")
         righe.append(f"BCE dal vivo: ok (cambio euro-dollaro {serie.iloc[-1]:.4f} del {serie.index[-1]:%d/%m/%Y})")
+        # ogni indicatore della sezione Mercati, uno per uno (un errore non ferma gli altri)
+        from finanza import macro
+        for ind in macro.INDICATORI:
+            if ind["fonte"] != "bce":
+                continue
+            try:
+                s_, origine = macro._scarica(ind, None)
+                righe.append(f"BCE {ind['codice']}: {len(s_)} valori, ultimo {s_.index[-1]:%d/%m/%Y} ({origine})")
+            except Exception as e:  # noqa: BLE001 - qui si registra, non si ferma la prova
+                righe.append(f"BCE {ind['codice']}: ERRORE {e}")
+        from finanza.fonti import esma
+        for testo, tipo in (("MSCI World", "etf"), ("Ferrari", "azioni"), ("IE00BK5BQT80", "tutti")):
+            trovati = esma.cerca(testo, tipo)
+            if not trovati:
+                raise RuntimeError(f"il registro ESMA non ha trovato «{testo}»")
+            t = trovati[0]
+            righe.append(f"ESMA «{testo}»: {len(trovati)} risultati; primo {t.nome} ({t.isin}, {t.cfi}, "
+                         f"{len(t.sedi)} sedi)")
     return "\n".join(righe) + "\n"
 
 
@@ -434,9 +452,27 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     passi.append(lambda: pn.widget().grab().save(str(cartella / "B_panoramica_patrimonio.png")))
     # Mercati
     pm, pp = finestra.pagina_mercati, finestra.pagina_pianifica
-    passi.append(lambda: finestra.vai_a("mercati", salva=False))
+    passi.append(lambda: (finestra.vai_a("mercati", salva=False), pm.scegli_scheda("economia")))
     passi.append(lambda: foto("B_mercati"))
     passi.append(lambda: pm.widget().grab().save(str(cartella / "B_mercati_intera.png")))
+
+    def catalogo_di_prova():
+        from finanza.catalogo import Voce
+        pm.scegli_scheda("cerca")
+        pm.cerca.campo.setText("vanguard all-world")
+        pm.cerca.mostra_risultati({"voci": [
+            Voce("ESMA", "Vanguard FTSE All-World UCITS ETF USD Accumulating", "ETF",
+                 "Fondo quotato in borsa (ETF), investe in titoli, accumula i proventi (non distribuisce).",
+                 isin="IE00BK5BQT80", valuta="USD", sedi=["Xetra", "Borsa Italiana ETFplus", "Euronext Amsterdam"],
+                 inizio="2019-07-23"),
+            Voce("ESMA", "Vanguard FTSE All-World UCITS ETF USD Distributing", "ETF",
+                 "Fondo quotato in borsa (ETF), investe in titoli, distribuisce i proventi.", isin="IE00B3RBWM25",
+                 valuta="USD", sedi=["Xetra", "Borsa Italiana ETFplus"], inizio="2012-05-22"),
+        ], "note": []})
+
+    passi.append(catalogo_di_prova)
+    passi.append(lambda: foto("B_mercati_cerca"))
+    passi.append(lambda: pm.scegli_scheda("economia"))
     # Pianifica, una schermata per scheda (con i dati dimostrativi)
     passi.append(lambda: finestra.vai_a("pianifica", salva=False))
     passi.append(pp.aggiorna_fonti)
