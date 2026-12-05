@@ -50,6 +50,8 @@ TERMINI = {
     "Curva dei rendimenti": "Confronto tra i rendimenti dei titoli di Stato a breve e a lungo termine. Se il breve rende più del lungo si dice «invertita», segnale storicamente associato a rallentamenti.",
     "Spread": "Differenza di rendimento tra due titoli, per esempio tra BTP italiani e titoli più sicuri: misura il rischio percepito.",
     "Rendimento ponderato per il tempo": "Rendimento che non dipende da quando e quanto hai versato: misura solo come sono andati gli investimenti. È quello giusto per confrontarsi con un indice.",
+    "Rendimento netto": "Il rendimento dopo commissioni, imposta di bollo e tasse sul guadagno. In Italia le tasse sono il 26% sui guadagni di azioni ed ETF e il 12,5% sui titoli di Stato; le regole usate dall'app sono in Impostazioni → Tasse e commissioni.",
+    "Imposta di bollo": "Imposta annuale dello 0,20% sul valore degli investimenti (azioni, ETF, obbligazioni) tenuti presso un intermediario. Si paga anche se non si vende.",
     "Dividendo": "Parte degli utili che una società distribuisce agli azionisti, di solito in denaro. Negli ETF «ad accumulazione» viene reinvestito invece di essere pagato.",
     "Candela": "Disegno di una giornata di prezzi: il corpo va dall'apertura alla chiusura, le linee sottili arrivano al massimo e al minimo. Verde se la chiusura è sopra l'apertura.",
     "Heikin-Ashi": "Candele «mediate» con il giorno precedente: smussano le oscillazioni e rendono più leggibile la tendenza, ma non mostrano i prezzi reali.",

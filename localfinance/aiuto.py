@@ -26,6 +26,10 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         [
             "Cerca tra gli strumenti salvati; se non c'è, premi Invio e l'app lo cerca nelle fonti per aggiungerlo.",
             "Scegli il periodo con i pulsanti sopra il grafico o con «Periodo libero»; i periodi si possono salvare.",
+            "Passa il cursore su un grafico: accanto compare il valore esatto di quel giorno (sul grafico dei "
+            "prezzi anche apertura, massimo, minimo, variazione, medie e stop).",
+            "Sotto il rendimento c'è il netto: tasse, commissioni e bollo per chi avesse investito la somma "
+            "indicata in Impostazioni. Per i titoli di Stato spunta «Titolo di Stato».",
             "«Mostra dettagli» apre rischio, segnali, fondamentali e confronto con altri strumenti.",
             "«Crea grafico» incrocia i dati che vuoi (prezzo, medie, volumi, rendimenti) e salva il grafico.",
             "I segnali dicono cosa è successo in passato dopo casi simili: non sono previsioni.",
@@ -37,6 +41,7 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
             "Aggiungi acquisti, vendite e dividendi a mano o importali da un file CSV o Excel (c'è un modello).",
             "Il rendimento è «ponderato per il tempo»: i versamenti non lo gonfiano.",
             "Lo stop può essere fisso sul prezzo di carico o «che sale col massimo».",
+            "«Netto se vendessi oggi» toglie al guadagno le commissioni di vendita e le tasse, titolo per titolo.",
             "Gli avvisi personalizzati (prezzo, stop, segnali) arrivano come notifiche di Windows.",
             "I dati dimostrativi DEMO servono a provare l'app e si cancellano con un clic.",
         ],
@@ -87,6 +92,8 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         [
             "Le chiavi delle fonti stanno nella cassaforte di Windows, non nei file dell'app.",
             "Le copie di sicurezza possono avere una password; ogni settimana l'app ne fa una automatica.",
+            "«Tasse e commissioni»: aliquote, bollo e costi degli ordini, ognuno valido da una data. Se qualcosa "
+            "cambia aggiungi una regola «da oggi»: i periodi passati restano con i valori di allora.",
             "Da qui puoi riaprire il primo avvio guidato e controllare gli aggiornamenti.",
         ],
     ),
@@ -107,6 +114,12 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.12.0", [
+        "Grafici: passando il cursore compare, accanto, il valore esatto di quel giorno, con un mirino.",
+        "Rendimento netto di tasse, commissioni e bollo in Analisi, e guadagno netto «se vendessi oggi» nel "
+        "Portafoglio.",
+        "Impostazioni → «Tasse e commissioni»: regole con data di validità, modificabili nel tempo.",
+    ]),
     ("0.11.0", [
         "Mercati → «Cerca azioni ed ETF»: tutte le azioni e gli ETF delle borse europee (registro ufficiale "
         "dell'ESMA) e le società USA (elenco della SEC), per nome o ISIN, con scheda e «Analizza».",

@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from finanza import db, fondamentali
+from finanza import db, fiscale, fondamentali
 from finanza import grafici as calcoli
 from finanza import segnali as motore_segnali
 from finanza.indicatori import pulisci
@@ -137,6 +137,15 @@ class PaginaAnalisi(PaginaBase):
         numeri.setSpacing(14)
         f1, self.valore_prezzo, self.sotto_prezzo = _riquadro_numero("Prezzo")
         f2, self.valore_rendimento, self.sotto_rendimento = _riquadro_numero("Rendimento nel periodo")
+        # netto di tasse e commissioni (regole in Impostazioni → Tasse e commissioni)
+        self.netto_rendimento = _etichetta("", "testoSecondario")
+        self.netto_rendimento.setTextFormat(Qt.TextFormat.RichText)
+        f2.layout().addWidget(self.netto_rendimento)
+        self.titolo_stato = QCheckBox("Titolo di Stato (aliquota ridotta)")
+        self.titolo_stato.setToolTip("Per BTP e altri titoli di Stato si applica l'aliquota ridotta (12,5% "
+                                     "predefinita). Vale solo per questo strumento.")
+        self.titolo_stato.toggled.connect(self._titolo_stato)
+        f2.layout().addWidget(self.titolo_stato)
         f3, self.valore_rischio, self.sotto_rischio = _riquadro_numero("Rischio (oscillazioni in un anno)")
         f4, self.valore_perdita, self.sotto_perdita = _riquadro_numero("Perdita massima nel periodo")
         for f in (f1, f2, f3, f4):
@@ -478,6 +487,9 @@ class PaginaAnalisi(PaginaBase):
             self.scelta.blockSignals(False)
         self._ohlc = db.carica_ohlc(ticker)
         self._chiusure = pulisci(self._ohlc["chiusura"]) if len(self._ohlc) else pd.Series(dtype=float)
+        self.titolo_stato.blockSignals(True)
+        self.titolo_stato.setChecked(bool(self.preferenze.valore(f"fiscale/stato/{ticker}", "")))
+        self.titolo_stato.blockSignals(False)
         self._limiti_date()
         self.scegli_periodo(self.periodo_rapido or calcoli.PERIODO_PREDEFINITO, ridisegna=False)
         self.aggiorna_grafico()
@@ -695,7 +707,8 @@ class PaginaAnalisi(PaginaBase):
         self.sotto_prezzo.setText(f"{_pct(n['variazione_giorno'])} rispetto al giorno prima · "
                                   f"{n['data']:%d/%m/%Y}" if n["data"] else "")
         self.valore_rendimento.setText(_pct(n["rendimento"]))
-        self.sotto_rendimento.setText(f"dal {self.inizio:%d/%m/%Y} al {self.fine:%d/%m/%Y}")
+        self.sotto_rendimento.setText(f"lordo, dal {self.inizio:%d/%m/%Y} al {self.fine:%d/%m/%Y}")
+        self.aggiorna_netto()
         self.valore_rischio.setText(n["rischio"].capitalize() if n["rischio"] else "—")
         self.sotto_rischio.setText(f"volatilità {_pct(n['volatilita'], False)} all'anno" if n["volatilita"] else
                                    "servono almeno 20 giorni")
@@ -712,6 +725,43 @@ class PaginaAnalisi(PaginaBase):
         if self.dettagli.isVisible():
             self._aggiorna_rischio()
             self.aggiorna_confronto()
+
+    # =============================================================== netto
+    def calcola_netto(self) -> dict | None:
+        """Rendimento netto di chi avesse investito la somma ipotetica all'inizio e venduto alla fine."""
+        if self.inizio is None or len(self._chiusure) == 0:
+            return None
+        periodo = self._chiusure.loc[pd.Timestamp(self.inizio):pd.Timestamp(self.fine)].dropna()
+        if len(periodo) < 2:
+            return None
+        try:
+            return fiscale.netto_periodo(float(periodo.iloc[0]), float(periodo.iloc[-1]), periodo.index[0].date(),
+                                         periodo.index[-1].date(), self.preferenze.capitale_ipotetico,
+                                         self.preferenze.regole_fiscali, self.titolo_stato.isChecked())
+        except ValueError:
+            return None
+
+    def aggiorna_netto(self) -> None:
+        r = self.calcola_netto()
+        if r is None:
+            self.netto_rendimento.setText("")
+            return
+        colore = self._tema.verde if r["netto"] > 0.0005 else self._tema.rosso if r["netto"] < -0.0005 else \
+            self._tema.testo
+        euro = lambda x: numero(x, 2) + " €"  # noqa: E731
+        self.netto_rendimento.setText(
+            f"Netto <b style='color:{colore}'>{_pct(r['netto'])}</b> su {numero(r['capitale'], 0)} € investiti")
+        self.netto_rendimento.setToolTip(
+            f"Stima per chi avesse investito {euro(r['capitale'])} all'inizio e venduto alla fine:\n"
+            f"commissioni {euro(r['commissioni'])} · bollo {euro(r['bollo'])} · tassa "
+            f"{numero(r['aliquota'] * 100, 1)}% sul guadagno {euro(r['tassa'])}\n"
+            f"Si ritrovano {euro(r['finale'])} (guadagno netto {euro(r['guadagno_netto'])}).\n"
+            "Il cambio di valuta non è considerato. Regole e somma in Impostazioni → Tasse e commissioni.")
+
+    def _titolo_stato(self, attivo: bool) -> None:
+        if self.ticker:
+            self.preferenze.scrivi(f"fiscale/stato/{self.ticker}", "1" if attivo else "")
+        self.aggiorna_netto()
 
     # ============================================================ dettagli
     def _mostra_dettagli(self, attivo: bool) -> None:

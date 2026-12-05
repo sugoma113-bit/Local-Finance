@@ -357,6 +357,17 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     passi.append(lambda: pa.scegli_periodo("6M"))
     passi.append(lambda: pa.casella_segnali.setChecked(True))
     passi.append(lambda: foto("B_analisi_segnali_sul_grafico"))
+
+    def mirino_al_centro():
+        g = pa.grafico
+        xs = g._x if hasattr(g, "_x") else None
+        if xs is not None and len(xs):
+            i = len(xs) * 2 // 3
+            g.mirino.mostra_a(float(xs[i]), float(g._y[i]))
+
+    passi.append(mirino_al_centro)
+    passi.append(lambda: foto("B_analisi_valore_sotto_il_cursore"))
+    passi.append(lambda: pa.grafico.mirino.nascondi())
     passi.append(lambda: pa.casella_segnali.setChecked(False))
     passi.append(lambda: pa.tipo.setCurrentIndex(pa.tipo.findData("linea")))
     passi.append(lambda: pa.confronti[0].setCurrentIndex(pa.confronti[0].findData("AAPL")))
@@ -576,6 +587,7 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     passi.append(lambda: prova_avvio.novita.close())
     passi.append(lambda: (finestra.vai_a("impostazioni", salva=False),
                           foto_impostazioni_intera("C_impostazioni_aggiornamenti")))
+    passi.append(lambda: finestra.pagina_impostazioni.tasse.grab().save(str(cartella / "C_tasse_e_commissioni.png")))
     # testo grande e colori per daltonici
     passi.append(lambda: setattr(p, "dimensione_testo", "grande"))
     passi.append(lambda: setattr(p, "daltonici", True))

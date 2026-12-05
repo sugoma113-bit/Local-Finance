@@ -55,6 +55,94 @@ def decimali_per(valori) -> int:
     return 4 if v < 1 else 3 if v < 10 else 2
 
 
+class Mirino:
+    """Linee a croce e riquadro con i valori, vicino al cursore, per un grafico pyqtgraph.
+
+    testi(x_vista) → (x della voce più vicina, y del punto da evidenziare o None, testo) oppure None.
+    """
+
+    def __init__(self, plot: pg.PlotItem, testi):
+        self.plot = plot
+        self._testi = testi
+        self.verticale = pg.InfiniteLine(angle=90, movable=False)
+        self.orizzontale = pg.InfiniteLine(angle=0, movable=False)
+        self.punto = pg.ScatterPlotItem(size=8)
+        self.riquadro = pg.TextItem(anchor=(0, 1))
+        for o in (self.verticale, self.orizzontale, self.punto, self.riquadro):
+            o.setZValue(30)
+        self.riquadro.setZValue(31)
+        self._proxy = pg.SignalProxy(plot.scene().sigMouseMoved, rateLimit=40, slot=self._muovi)
+        self.nascondi()
+
+    def applica_tema(self, t: Tema) -> None:
+        penna = pg.mkPen(con_trasparenza(t.testo_secondario, 0.7), width=1, style=Qt.PenStyle.DashLine)
+        self.verticale.setPen(penna)
+        self.orizzontale.setPen(penna)
+        self.punto.setBrush(pg.mkBrush(t.principale))
+        self.punto.setPen(pg.mkPen(t.superficie, width=1.5))
+        self.riquadro.fill = pg.mkBrush(con_trasparenza(t.superficie_alta, 0.94))
+        self.riquadro.border = pg.mkPen(con_trasparenza(t.bordo, 1.0))
+        self.riquadro.setColor(t.testo)
+
+    def aggiungi(self) -> None:
+        """Da richiamare dopo ogni plot.clear()."""
+        for o in (self.verticale, self.orizzontale, self.punto, self.riquadro):
+            if o.scene() is None:
+                self.plot.addItem(o, ignoreBounds=True)
+        self.nascondi()
+
+    def nascondi(self) -> None:
+        for o in (self.verticale, self.orizzontale, self.punto, self.riquadro):
+            o.hide()
+
+    @property
+    def testo(self) -> str:
+        return self.riquadro.toPlainText() if self.riquadro.isVisible() else ""
+
+    def mostra_a(self, x: float, y: float) -> bool:
+        """Mostra il mirino al punto (x, y) in coordinate del grafico; usato dal mouse e dai test."""
+        voce = self._testi(x)
+        if voce is None or self.verticale.scene() is None:
+            self.nascondi()
+            return False
+        xv, yv, testo = voce
+        self.verticale.setPos(xv)
+        self.verticale.show()
+        if yv is not None and np.isfinite(yv):
+            self.orizzontale.setPos(yv)
+            self.orizzontale.show()
+            self.punto.setData([xv], [yv])
+            self.punto.show()
+        else:
+            self.orizzontale.hide()
+            self.punto.hide()
+        self.riquadro.setText(testo)
+        (x0, x1), (y0, y1) = self.plot.getViewBox().viewRange()
+        a_destra = x < (x0 + x1) / 2
+        in_alto = y > (y0 + y1) / 2
+        # il riquadro sta accanto al cursore, dal lato dove c'è spazio
+        self.riquadro.setAnchor((-0.06 if a_destra else 1.06, -0.12 if in_alto else 1.12))
+        self.riquadro.setPos(x, y)
+        self.riquadro.show()
+        return True
+
+    def _muovi(self, evento) -> None:
+        pos = evento[0]
+        vb = self.plot.getViewBox()
+        if not vb.sceneBoundingRect().contains(pos):
+            self.nascondi()
+            return
+        p = vb.mapSceneToView(pos)
+        self.mostra_a(p.x(), p.y())
+
+
+def piu_vicino(xs: np.ndarray, x: float) -> int:
+    i = int(np.clip(np.searchsorted(xs, x), 0, len(xs) - 1))
+    if i > 0 and abs(xs[i - 1] - x) < abs(xs[i] - x):
+        i -= 1
+    return i
+
+
 class AsseDate(pg.AxisItem):
     """Asse delle date con i mesi in italiano."""
 
@@ -193,13 +281,11 @@ class GraficoPrezzi(QWidget):
         self._segnali_per_giorno: dict = {}
         self._log = False
         self._limiti: list = []
-        # valori al passaggio del mouse
-        self.linea_mouse = pg.InfiniteLine(angle=90, movable=False)
-        self.etichetta = pg.TextItem(anchor=(0, 0))
-        self.etichetta.setZValue(20)
+        # valori al passaggio del mouse: mirino e riquadro accanto al cursore
         self._x = np.array([])
+        self._y = np.array([])
         self._righe: list[str] = []
-        self._movimento = pg.SignalProxy(self.prezzi.scene().sigMouseMoved, rateLimit=30, slot=self._mouse)
+        self.mirino = Mirino(self.prezzi, self._voce_mouse)
         self.prezzi.scene().sigMouseClicked.connect(self._clic)
         self.vuoto = pg.TextItem("", anchor=(0.5, 0.5))
         self.mostra_volumi(False)
@@ -213,13 +299,10 @@ class GraficoPrezzi(QWidget):
             _applica_tema_plot(plot, t)
         self.navigatore.showGrid(x=False, y=False)
         self.regione.setBrush(pg.mkBrush(con_trasparenza(t.principale, 0.18)))
+        self.mirino.applica_tema(t)
         for linea in self.regione.lines:
             linea.setPen(pg.mkPen(t.principale, width=2))
             linea.setHoverPen(pg.mkPen(t.testo, width=3))
-        self.linea_mouse.setPen(pg.mkPen(t.testo_secondario, width=1, style=Qt.PenStyle.DashLine))
-        self.etichetta.fill = pg.mkBrush(con_trasparenza(t.superficie_alta, 0.92))
-        self.etichetta.border = pg.mkPen(t.bordo)
-        self.etichetta.setColor(t.testo)
 
     def mostra_volumi(self, si: bool) -> None:
         si = bool(si)
@@ -251,6 +334,7 @@ class GraficoPrezzi(QWidget):
         self._x = x
         self._log = log
         y = df["chiusura"].to_numpy(float)
+        self._y = np.log10(y) if log else y
         alti = df["massimo"].where(df["massimo"].notna(), df["chiusura"]).to_numpy(float) \
             if tipo in ("candele", "ohlc", "heikin") else y
         bassi = df["minimo"].where(df["minimo"].notna(), df["chiusura"]).to_numpy(float) \
@@ -297,11 +381,8 @@ class GraficoPrezzi(QWidget):
         self._segnali_per_giorno: dict = {}
         if segnali:
             self._disegna_segnali(segnali, df, trasforma)
-        self.prezzi.addItem(self.linea_mouse, ignoreBounds=True)
-        self.prezzi.addItem(self.etichetta, ignoreBounds=True)
-        self.linea_mouse.hide()
-        self.etichetta.hide()
-        self._righe = self._testi(tipo, df)
+        self.mirino.aggiungi()
+        self._righe = self._testi(tipo, df, medie or {}, stop)
         self.mostra_intervallo(inizio, fine)
 
     def _disegna_segnali(self, segnali: list[tuple], df: pd.DataFrame, trasforma) -> None:
@@ -334,10 +415,13 @@ class GraficoPrezzi(QWidget):
                 self.prezzi.addItem(pg.ScatterPlotItem(xs, ys, symbol=simbolo, size=11, pen=pg.mkPen(t.sfondo),
                                                        brush=pg.mkBrush(colore)))
 
-    def _testi(self, tipo: str, df: pd.DataFrame) -> list[str]:
+    def _testi(self, tipo: str, df: pd.DataFrame, medie: dict | None = None, stop: pd.Series | None = None) -> list[str]:
         d = self._decimali
         righe = []
         candele = tipo in ("candele", "ohlc", "heikin")
+        precedente = df["chiusura"].shift(1)
+        medie = {n: s_.reindex(df.index) for n, s_ in (medie or {}).items() if len(s_)}
+        stop = stop.reindex(df.index) if stop is not None and len(stop) else None
         for giorno, r in df.iterrows():
             testo = f"{giorno:%d/%m/%Y}\n"
             if candele:
@@ -345,6 +429,15 @@ class GraficoPrezzi(QWidget):
                           f"Minimo {numero(r['minimo'], d)}\nChiusura {numero(r['chiusura'], d)}")
             else:
                 testo += f"Chiusura {numero(r['chiusura'], d)}"
+            p = precedente.get(giorno)
+            if p is not None and np.isfinite(p) and p:
+                var = (r["chiusura"] / p - 1) * 100
+                testo += f"\nVariazione {'+' if var >= 0 else ''}{numero(var, 2)}%"
+            for n, s_ in medie.items():
+                if np.isfinite(s_.get(giorno, np.nan)):
+                    testo += f"\nMedia {n} giorni {numero(s_[giorno], d)}"
+            if stop is not None and np.isfinite(stop.get(giorno, np.nan)):
+                testo += f"\nStop {numero(stop[giorno], d)}"
             if np.isfinite(r.get("volume", np.nan)):
                 testo += f"\nVolume {numero(r['volume'], 0)}"
             for voce in self._segnali_per_giorno.get(giorno, []):
@@ -420,27 +513,14 @@ class GraficoPrezzi(QWidget):
         inizio, fine = self.intervallo_visibile()
         self.intervalloCambiato.emit(inizio, fine)
 
-    def _mouse(self, evento) -> None:
-        pos = evento[0]
-        if not len(self._x) or not self.prezzi.sceneBoundingRect().contains(pos):
-            self.linea_mouse.hide()
-            self.etichetta.hide()
-            return
-        punto = self.prezzi.getViewBox().mapSceneToView(pos)
-        i = int(np.clip(np.searchsorted(self._x, punto.x()), 0, len(self._x) - 1))
-        if i > 0 and abs(self._x[i - 1] - punto.x()) < abs(self._x[i] - punto.x()):
-            i -= 1
-        self.linea_mouse.setPos(self._x[i])
-        self.linea_mouse.show()
-        self.etichetta.setText(self._righe[i])
-        (x0, x1), (y0, y1) = self.prezzi.getViewBox().viewRange()
-        a_destra = self._x[i] < (x0 + x1) / 2
-        self.etichetta.setAnchor((0, 0) if a_destra else (1, 0))
-        self.etichetta.setPos(self._x[i] + (x1 - x0) * (0.01 if a_destra else -0.01), y1)
-        self.etichetta.show()
+    def _voce_mouse(self, x: float):
+        if not len(self._x) or len(self._righe) != len(self._x):
+            return None
+        i = piu_vicino(self._x, x)
+        return self._x[i], self._y[i] if i < len(self._y) else None, self._righe[i]
 
     def valore_mostrato(self) -> str:
-        return self.etichetta.toPlainText() if self.etichetta.isVisible() else ""
+        return self.mirino.testo
 
     def _clic(self, evento) -> None:
         if evento.double() and self.prezzi.sceneBoundingRect().contains(evento.scenePos()):
@@ -458,14 +538,52 @@ class GraficoSemplice(pg.PlotWidget):
         self.setMouseEnabled(x=True, y=False)
         self.destra: pg.ViewBox | None = None
         self.legenda = None
+        # serie lette dal mirino: (nome, x in secondi, valori, decimali, suffisso, a destra)
+        self._serie_mouse: list[tuple] = []
+        self._per_mese = False
+        self.mirino = Mirino(self.getPlotItem(), self._voce_mouse)
         self.applica_tema(self._tema)
 
     def applica_tema(self, t: Tema) -> None:
         self._tema = t
         self.setBackground(t.superficie)
         _applica_tema_plot(self.getPlotItem(), t)
+        self.mirino.applica_tema(t)
+
+    def _registra(self, nome: str, x, valori, decimali: int | None = None, suffisso: str = "",
+                  a_destra: bool = False) -> None:
+        v = np.asarray(valori, float)
+        self._serie_mouse.append((nome, np.asarray(x, float), v,
+                                  decimali if decimali is not None else decimali_per(v[np.isfinite(v)]),
+                                  suffisso, a_destra))
+
+    def _voce_mouse(self, x: float):
+        serie = [s_ for s_ in self._serie_mouse if len(s_[1])]
+        if not serie:
+            return None
+        principale = serie[0]
+        i = piu_vicino(principale[1], x)
+        xv = principale[1][i]
+        g = da_secondi(xv)
+        righe = [f"{MESI[g.month - 1]} {g.year}" if self._per_mese else f"{g:%d/%m/%Y}"]
+        y_punto = None
+        for nome, xs, vs, dec, suff, a_destra in serie:
+            j = piu_vicino(xs, xv)
+            if abs(xs[j] - xv) > 20 * GIORNO or not np.isfinite(vs[j]):
+                continue
+            righe.append(f"{nome}: {numero(vs[j], dec)}{suff}" if nome else f"{numero(vs[j], dec)}{suff}")
+            if y_punto is None and not a_destra:
+                y_punto = vs[j]
+                if self.getPlotItem().ctrl.logYCheck.isChecked() and y_punto > 0:
+                    y_punto = float(np.log10(y_punto))
+        return xv, y_punto, "\n".join(righe)
+
+    def valore_mostrato(self) -> str:
+        return self.mirino.testo
 
     def pulisci(self) -> None:
+        self._serie_mouse = []
+        self._per_mese = False
         self.getPlotItem().clear()
         if self.destra is not None:
             self.destra.clear()
@@ -475,6 +593,7 @@ class GraficoSemplice(pg.PlotWidget):
             self.legenda = None
         self.getPlotItem().legend = None  # altrimenti la prossima legenda sarebbe quella appena tolta
         self.getPlotItem().setLogMode(False, False)
+        self.mirino.aggiungi()
 
     def colori(self) -> list[str]:
         t = self._tema
@@ -486,6 +605,7 @@ class GraficoSemplice(pg.PlotWidget):
         if len(serie) == 0:
             return
         x = secondi(serie.index)
+        self._registra("Dal massimo", x, serie.to_numpy(float) * 100, 1, "%")
         self.plot(x, serie.to_numpy(float) * 100, pen=pg.mkPen(t.rosso, width=1.5), fillLevel=0,
                   brush=pg.mkBrush(con_trasparenza(t.rosso, 0.25)))
         self.getPlotItem().setLabel("left", "% dal massimo")
@@ -525,6 +645,7 @@ class GraficoSemplice(pg.PlotWidget):
             colore = tr.get("colore") or colori[i % len(colori)]
             x = secondi(tr["date"])
             y = np.asarray(tr["valori"], float)
+            self._registra(tr["nome"], x, y, a_destra=tr.get("asse") == "destra")
             if tipo == "barre":
                 larghezza = float(np.median(np.diff(x))) * 0.7 if len(x) > 1 else GIORNO
                 oggetto = pg.BarGraphItem(x=x, height=y, width=larghezza, brush=pg.mkBrush(con_trasparenza(colore, 0.7)),
@@ -559,6 +680,9 @@ class GraficoSemplice(pg.PlotWidget):
         self.legenda.setLabelTextColor(self._tema.testo)
         x = secondi(df.index) + 15 * 86400  # centro del mese
         larghezza = 26 * 86400 / max(1, len(colonne))
+        self._per_mese = True
+        for colonna, nome, _ in colonne + ([linea] if linea else []):
+            self._registra(nome, x, df[colonna].to_numpy(float), 2, " €")
         for k, (colonna, nome, colore) in enumerate(colonne):
             spost = (k - (len(colonne) - 1) / 2) * larghezza
             barre = pg.BarGraphItem(x=x + spost, height=df[colonna].to_numpy(float), width=larghezza * 0.9,
@@ -591,6 +715,11 @@ class GraficoSemplice(pg.PlotWidget):
             fascia = pg.FillBetweenItem(a, b, brush=pg.mkBrush(con_trasparenza(t.principale, forza)))
             pi.addItem(fascia)
             self.legenda.addItem(pg.PlotDataItem(pen=pg.mkPen(con_trasparenza(t.principale, forza * 2.5), width=8)), nome)
+        self._registra("Mediana", x, df["p50"].to_numpy(float), 0, " €")
+        for col, nome in (("p25", "Scenario sfavorevole (1 su 4)"), ("p75", "Scenario favorevole (1 su 4)")):
+            self._registra(nome, x, df[col].to_numpy(float), 0, " €")
+        if "versato" in df:
+            self._registra("Soldi versati", x, df["versato"].to_numpy(float), 0, " €")
         mediana = pg.PlotDataItem(x, df["p50"].to_numpy(float), pen=pg.mkPen(t.principale, width=2.5), name="Mediana")
         pi.addItem(mediana)
         if "versato" in df:

@@ -201,6 +201,29 @@ class Preferenze:
     def versione_saltata(self, v: str) -> None:
         self._s.setValue("aggiornamenti/saltata", str(v or ""))
 
+    # tasse e commissioni (regole con data di validità)
+    @property
+    def regole_fiscali(self) -> list:
+        from finanza import fiscale
+        return fiscale.da_testo(str(self._s.value("fiscale/regole", "") or ""))
+
+    @regole_fiscali.setter
+    def regole_fiscali(self, regole: list) -> None:
+        from finanza import fiscale
+        self._s.setValue("fiscale/regole", fiscale.a_testo(regole))
+
+    @property
+    def capitale_ipotetico(self) -> float:
+        try:
+            v = float(self._s.value("fiscale/capitale", 1000))
+        except (TypeError, ValueError):
+            v = 1000.0
+        return v if v > 0 else 1000.0
+
+    @capitale_ipotetico.setter
+    def capitale_ipotetico(self, v: float) -> None:
+        self._s.setValue("fiscale/capitale", float(v))
+
     # valori liberi (per esempio le scelte della sezione Analisi)
     def valore(self, chiave: str, predefinito=None):
         v = self._s.value(chiave)

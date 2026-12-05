@@ -245,6 +245,7 @@ class FinestraPrincipale(QMainWindow):
         self.pagina_impostazioni.archivioCambiato.connect(self.ricarica_pagine)
         self.pagina_impostazioni.controllaAggiornamenti.connect(lambda: self.controlla_aggiornamenti(manuale=True))
         self.pagina_impostazioni.riapriPrimoAvvio.connect(self.riapri_primo_avvio)
+        self.pagina_impostazioni.fiscaleCambiato.connect(self._fiscale_cambiato)
         self.pagina_impostazioni.segnaliCambiati.connect(self.pagina_panoramica.aggiorna)
         po, pa = self.pagina_portafoglio, self.pagina_panoramica
         po.avviso.connect(self.avviso.mostra)
@@ -550,6 +551,11 @@ class FinestraPrincipale(QMainWindow):
                 log.info("Copia automatica: %s", fatta)
         except Exception:
             log.exception("Copia automatica non riuscita")
+
+    def _fiscale_cambiato(self) -> None:
+        self.pagina_analisi.aggiorna_netto()
+        if len(getattr(self.pagina_portafoglio, "_operazioni", [])):
+            self.pagina_portafoglio.aggiorna_netto()
 
     # --------------------------------------------------------------- catalogo
     def analizza_da_catalogo(self, codice: str) -> None:

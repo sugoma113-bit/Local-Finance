@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import db
+from finanza import db, fiscale
 from finanza import grafici as calcoli
 from finanza import operazioni as ops
 from finanza.formati import analizza_numero
@@ -429,6 +429,9 @@ class PaginaPortafoglio(PaginaBase):
         f3, self.valore_oggi, self.sotto_oggi = riquadro_numero("Oggi")
         f4, self.valore_periodo, self.sotto_periodo = riquadro_numero("Rendimento nel periodo")
         f2.setToolTip("Valore attuale + vendite e dividendi incassati − soldi versati negli acquisti.")
+        self.netto_guadagno = _etichetta("", "testoSecondario")
+        self.netto_guadagno.setTextFormat(Qt.TextFormat.RichText)
+        f2.layout().addWidget(self.netto_guadagno)
         f4.setToolTip("Rendimento ponderato per il tempo: non conta i soldi aggiunti o tolti nel periodo.")
         for f in (f1, f2, f3, f4):
             numeri.addWidget(f, 1)
@@ -615,6 +618,7 @@ class PaginaPortafoglio(PaginaBase):
         colora(self.valore_guadagno, t["guadagno_totale"], self._tema)
         self.sotto_guadagno.setText(f"{pct(t['guadagno_totale_pct'])} su {euro(t['versato'], 0)} versati · "
                                     f"dividendi {euro(t['dividendi'], 0)}")
+        self.aggiorna_netto()
         self.valore_oggi.setText(euro(t["oggi"], segno=True) if t["oggi"] is not None else "—")
         colora(self.valore_oggi, t["oggi"], self._tema)
         self.sotto_oggi.setText(f"{pct(t['oggi_pct'], decimali=2)} rispetto alla chiusura precedente"
@@ -628,6 +632,33 @@ class PaginaPortafoglio(PaginaBase):
                         + ": contati 1:1 in euro finché non premi «Aggiorna dati».")
         self.note.setText(" ".join(note))
         self.note.setVisible(bool(note))
+
+    def calcola_netto(self) -> dict:
+        """Se vendessi oggi tutte le posizioni aperte: commissioni di vendita e tasse sui guadagni, titolo per
+        titolo (senza compensare le perdite), secondo Impostazioni → Tasse e commissioni."""
+        regole = self.preferenze.regole_fiscali
+        pos = self.valutazione.posizioni
+        commissioni = tasse = 0.0
+        for r in pos.itertuples():
+            stato = bool(self.preferenze.valore(f"fiscale/stato/{r.ticker}", ""))
+            x = fiscale.netto_se_vendessi(float(r.valore_eur), float(r.costo_eur), regole, titoli_stato=stato)
+            commissioni += x["commissione"]
+            tasse += x["tassa"]
+        lordo = self.valutazione.totali["guadagno_totale"]
+        return {"commissioni": commissioni, "tasse": tasse, "netto": lordo - commissioni - tasse}
+
+    def aggiorna_netto(self) -> None:
+        if not len(self.valutazione.posizioni):
+            self.netto_guadagno.setText("")
+            return
+        n = self.calcola_netto()
+        colore = self._tema.verde if n["netto"] > 0.005 else self._tema.rosso if n["netto"] < -0.005 else self._tema.testo
+        self.netto_guadagno.setText(f"Netto se vendessi oggi: <b style='color:{colore}'>{euro(n['netto'], segno=True)}"
+                                    "</b>")
+        self.netto_guadagno.setToolTip(
+            f"Commissioni di vendita {euro(n['commissioni'])} e tasse sui guadagni {euro(n['tasse'])}, titolo per "
+            "titolo, senza compensare le perdite.\nLe commissioni già pagate sono comprese nei costi; il bollo, "
+            "addebitato ogni anno dalla banca, non è incluso.\nRegole in Impostazioni → Tasse e commissioni.")
 
     def _periodo_cambiato(self, *_):
         self.preferenze.scrivi("portafoglio/periodo", self.selettore.chiave or "")

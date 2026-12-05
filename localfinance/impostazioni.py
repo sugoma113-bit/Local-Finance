@@ -102,6 +102,7 @@ class PaginaImpostazioni(PaginaBase):
     avviso = Signal(str)
     controllaAggiornamenti = Signal()
     riapriPrimoAvvio = Signal()
+    fiscaleCambiato = Signal()
 
     def __init__(self, preferenze: Preferenze, dialoghi: Dialoghi | None = None):
         super().__init__()
@@ -119,6 +120,10 @@ class PaginaImpostazioni(PaginaBase):
         self._costruisci_notifiche()
         self._costruisci_bilancio()
         self._costruisci_versione2()
+        from .tasse_widget import RiquadroTasse
+        self.tasse = RiquadroTasse(self.preferenze)
+        self.tasse.regoleCambiate.connect(self.fiscaleCambiato.emit)
+        self.corpo.addWidget(self.tasse)
         self._costruisci_aggiornamenti()
         self.corpo.addStretch(1)
         self.aggiorna_tutto()
@@ -969,6 +974,10 @@ class PaginaImpostazioni(PaginaBase):
         self._aggiorna_investimenti()
         self._aggiorna_segnali()
         self._aggiorna_aggiornamenti()
+        self.tasse.mostra(self.preferenze.regole_fiscali)
+        self.tasse.capitale.blockSignals(True)
+        self.tasse.capitale.setValue(self.preferenze.capitale_ipotetico)
+        self.tasse.capitale.blockSignals(False)
 
     def applica_tema(self, tema: Tema) -> None:
         self._aggiorna_aspetto()
