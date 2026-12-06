@@ -78,7 +78,7 @@ jobs:
           $prova = Join-Path $env:RUNNER_TEMP "prova-avvio"
           $env:LOCALFINANCE_PROVA_RETE = "1"   # prova dal vivo con la BCE (dati pubblici, senza chiave)
           $proc = Start-Process "$dest\LocalFinance.exe" -ArgumentList "--prova-avvio","`"$prova`"" -PassThru
-          if (-not $proc.WaitForExit(180000)) { $proc.Kill(); throw "L'app non si è chiusa entro 3 minuti" }
+          if (-not $proc.WaitForExit(480000)) { $proc.Kill(); throw "L'app non si è chiusa entro 8 minuti" }
           $esito = Get-Content "$prova\esito.txt" -Raw
           Write-Host $esito
           if (-not $esito.StartsWith("OK")) { throw "Prova di avvio fallita" }

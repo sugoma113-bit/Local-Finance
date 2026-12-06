@@ -220,8 +220,12 @@ def controlli_funzionali(cartella: Path) -> str:
                 righe.append(f"BCE {ind['codice']}: ERRORE {e}")
         from finanza.fonti import esma
         import time
+        registro_fermo = False
         for testo, tipo, obbligatorio in (("Vanguard FTSE", "etf", True), ("Ferrari", "azioni", True),
                                           ("IE00BK5BQT80", "tutti", True), ("MSCI World", "etf", True)):
+            if registro_fermo:
+                righe.append(f"ESMA «{testo}»: saltata, registro non disponibile")
+                continue
             inizio = time.monotonic()
             try:
                 trovati, note = esma.cerca_con_note(testo, tipo)
@@ -231,6 +235,7 @@ def controlli_funzionali(cartella: Path) -> str:
                 if obbligatorio and not getattr(e, "temporaneo", False):
                     raise
                 righe.append(f"ESMA «{testo}»: non verificata, registro non disponibile ({e})")
+                registro_fermo = True
                 continue
             secondi = time.monotonic() - inizio
             if obbligatorio and not trovati:
