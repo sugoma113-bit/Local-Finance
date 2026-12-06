@@ -6,10 +6,11 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QAbstractSpinBox,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -386,6 +387,23 @@ class DialogoCategoria(QDialog):
 
 # =========================================================================== pagina
 
+class InvioCrea(QObject):
+    """Invio (o Invio del tastierino) su un campo del primo avvio del Bilancio crea i conti."""
+
+    def __init__(self, azione, parent=None):
+        super().__init__(parent)
+        self.azione = azione
+
+    def eventFilter(self, oggetto, evento) -> bool:  # noqa: N802
+        if evento.type() == QEvent.Type.KeyPress and evento.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            campo = oggetto if isinstance(oggetto, QAbstractSpinBox) else oggetto.parent()
+            if isinstance(campo, QAbstractSpinBox):
+                campo.interpretText()   # conta anche il saldo appena scritto
+            self.azione()
+            return True
+        return False
+
+
 class PaginaBilancio(PaginaBase):
     avviso = Signal(str)
     datiCambiati = Signal()
@@ -481,6 +499,7 @@ class PaginaBilancio(PaginaBase):
         self.scegli_scheda(str(self.preferenze.valore("bilancio/scheda", "riepilogo")))
 
     def _stato_vuoto(self) -> QWidget:
+        self._invio = InvioCrea(self.crea_conti_suggeriti, self)
         f, v = _riquadro()
         v.addWidget(_etichetta("Prepara i tuoi conti", "titoloRiquadro"))
         v.addWidget(_etichetta("Scegli i conti che usi e, se vuoi, scrivi il saldo di oggi (lo trovi nell'app della banca). "
@@ -493,6 +512,10 @@ class PaginaBilancio(PaginaBase):
             casella.setChecked(True)
             saldo = _soldi(minimo=-1_000_000)
             casella.toggled.connect(saldo.setEnabled)
+            casella.toggled.connect(self._aggiorna_pulsante_crea)
+            saldo.installEventFilter(self._invio)   # Invio nel saldo = «Crea i conti»
+            saldo.lineEdit().installEventFilter(self._invio)
+            casella.installEventFilter(self._invio)
             g.addWidget(casella, i, 0)
             g.addWidget(QLabel("saldo di oggi"), i, 1)
             g.addWidget(saldo, i, 2)
@@ -502,7 +525,12 @@ class PaginaBilancio(PaginaBase):
         r = QHBoxLayout()
         crea = QPushButton("Crea i conti")
         crea.setObjectName("principale")
+        crea.setDefault(True)
         crea.clicked.connect(self.crea_conti_suggeriti)
+        self.pulsante_crea = crea
+        altro = QPushButton("Aggiungi un altro conto…")
+        altro.setToolTip("Un conto di una banca che non è nell'elenco, con nome, tipo e saldo a tua scelta.")
+        altro.clicked.connect(lambda: self.nuovo_conto())
         prova = QPushButton("Prova con dati dimostrativi")
         prova.clicked.connect(self.creaDemo.emit)
         esempi = QPushButton("Estratti conto di prova…")
@@ -510,11 +538,20 @@ class PaginaBilancio(PaginaBase):
                           "l'importazione.")
         esempi.clicked.connect(lambda: self.crea_estratti_prova())
         r.addWidget(crea)
+        r.addWidget(altro)
         r.addWidget(prova)
         r.addWidget(esempi)
         r.addStretch(1)
         v.addLayout(r)
+        v.addWidget(_etichetta("Spunta i conti che usi, scrivi il saldo e premi «Crea i conti» (o Invio).",
+                               "testoSecondario"))
+        self._aggiorna_pulsante_crea()
         return f
+
+    def _aggiorna_pulsante_crea(self, *_) -> None:
+        n = sum(1 for c, _ in self.caselle_conti.values() if c.isChecked())
+        self.pulsante_crea.setText("Crea 1 conto" if n == 1 else f"Crea {n} conti" if n else "Crea i conti")
+        self.pulsante_crea.setEnabled(n > 0)
 
     def scegli_scheda(self, chiave: str) -> None:
         chiavi = [k for k, _ in SCHEDE]
@@ -1203,7 +1240,8 @@ class PaginaBilancio(PaginaBase):
             return
         saldi = {n: s.value() for n, (_, s) in self.caselle_conti.items()}
         n = bil.crea_conti_suggeriti(scelti, saldi)
-        self._cambiato(f"Creati {n} conti.")
+        self._cambiato("Creato 1 conto." if n == 1 else f"Creati {n} conti.")
+        self.scegli_scheda("conti")
 
     def importa_estratto(self, percorso=None) -> None:
         if len(bil.conti()) == 0:
@@ -1322,8 +1360,11 @@ class PaginaBilancio(PaginaBase):
         self._cambiato(f"Eliminati {len(sel)} movimenti.")
 
     def nuovo_conto(self) -> None:
+        primo = len(bil.conti()) == 0
         if self._esegui(DialogoConto(self)):
             self._cambiato("Conto creato.")
+            if primo:
+                self.scegli_scheda("conti")
 
     def modifica_conto(self) -> None:
         c = self.conto_selezionato()

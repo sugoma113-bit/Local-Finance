@@ -4,14 +4,16 @@ periodo; perdita dal massimo, distribuzione dei rendimenti, rendimenti mensili e
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
 import pyqtgraph as pg
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPicture
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView, QAbstractScrollArea, QApplication, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
 
 from finanza import grafici as calcoli
 from finanza.indicatori import MESI
@@ -39,8 +41,19 @@ def secondi(indice) -> np.ndarray:
     return idx.as_unit("s").asi8.astype(float)
 
 
+# limiti assoluti dell'asse delle date: oltre, Windows non sa convertire i secondi in date
+X_MINIMO = 0.0                    # 1/1/1970
+X_MASSIMO = 4102444800.0          # 1/1/2100
+_EPOCA = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
 def da_secondi(x: float) -> date:
-    return datetime.fromtimestamp(float(x), tz=timezone.utc).date()
+    """Secondi dal 1970 -> data. Non fallisce mai: fuori dall'intervallo 1970–2100 restituisce l'estremo."""
+    x = float(x)
+    if not np.isfinite(x):
+        x = X_MINIMO
+    x = min(max(x, X_MINIMO), X_MASSIMO)
+    return (_EPOCA + timedelta(seconds=x)).date()
 
 
 def numero(x: float, decimali: int = 2) -> str:
@@ -164,7 +177,10 @@ class AsseDate(pg.AxisItem):
 
     def tickValues(self, minimo, massimo, dimensione):  # noqa: N802
         """Tacche su inizi d'anno, di mese o su giorni, secondo l'ampiezza."""
-        if not np.isfinite(minimo) or not np.isfinite(massimo) or massimo <= minimo:
+        if not np.isfinite(minimo) or not np.isfinite(massimo):
+            return []
+        minimo, massimo = max(minimo, X_MINIMO), min(massimo, X_MASSIMO)
+        if massimo <= minimo:
             return []
         ampiezza = (massimo - minimo) / GIORNO
         inizio, fine = pd.Timestamp(da_secondi(minimo)), pd.Timestamp(da_secondi(massimo))
@@ -224,6 +240,56 @@ class Candele(pg.GraphicsObject):
         return QRectF(self._immagine.boundingRect())
 
 
+SUGGERIMENTO_ZOOM = "Ctrl + rotella per lo zoom"
+
+
+class RotellaConCtrl(QObject):
+    """Sopra un grafico la rotella da sola fa scorrere la pagina (l'evento passa a chi contiene il grafico);
+    con Ctrl premuto fa lo zoom. Alla rotella senza Ctrl compare per poco un suggerimento."""
+
+    def __init__(self, vista):
+        super().__init__(vista)
+        self.vista = vista
+        self.suggerimento = QLabel(SUGGERIMENTO_ZOOM, vista)
+        self.suggerimento.setObjectName("suggerimentoZoom")
+        self.suggerimento.setStyleSheet("QLabel#suggerimentoZoom { background: rgba(15, 23, 42, 200); color: white; "
+                                        "border-radius: 6px; padding: 6px 12px; }")
+        self.suggerimento.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.suggerimento.hide()
+        self._nascondi = QTimer(self)
+        self._nascondi.setSingleShot(True)
+        self._nascondi.setInterval(1400)
+        self._nascondi.timeout.connect(self.suggerimento.hide)
+        vista.viewport().installEventFilter(self)
+
+    def mostra_suggerimento(self) -> None:
+        s = self.suggerimento
+        s.adjustSize()
+        s.move(max(0, (self.vista.width() - s.width()) // 2), max(0, (self.vista.height() - s.height()) // 2))
+        s.show()
+        s.raise_()
+        self._nascondi.start()
+
+    def eventFilter(self, oggetto, evento) -> bool:  # noqa: N802
+        if evento.type() == QEvent.Type.Wheel and not (evento.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            self.mostra_suggerimento()
+            self._scorri_pagina(evento)
+            return True       # il grafico non lo vede: niente zoom
+        return False
+
+    def _scorri_pagina(self, evento) -> None:
+        """Passa la rotella alla prima area scorrevole che contiene il grafico (la pagina)."""
+        w = self.vista.parentWidget()
+        while w is not None and not isinstance(w, QAbstractScrollArea):
+            w = w.parentWidget()
+        if w is None:
+            return
+        barra = w.horizontalScrollBar() if abs(evento.angleDelta().x()) > abs(evento.angleDelta().y()) \
+            else w.verticalScrollBar()
+        if barra is not None and barra.maximum() > barra.minimum():
+            QApplication.sendEvent(barra, evento.clone())
+
+
 def _applica_tema_plot(plot: pg.PlotItem, t: Tema) -> None:
     for nome in ("left", "bottom", "right"):
         asse = plot.getAxis(nome)
@@ -245,6 +311,7 @@ class GraficoPrezzi(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         self.area = pg.GraphicsLayoutWidget()
         self.area.ci.setSpacing(4)
+        self.rotella = RotellaConCtrl(self.area)
         lay.addWidget(self.area)
         self.prezzi = self.area.addPlot(row=0, col=0, axisItems={"bottom": AsseDate(orientation="bottom")})
         self.volumi = self.area.addPlot(row=1, col=0, axisItems={"bottom": AsseDate(orientation="bottom")})
@@ -333,6 +400,11 @@ class GraficoPrezzi(QWidget):
         x = secondi(df.index)
         self._x = x
         self._log = log
+        # zoom e trascinamento restano dentro lo storico (con un po' di margine) e sopra i 5 giorni
+        margine = max((x[-1] - x[0]) * 0.05, 10 * GIORNO)
+        for plot in (self.prezzi, self.volumi):
+            plot.setLimits(xMin=max(X_MINIMO, x[0] - margine), xMax=min(X_MASSIMO, x[-1] + margine),
+                           minXRange=5 * GIORNO)
         y = df["chiusura"].to_numpy(float)
         self._y = np.log10(y) if log else y
         alti = df["massimo"].where(df["massimo"].notna(), df["chiusura"]).to_numpy(float) \
@@ -533,6 +605,10 @@ class GraficoSemplice(pg.PlotWidget):
     def __init__(self, date_in_basso: bool = True, parent=None):
         assi = {"bottom": AsseDate(orientation="bottom")} if date_in_basso else {}
         super().__init__(parent=parent, axisItems=assi)
+        self._date = date_in_basso
+        self.rotella = RotellaConCtrl(self)
+        if date_in_basso:
+            self.getPlotItem().setLimits(xMin=X_MINIMO, xMax=X_MASSIMO, minXRange=5 * GIORNO)
         self._tema: Tema = TEMI["B"]
         self.getPlotItem().hideButtons()
         self.setMouseEnabled(x=True, y=False)
@@ -553,6 +629,12 @@ class GraficoSemplice(pg.PlotWidget):
     def _registra(self, nome: str, x, valori, decimali: int | None = None, suffisso: str = "",
                   a_destra: bool = False) -> None:
         v = np.asarray(valori, float)
+        xs = np.asarray(x, float)
+        if self._date and len(xs):
+            tutti = np.concatenate([xs] + [s_[1] for s_ in self._serie_mouse if len(s_[1])])
+            a, b = float(np.nanmin(tutti)), float(np.nanmax(tutti))
+            margine = max((b - a) * 0.05, 20 * GIORNO)
+            self.getPlotItem().setLimits(xMin=max(X_MINIMO, a - margine), xMax=min(X_MASSIMO, b + margine))
         self._serie_mouse.append((nome, np.asarray(x, float), v,
                                   decimali if decimali is not None else decimali_per(v[np.isfinite(v)]),
                                   suffisso, a_destra))
@@ -583,6 +665,8 @@ class GraficoSemplice(pg.PlotWidget):
 
     def pulisci(self) -> None:
         self._serie_mouse = []
+        if self._date:
+            self.getPlotItem().setLimits(xMin=X_MINIMO, xMax=X_MASSIMO)
         self._per_mese = False
         self.getPlotItem().clear()
         if self.destra is not None:

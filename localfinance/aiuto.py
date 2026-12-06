@@ -26,6 +26,8 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         [
             "Cerca tra gli strumenti salvati; se non c'è, premi Invio e l'app lo cerca nelle fonti per aggiungerlo.",
             "Scegli il periodo con i pulsanti sopra il grafico o con «Periodo libero»; i periodi si possono salvare.",
+            "La rotella sopra un grafico fa scorrere la pagina; per lo zoom usa Ctrl + rotella, trascina il "
+            "grafico o scegli un periodo. Doppio clic sul grafico per tornare al periodo scelto.",
             "Passa il cursore su un grafico: accanto compare il valore esatto di quel giorno (sul grafico dei "
             "prezzi anche apertura, massimo, minimo, variazione, medie e stop).",
             "Sotto il rendimento c'è il netto: tasse, commissioni e bollo per chi avesse investito la somma "
@@ -49,6 +51,8 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
     "bilancio": (
         "Il denaro di tutti i giorni: conti, entrate e uscite, abbonamenti, budget e Piano del mese.",
         [
+            "La prima volta spunta i conti che usi, scrivi il saldo di oggi e premi «Crea i conti» (o Invio). "
+            "Per una banca che non è in elenco usa «Aggiungi un altro conto…».",
             "Importa l'estratto conto (Trade Republic, Revolut, PayPal, Poste): prima vedi un'anteprima e "
             "controlli i saldi, poi confermi.",
             "Le categorie si imparano: correggi un movimento e l'app propone la stessa regola per i simili.",
@@ -114,6 +118,11 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.12.1", [
+        "Corretto un blocco dei grafici: allontanando troppo lo zoom l'asse delle date andava in errore.",
+        "La rotella sopra i grafici ora fa scorrere la pagina; lo zoom si fa con Ctrl + rotella.",
+        "Bilancio: Invio crea i conti, il pulsante dice quanti ne crea e c'è «Aggiungi un altro conto…».",
+    ]),
     ("0.12.0", [
         "Grafici: passando il cursore compare, accanto, il valore esatto di quel giorno, con un mirino.",
         "Rendimento netto di tasse, commissioni e bollo in Analisi, e guadagno netto «se vendessi oggi» nel "
