@@ -186,6 +186,9 @@ def niente_rete_vera(monkeypatch):
     """Nessun test deve poter raggiungere internet: le fonti puntano a una porta chiusa."""
     from finanza.fonti import alphavantage, bce, eodhd, fred, openfigi, sec, stooq, tiingo, yahoo
 
+    from finanza.fonti import http as http_fonti
+
+    monkeypatch.setattr(http_fonti, "PAUSE_RIPROVA", (0.0,))  # una riprova, senza attese
     chiuso = "http://127.0.0.1:1"
     for modulo in (stooq, alphavantage, eodhd, yahoo, openfigi):
         monkeypatch.setattr(modulo, "BASE", chiuso)

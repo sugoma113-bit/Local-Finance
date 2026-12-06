@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -106,6 +107,11 @@ def invia_json(url: str, corpo, intestazioni: dict | None = None, timeout: float
         raise ErroreFonte(f"{nome_fonte} ha restituito una risposta non valida.") from e
 
 
+# errori del server che di solito passano da soli: si riprova dopo una pausa (secondi)
+ERRORI_TEMPORANEI = {502, 503, 504}
+PAUSE_RIPROVA: tuple[float, ...] = (2.0, 6.0)
+
+
 def scarica(
     url: str,
     parametri: dict | None = None,
@@ -121,15 +127,28 @@ def scarica(
     testa = {"User-Agent": AGENTE, "Accept-Encoding": "gzip, deflate", "Accept": "*/*"}
     testa.update(intestazioni or {})
     richiesta = urllib.request.Request(url, headers=testa, method="GET")
-    try:
-        with _apri(url).open(richiesta, timeout=timeout) as r:
-            return _decomprimi(r.read(), r.headers.get("Content-Encoding"))
-    except urllib.error.HTTPError as e:
-        raise _errore_http(e, nome_fonte) from e
-    except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError) as e:
-        raise ErroreFonte(
-            f"{nome_fonte} non è raggiungibile: controlla la connessione a internet e riprova."
-        ) from e
+    for tentativo, pausa in enumerate((*PAUSE_RIPROVA, None)):
+        try:
+            with _apri(url).open(richiesta, timeout=timeout) as r:
+                return _decomprimi(r.read(), r.headers.get("Content-Encoding"))
+        except urllib.error.HTTPError as e:
+            if pausa is not None and e.code in ERRORI_TEMPORANEI:
+                time.sleep(pausa)
+                continue
+            raise _errore_http(e, nome_fonte) from e
+        except (socket.timeout, TimeoutError) as e:
+            if pausa is not None:
+                time.sleep(pausa)
+                continue
+            raise ErroreFonte(f"{nome_fonte} non risponde in tempo: riprova più tardi.") from e
+        except (urllib.error.URLError, ConnectionError, OSError) as e:
+            if pausa is not None and isinstance(getattr(e, "reason", None), (socket.timeout, TimeoutError)):
+                time.sleep(pausa)
+                continue
+            raise ErroreFonte(
+                f"{nome_fonte} non è raggiungibile: controlla la connessione a internet e riprova."
+            ) from e
+    raise AssertionError("non raggiungibile")  # il ciclo termina sempre con return o raise
 
 
 def scarica_testo(url: str, parametri=None, intestazioni=None, timeout: float = 30, nome_fonte="La fonte") -> str:

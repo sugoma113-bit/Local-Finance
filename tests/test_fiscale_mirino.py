@@ -217,3 +217,49 @@ def test_mirino_grafici_semplici(qtbot):
     assert s.valore_mostrato().splitlines()[0] == "Nov 2026" and "Entrate: 200,00 €" in s.valore_mostrato()
     s.pulisci()
     assert not s.mirino.mostra_a(x, 0)  # niente dati: niente riquadro
+
+
+def test_riprova_sugli_errori_temporanei(monkeypatch):
+    import io
+    import urllib.error
+
+    from finanza.fonti import http
+
+    chiamate = []
+
+    class Risposta(io.BytesIO):
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class Apri:
+        def __init__(self, esiti):
+            self.esiti = esiti
+
+        def open(self, richiesta, timeout=None):
+            chiamate.append(1)
+            e = self.esiti.pop(0)
+            if isinstance(e, Exception):
+                raise e
+            return Risposta(e)
+
+    def errore(codice):
+        return urllib.error.HTTPError("http://x", codice, "x", {}, None)
+
+    monkeypatch.setattr(http, "PAUSE_RIPROVA", (0.0, 0.0))
+    monkeypatch.setattr(http, "_apri", lambda url, a=Apri([errore(503), TimeoutError(), b"ok"]): a)
+    assert http.scarica("http://x") == b"ok" and len(chiamate) == 3
+    chiamate.clear()
+    monkeypatch.setattr(http, "_apri", lambda url, a=Apri([errore(404)]): a)
+    with pytest.raises(http.ErroreFonte):
+        http.scarica("http://x")
+    assert len(chiamate) == 1  # un 404 non si riprova
+    chiamate.clear()
+    monkeypatch.setattr(http, "_apri", lambda url, a=Apri([errore(504)] * 3): a)
+    with pytest.raises(http.ErroreFonte, match="504"):
+        http.scarica("http://x")
+    assert len(chiamate) == 3
