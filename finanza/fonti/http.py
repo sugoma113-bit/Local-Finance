@@ -22,6 +22,11 @@ class ErroreFonte(Exception):
         super().__init__(messaggio)
         self.codice = codice
 
+    @property
+    def temporaneo(self) -> bool:
+        """Il server era lento o in difficoltà: riprovando più tardi di solito funziona."""
+        return self.codice in ERRORI_TEMPORANEI or self.codice == CODICE_TEMPO_SCADUTO
+
 
 def _apri(url: str):
     host = urllib.parse.urlparse(url).hostname or ""
@@ -110,6 +115,7 @@ def invia_json(url: str, corpo, intestazioni: dict | None = None, timeout: float
 # errori del server che di solito passano da soli: si riprova dopo una pausa (secondi)
 ERRORI_TEMPORANEI = {502, 503, 504}
 PAUSE_RIPROVA: tuple[float, ...] = (2.0, 6.0)
+CODICE_TEMPO_SCADUTO = -1  # nessuna risposta entro il tempo massimo
 
 
 def scarica(
@@ -140,7 +146,8 @@ def scarica(
             if pausa is not None:
                 time.sleep(pausa)
                 continue
-            raise ErroreFonte(f"{nome_fonte} non risponde in tempo: riprova più tardi.") from e
+            raise ErroreFonte(f"{nome_fonte} non risponde in tempo: riprova più tardi.",
+                              CODICE_TEMPO_SCADUTO) from e
         except (urllib.error.URLError, ConnectionError, OSError) as e:
             if pausa is not None and isinstance(getattr(e, "reason", None), (socket.timeout, TimeoutError)):
                 time.sleep(pausa)

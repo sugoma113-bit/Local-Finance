@@ -226,9 +226,11 @@ def controlli_funzionali(cartella: Path) -> str:
             try:
                 trovati, note = esma.cerca_con_note(testo, tipo)
             except Exception as e:  # noqa: BLE001
-                if obbligatorio:
+                # un registro lento o in manutenzione non è un difetto dell'app: si annota e si va avanti;
+                # ogni altro errore (risposta non capita, nessun risultato) fa fallire la prova
+                if obbligatorio and not getattr(e, "temporaneo", False):
                     raise
-                righe.append(f"ESMA «{testo}»: non riuscita ({e})")
+                righe.append(f"ESMA «{testo}»: non verificata, registro non disponibile ({e})")
                 continue
             secondi = time.monotonic() - inizio
             if obbligatorio and not trovati:

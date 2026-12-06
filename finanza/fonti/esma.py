@@ -176,7 +176,7 @@ def strumento_da_documenti(docs: list[dict]) -> Strumento | None:
 
 
 def cerca_con_note(testo: str, tipo: str = "tutti", massimo: int = MASSIMO,
-                   timeout: float = 25) -> tuple[list[Strumento], list[str]]:
+                   timeout: float = 40) -> tuple[list[Strumento], list[str]]:
     """Strumenti per nome (parole, anche iniziali) o ISIN, filtrati per tipo («tutti», «azioni», «etf»)."""
     t = (testo or "").strip()
     if isin_valido(t.upper()):
@@ -209,5 +209,5 @@ def cerca_con_note(testo: str, tipo: str = "tutti", massimo: int = MASSIMO,
     return risultati, note
 
 
-def cerca(testo: str, tipo: str = "tutti", massimo: int = MASSIMO, timeout: float = 25) -> list[Strumento]:
+def cerca(testo: str, tipo: str = "tutti", massimo: int = MASSIMO, timeout: float = 40) -> list[Strumento]:
     return cerca_con_note(testo, tipo, massimo, timeout)[0]

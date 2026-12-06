@@ -260,6 +260,10 @@ def test_riprova_sugli_errori_temporanei(monkeypatch):
     assert len(chiamate) == 1  # un 404 non si riprova
     chiamate.clear()
     monkeypatch.setattr(http, "_apri", lambda url, a=Apri([errore(504)] * 3): a)
-    with pytest.raises(http.ErroreFonte, match="504"):
+    with pytest.raises(http.ErroreFonte, match="504") as info:
         http.scarica("http://x")
-    assert len(chiamate) == 3
+    assert len(chiamate) == 3 and info.value.temporaneo
+    monkeypatch.setattr(http, "_apri", lambda url, a=Apri([TimeoutError()] * 3): a)
+    with pytest.raises(http.ErroreFonte, match="in tempo") as info:
+        http.scarica("http://x")
+    assert info.value.temporaneo and not http.ErroreFonte("x", 404).temporaneo
