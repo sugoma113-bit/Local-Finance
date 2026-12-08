@@ -216,7 +216,7 @@ def test_mercati_schede_ed_esiti(qtbot, tmp_path):
 
     p = PaginaMercati(Preferenze(str(tmp_path / "p.ini")))
     qtbot.addWidget(p)
-    assert p.scheda == "cerca"
+    assert p.scheda == "home"          # «Per te» è la scheda iniziale
     p.scegli_scheda("economia")
     assert p.scheda == "economia" and p.vuoto.isVisibleTo(p)
     p.registra_esiti([

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import catalogo, db
+from finanza import catalogo, db, mercato
 
 from .lavori import Lavoro
 from .sezioni import _etichetta, _riquadro
@@ -50,6 +50,7 @@ class CercaStrumenti(QWidget):
     """Campo di ricerca, filtri, tabella dei risultati e scheda dello strumento scelto."""
 
     analizza = Signal(str)   # ISIN o simbolo da aggiungere/aprire in Analisi
+    preferitiCambiati = Signal(str)   # codice aggiunto ("" se tolto)
 
     def __init__(self, preferenze, cerca=None):
         super().__init__()
@@ -124,6 +125,9 @@ class CercaStrumenti(QWidget):
                                           "ne scarica i prezzi.")
         self.pulsante_analizza.clicked.connect(self._analizza)
         riga.addWidget(self.pulsante_analizza)
+        self.pulsante_preferito = QPushButton("☆ Aggiungi ai preferiti")
+        self.pulsante_preferito.clicked.connect(self._cambia_preferito)
+        riga.addWidget(self.pulsante_preferito)
         riga.addStretch(1)
         s.addLayout(riga)
         self.scheda.setVisible(False)
@@ -219,6 +223,7 @@ class CercaStrumenti(QWidget):
         righe.append(f"<span style='opacity:0.7'>Fonte: {fonte}</span>")
         salvato = self.gia_salvato(v)
         self.pulsante_analizza.setText("Apri in Analisi" if salvato else "Analizza (scarica i prezzi)")
+        self._aggiorna_pulsante_preferito(v)
         self.testo_scheda.setText("<br>".join(righe))
         self.scheda.setVisible(True)
 
@@ -227,6 +232,18 @@ class CercaStrumenti(QWidget):
         if v.simbolo and db.strumento(v.simbolo):
             return v.simbolo
         return None
+
+    def _aggiorna_pulsante_preferito(self, v: catalogo.Voce) -> None:
+        si = mercato.e_preferito(v.codice) or bool(v.simbolo and mercato.e_preferito(v.simbolo))
+        self.pulsante_preferito.setText("★ Nei preferiti (togli)" if si else "☆ Aggiungi ai preferiti")
+
+    def _cambia_preferito(self) -> None:
+        v = self.voce_scelta()
+        if v is None:
+            return
+        ora = mercato.cambia_preferito(v.codice, v.nome, v.tipo, v.simbolo or None)
+        self._aggiorna_pulsante_preferito(v)
+        self.preferitiCambiati.emit(v.codice if ora else "")
 
     def _analizza(self) -> None:
         v = self.voce_scelta()

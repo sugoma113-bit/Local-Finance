@@ -292,7 +292,7 @@ def test_tipi_di_grafico(finestra):
     assert "Su 251 giorni" in p.spiegazione.text() or "giorni:" in p.spiegazione.text()
     assert finestra.preferenze.valore("analisi/tipo") == "distribuzione"
     p.tipo.setCurrentIndex(p.tipo.findData("candele"))
-    assert p.raggruppa.isVisible() and p.regola_candele() == "S"  # un anno: candele settimanali
+    assert p.raggruppa.isVisibleTo(p.opzioni) and p.regola_candele() == "S"  # un anno: candele settimanali
     p.scegli_periodo("3M")
     assert p.regola_candele() == "G"
     p.raggruppa.setCurrentIndex(p.raggruppa.findData("M"))
@@ -325,6 +325,7 @@ def test_dettagli_rischio_confronto_fondamentali(finestra):
     p.confronti[0].setCurrentIndex(p.confronti[0].findData("AAPL"))
     assert "AAPL" in p.testo_confronto.text() and "VWCE.DE" in p.testo_confronto.text()
     p.mostra("AAPL")
+    p.scegli_avanzata("fondamentali")
     assert p.pulsante_fondamentali.isVisible() and "Non ancora scaricati" in p.testo_fondamentali.text()
 
 

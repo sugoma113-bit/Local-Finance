@@ -41,11 +41,19 @@ def aggiorna_tutto(percorso=None, avanzamento=None, annullato=None, oggi: date |
                 db.conta_richiesta(fonte, percorso)
             if e["stato"] == "errore":
                 db.segna_errore_fonte(fonte, e["dettaglio"], percorso)
+    esito_mercato = None
+    interrotto = bool(annullato and annullato())
+    if not interrotto:
+        from . import mercato   # qui per evitare l'importazione circolare
+        if mercato.serve_aggiornare(oggi, percorso):
+            if avanzamento:
+                avanzamento(n_strumenti, totale, "Quotazioni dei titoli principali e dei preferiti")
+            esito_mercato = mercato.aggiorna(percorso, annullato=annullato, oggi=oggi)
     quando = db.adesso()
     if not interrotto:
         db.scrivi_impostazione(IMPOSTAZIONE_ULTIMO, quando, percorso)
-    return {"strumenti": esiti, "macro": esiti_macro, "quando": quando, "interrotto": interrotto,
-            "riepilogo": riepilogo(esiti, esiti_macro, interrotto)}
+    return {"strumenti": esiti, "macro": esiti_macro, "mercato": esito_mercato, "quando": quando,
+            "interrotto": interrotto, "riepilogo": riepilogo(esiti, esiti_macro, interrotto)}
 
 
 def riepilogo(esiti: list[dict], esiti_macro: list[dict], interrotto: bool = False) -> str:

@@ -481,7 +481,27 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     passi.append(lambda: pn.widget().grab().save(str(cartella / "B_panoramica_patrimonio.png")))
     # Mercati
     pm, pp = finestra.pagina_mercati, finestra.pagina_pianifica
-    passi.append(lambda: (finestra.vai_a("mercati", salva=False), pm.scegli_scheda("economia")))
+    def quotazioni_di_prova():
+        """Solo nella cartella di prova: chiusure inventate per vedere «Per te» con dei numeri."""
+        import numpy as np
+        import pandas as pd
+        from finanza import mercato
+        caso = np.random.default_rng(7)
+        giorni = pd.bdate_range(end=pd.Timestamp.today().normalize() - pd.Timedelta(days=1), periods=15)
+        for t in mercato.PRINCIPALI:
+            passi_ = 1 + caso.normal(0, 0.012, len(giorni))
+            mercato.salva_quotazioni(t.ticker, pd.Series(100 * np.cumprod(passi_), index=giorni), "prova")
+        mercato.aggiungi_preferito("VWCE.DE")
+        mercato.aggiungi_preferito("NVDA")
+        db.scrivi_impostazione(mercato.IMPOSTAZIONE_ULTIMO, db.adesso())
+        pm.scegli_scheda("home")
+        pm.aggiorna_home()
+
+    passi.append(lambda: finestra.vai_a("mercati", salva=False))
+    passi.append(quotazioni_di_prova)
+    passi.append(lambda: foto("B_mercati_per_te"))
+    passi.append(lambda: pm.widget().grab().save(str(cartella / "B_mercati_per_te_intera.png")))
+    passi.append(lambda: pm.scegli_scheda("economia"))
     passi.append(lambda: foto("B_mercati"))
     passi.append(lambda: pm.widget().grab().save(str(cartella / "B_mercati_intera.png")))
 

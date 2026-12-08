@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QTableWidgetItem,
     QVBoxLayout,
@@ -59,6 +60,11 @@ MESI = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", 
         "novembre", "dicembre")
 GIORNI = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
 COLORI = ("#60A5FA", "#22C55E", "#FBBF24", "#F472B6", "#C084FC", "#FB923C", "#2DD4BF", "#F87171", "#94A3B8", "#38BDF8")
+# esempi del primo abbonamento: compilano nome e frequenza (l'importo lo scrivi tu: i prezzi cambiano)
+ESEMPI_ABBONAMENTI = (("Netflix", "mensile"), ("Spotify", "mensile"), ("Amazon Prime", "annuale"),
+                      ("Disney+", "mensile"), ("YouTube Premium", "mensile"), ("Palestra", "mensile"),
+                      ("Telefono", "mensile"), ("Internet di casa", "mensile"), ("iCloud o Google One", "mensile"),
+                      ("Assicurazione auto", "annuale"))
 PERIODI_MOVIMENTI = (("mese", "Mese scelto"), ("3mesi", "Ultimi 3 mesi"), ("anno", "Quest'anno"), ("tutto", "Tutto"))
 
 
@@ -286,20 +292,36 @@ class DialogoConto(QDialog):
 
 
 class DialogoAbbonamento(QDialog):
-    def __init__(self, parent=None, esistente: dict | None = None):
+    """Nome, importo e ogni quanto si paga; conto, prova gratuita e nota sono in «Altre opzioni»."""
+
+    def __init__(self, parent=None, esistente: dict | None = None, predefinito: dict | None = None):
         super().__init__(parent)
         self.esistente = esistente
         self.setWindowTitle("Modifica abbonamento" if esistente else "Nuovo abbonamento")
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(440)
         lay = QVBoxLayout(self)
         form = QFormLayout()
         self.campo_nome = QLineEdit()
+        self.campo_nome.setPlaceholderText("es. Netflix")
         self.campo_importo = _soldi()
         self.campo_frequenza = QComboBox()
         for k, (t, _) in bil.FREQUENZE.items():
             self.campo_frequenza.addItem(t, k)
         self.campo_frequenza.setCurrentIndex(1)
         self.campo_rinnovo = _data(date.today() + timedelta(days=30))
+        form.addRow("Nome", self.campo_nome)
+        form.addRow("Importo", self.campo_importo)
+        form.addRow("Si paga", self.campo_frequenza)
+        form.addRow("Prossimo rinnovo", self.campo_rinnovo)
+        lay.addLayout(form)
+
+        self.pulsante_altre = QPushButton("▸ Altre opzioni (conto, prova gratuita, nota)")
+        self.pulsante_altre.setObjectName("collegamento")
+        self.pulsante_altre.clicked.connect(lambda: self.mostra_altre(not self.altre.isVisible()))
+        lay.addWidget(self.pulsante_altre, 0, Qt.AlignmentFlag.AlignLeft)
+        self.altre = QWidget()
+        altre = QFormLayout(self.altre)
+        altre.setContentsMargins(0, 0, 0, 0)
         self.campo_conto = QComboBox()
         self.campo_conto.addItem("— nessuno —", None)
         for r in bil.conti().to_dict("records"):
@@ -313,14 +335,10 @@ class DialogoAbbonamento(QDialog):
         riga.addWidget(self.campo_prova)
         riga.addStretch(1)
         self.campo_nota = QLineEdit()
-        form.addRow("Nome", self.campo_nome)
-        form.addRow("Importo", self.campo_importo)
-        form.addRow("Si paga", self.campo_frequenza)
-        form.addRow("Prossimo rinnovo", self.campo_rinnovo)
-        form.addRow("Addebitato su", self.campo_conto)
-        form.addRow("Prova", riga)
-        form.addRow("Nota", self.campo_nota)
-        lay.addLayout(form)
+        altre.addRow("Addebitato su", self.campo_conto)
+        altre.addRow("Prova", riga)
+        altre.addRow("Nota", self.campo_nota)
+        lay.addWidget(self.altre)
         self.errore = _etichetta("", "notaErrore")
         lay.addWidget(self.errore)
         lay.addWidget(_pulsanti(self))
@@ -335,6 +353,21 @@ class DialogoAbbonamento(QDialog):
                 self.casella_prova.setChecked(True)
                 self.campo_prova.setDate(_qdata(esistente["fine_prova"]))
             self.campo_nota.setText(esistente.get("nota") or "")
+        elif predefinito:
+            self.campo_nome.setText(predefinito.get("nome") or "")
+            i = self.campo_frequenza.findData(predefinito.get("frequenza") or "mensile")
+            self.campo_frequenza.setCurrentIndex(max(0, i))
+        # le opzioni in più si vedono subito solo se sono già compilate
+        self.mostra_altre(bool(esistente and (esistente.get("conto") or esistente.get("fine_prova")
+                                              or esistente.get("nota"))))
+        (self.campo_importo if self.campo_nome.text() else self.campo_nome).setFocus()
+        if self.campo_nome.text():
+            self.campo_importo.selectAll()
+
+    def mostra_altre(self, si: bool) -> None:
+        self.altre.setVisible(si)
+        self.pulsante_altre.setText(("▾ " if si else "▸ ") + "Altre opzioni (conto, prova gratuita, nota)")
+        self.adjustSize()
 
     def conferma(self) -> None:
         e = self.esistente or {}
@@ -406,6 +439,7 @@ class InvioCrea(QObject):
 
 class PaginaBilancio(PaginaBase):
     avviso = Signal(str)
+    preferitoAggiunto = Signal(str)
     datiCambiati = Signal()
     creaDemo = Signal()
     cancellaDemo = Signal()
@@ -985,42 +1019,110 @@ class PaginaBilancio(PaginaBase):
         for f in (f1, f2, f3):
             numeri.addWidget(f, 1)
         lay.addLayout(numeri)
-        riquadro, r = _riquadro()
-        testa = QHBoxLayout()
-        testa.addWidget(_etichetta("Abbonamenti", "titoloRiquadro"))
-        testa.addStretch(1)
-        nuovo = QPushButton("Nuovo abbonamento…")
-        nuovo.clicked.connect(self.nuovo_abbonamento)
-        testa.addWidget(nuovo)
-        r.addLayout(testa)
-        self.in_arrivo = _etichetta("", "notaAttenzione")
-        r.addWidget(self.in_arrivo)
-        self.tabella_abbonamenti = _tabella(["Nome", "Importo", "Si paga", "Al mese", "Prossimo rinnovo", "Conto", "Nota"])
-        senza_scorrimento_laterale(self.tabella_abbonamenti, 6)
-        self.tabella_abbonamenti.cellDoubleClicked.connect(lambda *_: self.modifica_abbonamento())
-        r.addWidget(self.tabella_abbonamenti)
-        pulsanti = QHBoxLayout()
-        for testo, azione in (("Modifica…", self.modifica_abbonamento), ("Registra il pagamento", self.registra_pagamento),
-                              ("Disdetto (spegni)", self.disattiva_abbonamento), ("Elimina", self.elimina_abbonamento)):
-            bt = QPushButton(testo)
-            bt.clicked.connect(azione)
-            pulsanti.addWidget(bt)
-        pulsanti.addStretch(1)
-        r.addLayout(pulsanti)
-        r.addWidget(_etichetta("«Registra il pagamento» crea l'uscita sul conto e sposta il prossimo rinnovo. I pagamenti "
-                               "importati dagli estratti si collegano da soli all'abbonamento con lo stesso nome.",
-                               "testoSecondario"))
-        lay.addWidget(riquadro)
+
+        # proposte trovate negli estratti: in alto, un clic per aggiungerle
         self.riquadro_ricorrenti, rr = _riquadro()
-        rr.addWidget(_etichetta("Pagamenti che si ripetono", "titoloRiquadro"))
-        rr.addWidget(_etichetta("Uscite trovate negli estratti con importi simili a intervalli regolari: aggiungile agli "
-                                "abbonamenti per vedere i rinnovi in arrivo, oppure ignorale.", "testoSecondario"))
+        rr.addWidget(_etichetta("Trovati nei tuoi estratti", "titoloRiquadro"))
+        rr.addWidget(_etichetta("Pagamenti che si ripetono a intervalli regolari: sono abbonamenti?",
+                                "testoSecondario"))
         self.lista_ricorrenti = QVBoxLayout()
         self.lista_ricorrenti.setSpacing(6)
         rr.addLayout(self.lista_ricorrenti)
         lay.addWidget(self.riquadro_ricorrenti)
+
+        riquadro, r = _riquadro()
+        testa = QHBoxLayout()
+        testa.addWidget(_etichetta("I tuoi abbonamenti", "titoloRiquadro"))
+        testa.addStretch(1)
+        nuovo = QPushButton("+ Aggiungi abbonamento")
+        nuovo.setObjectName("principale")
+        nuovo.clicked.connect(lambda: self.nuovo_abbonamento())
+        testa.addWidget(nuovo)
+        r.addLayout(testa)
+        self.in_arrivo = _etichetta("", "notaAttenzione")
+        r.addWidget(self.in_arrivo)
+
+        # nessun abbonamento: esempi pronti
+        self.ab_vuoto = QWidget()
+        v = QVBoxLayout(self.ab_vuoto)
+        v.setContentsMargins(0, 6, 0, 6)
+        v.addWidget(_etichetta("Non hai ancora abbonamenti. Scegline uno qui sotto (poi scrivi solo l'importo) o "
+                               "premi «+ Aggiungi abbonamento».", "testoSecondario"))
+        griglia = QGridLayout()
+        griglia.setSpacing(6)
+        self.pulsanti_esempi: dict[str, QPushButton] = {}
+        for i, (nome, frequenza) in enumerate(ESEMPI_ABBONAMENTI):
+            b = QPushButton(nome)
+            b.setObjectName("pulsantePeriodo")
+            b.clicked.connect(lambda _=False, n=nome, fr=frequenza: self.nuovo_abbonamento(n, fr))
+            griglia.addWidget(b, i // 5, i % 5)
+            self.pulsanti_esempi[nome] = b
+        v.addLayout(griglia)
+        r.addWidget(self.ab_vuoto)
+
+        self.tabella_abbonamenti = _tabella(["Nome", "Importo", "Si paga", "Al mese", "Prossimo rinnovo", "Conto", "Nota"])
+        senza_scorrimento_laterale(self.tabella_abbonamenti, 6)
+        self.tabella_abbonamenti.cellDoubleClicked.connect(lambda *_: self.modifica_abbonamento())
+        self.tabella_abbonamenti.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tabella_abbonamenti.customContextMenuRequested.connect(self._menu_abbonamento)
+        self.tabella_abbonamenti.itemSelectionChanged.connect(self._selezione_abbonamento)
+        r.addWidget(self.tabella_abbonamenti)
+        # azioni sull'abbonamento scelto: compaiono quando ne selezioni uno
+        self.azioni_abbonamento = QWidget()
+        pulsanti = QHBoxLayout(self.azioni_abbonamento)
+        pulsanti.setContentsMargins(0, 0, 0, 0)
+        self.titolo_scelto = _etichetta("", a_capo=False)
+        pulsanti.addWidget(self.titolo_scelto)
+        pulsanti.addStretch(1)
+        self.pulsante_pagato = QPushButton("✓ Pagato")
+        self.pulsante_pagato.setToolTip("Crea l'uscita sul conto e sposta il prossimo rinnovo.")
+        self.pulsante_pagato.clicked.connect(self.registra_pagamento)
+        self.pulsante_disdici = QPushButton("Disdici")
+        self.pulsante_disdici.clicked.connect(self.disattiva_abbonamento)
+        for b in (self.pulsante_pagato,):
+            pulsanti.addWidget(b)
+        modifica = QPushButton("Modifica…")
+        modifica.clicked.connect(self.modifica_abbonamento)
+        elimina = QPushButton("Elimina")
+        elimina.clicked.connect(self.elimina_abbonamento)
+        for b in (modifica, self.pulsante_disdici, elimina):
+            pulsanti.addWidget(b)
+        self.azioni_abbonamento.setVisible(False)
+        r.addWidget(self.azioni_abbonamento)
+        self.nota_abbonamenti = _etichetta("Seleziona un abbonamento per segnarlo come pagato, modificarlo o "
+                                           "disdirlo (anche con il tasto destro). I pagamenti importati dagli "
+                                           "estratti si collegano da soli all'abbonamento con lo stesso nome.",
+                                           "testoSecondario")
+        r.addWidget(self.nota_abbonamenti)
+        lay.addWidget(riquadro)
         lay.addStretch(1)
         return w
+
+    def _selezione_abbonamento(self) -> None:
+        a = self.abbonamento_selezionato()
+        self.azioni_abbonamento.setVisible(a is not None)
+        if a is None:
+            return
+        self.titolo_scelto.setText(f"<b>{a['nome']}</b>")
+        self.pulsante_disdici.setText("Disdici" if a["attivo"] else "Riattiva")
+        self.pulsante_pagato.setEnabled(bool(a["attivo"]))
+
+    def _menu_abbonamento(self, pos) -> None:
+        riga = self.tabella_abbonamenti.rowAt(pos.y())
+        if riga < 0:
+            return
+        self.tabella_abbonamenti.selectRow(riga)
+        a = self.abbonamento_selezionato()
+        if a is None:
+            return
+        menu = QMenu(self)
+        if a["attivo"]:
+            menu.addAction("✓ Pagato", self.registra_pagamento)
+        menu.addAction("Modifica…", self.modifica_abbonamento)
+        menu.addAction("Disdici" if a["attivo"] else "Riattiva", self.disattiva_abbonamento)
+        menu.addSeparator()
+        menu.addAction("Elimina", self.elimina_abbonamento)
+        menu.exec(self.tabella_abbonamenti.viewport().mapToGlobal(pos))
 
     def _ignorati(self) -> set[str]:
         testo = str(self.preferenze.valore("bilancio/ricorrenti_ignorati", "") or "")
@@ -1041,9 +1143,10 @@ class PaginaBilancio(PaginaBase):
             h.addWidget(_etichetta(f"<b>{p['nome']}</b> · {circa}{euro(p['importo'])} "
                                    f"{bil.FREQUENZE[p['frequenza']][0]} · {p['volte']} pagamenti · prossimo il "
                                    f"{p['prossimo_rinnovo']:%d/%m}"), 1)
-            aggiungi = QPushButton("Aggiungi agli abbonamenti")
+            aggiungi = QPushButton("+ Sì, aggiungilo")
+            aggiungi.setObjectName("principale")
             aggiungi.clicked.connect(lambda _=False, x=p: self.aggiungi_ricorrente(x))
-            ignora = QPushButton("Ignora")
+            ignora = QPushButton("No, ignora")
             ignora.clicked.connect(lambda _=False, x=p: self.ignora_ricorrente(x))
             h.addWidget(aggiungi)
             h.addWidget(ignora)
@@ -1086,6 +1189,9 @@ class PaginaBilancio(PaginaBase):
         self.in_arrivo.setText("Prossimi 7 giorni: " + "; ".join(parti) + "." if parti else "")
         self.in_arrivo.setVisible(bool(parti))
         t = self._tema
+        self.ab_vuoto.setVisible(len(df) == 0)
+        self.tabella_abbonamenti.setVisible(len(df) > 0)
+        self.nota_abbonamenti.setVisible(len(df) > 0)
         self.tabella_abbonamenti.setRowCount(len(df))
         oggi = date.today()
         for i, a in enumerate(df.to_dict("records")):
@@ -1109,6 +1215,7 @@ class PaginaBilancio(PaginaBase):
             for j, c in enumerate(celle):
                 self.tabella_abbonamenti.setItem(i, j, c)
         adatta_altezza(self.tabella_abbonamenti, massimo_righe=14)
+        self._selezione_abbonamento()
 
     def abbonamento_selezionato(self) -> dict | None:
         righe = self.tabella_abbonamenti.selectionModel().selectedRows() if self.tabella_abbonamenti.selectionModel() else []
@@ -1292,6 +1399,31 @@ class PaginaBilancio(PaginaBase):
                     self._cambiato("Saldo aggiornato.")
                 except (ValueError, bil.ErroreBilancio) as e:
                     self.avviso.emit(f"Saldo non salvato: {e}")
+        self.proponi_preferiti(lettura)
+
+    def proponi_preferiti(self, lettura) -> list[str]:
+        """I titoli comprati o venduti nell'estratto (es. Trade Republic) che non sono ancora tra i preferiti
+        di Mercati: chiede se aggiungerli. Restituisce i codici aggiunti."""
+        from finanza import mercato
+        from finanza.estratti import titoli_investiti
+
+        nuovi = [t for t in titoli_investiti(lettura) if not mercato.e_preferito(t["isin"])]
+        if not nuovi:
+            return []
+        nomi = ", ".join(t["nome"] or t["isin"] for t in nuovi[:6]) + ("…" if len(nuovi) > 6 else "")
+        quanti = "1 titolo" if len(nuovi) == 1 else f"{len(nuovi)} titoli"
+        if not self.dialoghi.conferma(
+                self, "Aggiungo ai preferiti?",
+                f"Nell'estratto ci sono {quanti} che hai comprato o venduto: {nomi}.\n\nLi aggiungo ai "
+                "preferiti di Mercati, così ne vedi prezzo e variazione senza cercarli?", si="Aggiungi ai preferiti"):
+            return []
+        aggiunti = []
+        for t in nuovi:
+            if mercato.aggiungi_preferito(t["isin"], t["nome"]):
+                aggiunti.append(t["isin"])
+                self.preferitoAggiunto.emit(t["isin"])
+        self.avviso.emit(f"Aggiunti ai preferiti: {quanti}. Li trovi in Mercati → Per te.")
+        return aggiunti
 
     def crea_estratti_prova(self, cartella=None) -> None:
         from .esempi_estratti import crea_esempi
@@ -1405,8 +1537,8 @@ class PaginaBilancio(PaginaBase):
         bil.archivia_conto(c["uuid"])
         self._cambiato("Conto archiviato.")
 
-    def nuovo_abbonamento(self) -> None:
-        if self._esegui(DialogoAbbonamento(self)):
+    def nuovo_abbonamento(self, nome: str = "", frequenza: str = "mensile") -> None:
+        if self._esegui(DialogoAbbonamento(self, predefinito={"nome": nome, "frequenza": frequenza})):
             self._cambiato("Abbonamento salvato.")
 
     def modifica_abbonamento(self) -> None:

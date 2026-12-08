@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from finanza import db, fiscale, fondamentali
@@ -40,6 +41,7 @@ from .lavori import Lavoro
 from .pagina_dati import DialogoAggiungi, _tabella, adatta_altezza
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
+from .widget_comuni import Pila
 
 TIPI = {
     "linea": "Linea",
@@ -145,7 +147,6 @@ class PaginaAnalisi(PaginaBase):
         self.titolo_stato.setToolTip("Per BTP e altri titoli di Stato si applica l'aliquota ridotta (12,5% "
                                      "predefinita). Vale solo per questo strumento.")
         self.titolo_stato.toggled.connect(self._titolo_stato)
-        f2.layout().addWidget(self.titolo_stato)
         f3, self.valore_rischio, self.sotto_rischio = _riquadro_numero("Rischio (oscillazioni in un anno)")
         f4, self.valore_perdita, self.sotto_perdita = _riquadro_numero("Perdita massima nel periodo")
         for f in (f1, f2, f3, f4):
@@ -170,7 +171,19 @@ class PaginaAnalisi(PaginaBase):
             self._gruppo_periodi.addButton(b)
             self.pulsanti_periodo[p.chiave] = b
             periodi.addWidget(b)
-        periodi.addSpacing(12)
+        periodi.addStretch(1)
+        self.pulsante_opzioni = QPushButton("⚙ Opzioni del grafico")
+        self.pulsante_opzioni.setCheckable(True)
+        self.pulsante_opzioni.setToolTip("Date esatte, periodi salvati, tipo di grafico, medie, stop, volumi, scala.")
+        self.pulsante_opzioni.toggled.connect(self.mostra_opzioni)
+        periodi.addWidget(self.pulsante_opzioni)
+        g.addLayout(periodi)
+        self.opzioni = QFrame()
+        self.opzioni.setObjectName("pannelloOpzioni")
+        og = QVBoxLayout(self.opzioni)
+        og.setContentsMargins(0, 4, 0, 4)
+        og.setSpacing(8)
+        date_riga = QHBoxLayout()
         self.dal = QDateEdit()
         self.al = QDateEdit()
         for campo in (self.dal, self.al):
@@ -178,12 +191,12 @@ class PaginaAnalisi(PaginaBase):
             campo.setDisplayFormat("dd/MM/yyyy")
             campo.editingFinished.connect(self._date_scritte)
             campo.dateChanged.connect(self._date_dal_calendario)
-        periodi.addWidget(QLabel("dal"))
-        periodi.addWidget(self.dal)
-        periodi.addWidget(QLabel("al"))
-        periodi.addWidget(self.al)
-        periodi.addStretch(1)
-        g.addLayout(periodi)
+        date_riga.addWidget(QLabel("Dal"))
+        date_riga.addWidget(self.dal)
+        date_riga.addWidget(QLabel("al"))
+        date_riga.addWidget(self.al)
+        date_riga.addStretch(1)
+        og.addLayout(date_riga)
 
         miei = QHBoxLayout()
         miei.addWidget(QLabel("I tuoi periodi"))
@@ -198,7 +211,7 @@ class PaginaAnalisi(PaginaBase):
         miei.addWidget(self.pulsante_salva_periodo)
         miei.addWidget(self.pulsante_elimina_periodo)
         miei.addStretch(1)
-        g.addLayout(miei)
+        og.addLayout(miei)
 
         opzioni = QHBoxLayout()
         opzioni.addWidget(QLabel("Grafico"))
@@ -218,7 +231,7 @@ class PaginaAnalisi(PaginaBase):
         self.raggruppa.currentIndexChanged.connect(lambda *_: self.aggiorna_grafico())
         opzioni.addWidget(self.raggruppa)
         opzioni.addStretch(1)
-        g.addLayout(opzioni)
+        og.addLayout(opzioni)
         opzioni = QHBoxLayout()
         self.casella_medie = QCheckBox("Medie mobili 50 e 200 giorni")
         self.casella_stop = QCheckBox("Linea dello stop")
@@ -232,7 +245,12 @@ class PaginaAnalisi(PaginaBase):
             casella.toggled.connect(lambda v, k=chiave: self._opzione(k, v))
             opzioni.addWidget(casella)
         opzioni.addStretch(1)
-        g.addLayout(opzioni)
+        og.addLayout(opzioni)
+        tasse = QHBoxLayout()
+        tasse.addWidget(self.titolo_stato)
+        tasse.addStretch(1)
+        og.addLayout(tasse)
+        g.addWidget(self.opzioni)
         self.spiegazione = _etichetta("", "testoSecondario")
         g.addWidget(self.spiegazione)
 
@@ -267,9 +285,11 @@ class PaginaAnalisi(PaginaBase):
         g.addLayout(azioni)
         c.addWidget(riquadro)
 
-        # dettagli
-        self.pulsante_dettagli = QPushButton("Mostra dettagli")
+        # funzioni avanzate: rischio, segnali, fondamentali, confronto, grafici salvati (a schede)
+        self.pulsante_dettagli = QPushButton("▸ Funzioni avanzate")
         self.pulsante_dettagli.setCheckable(True)
+        self.pulsante_dettagli.setToolTip("Rischio e stop-loss, segnali, fondamentali, confronto con altri "
+                                          "strumenti e grafici salvati.")
         self.pulsante_dettagli.toggled.connect(self._mostra_dettagli)
         r = QHBoxLayout()
         r.addWidget(self.pulsante_dettagli)
@@ -278,17 +298,41 @@ class PaginaAnalisi(PaginaBase):
         self.dettagli = QFrame()
         d = QVBoxLayout(self.dettagli)
         d.setContentsMargins(0, 0, 0, 0)
-        d.setSpacing(14)
-        self._costruisci_rischio(d)
-        self._costruisci_fondamentali(d)
-        self._costruisci_confronto(d)
-        self._costruisci_segnali(d)
-        self._costruisci_viste(d)
+        d.setSpacing(10)
+        schede = QHBoxLayout()
+        schede.setSpacing(4)
+        self._gruppo_avanzate = QButtonGroup(self)
+        self.pulsanti_avanzate: dict[str, QPushButton] = {}
+        self.pila_avanzate = Pila()
+        for chiave, testo, costruisci in (("rischio", "Rischio e stop", self._costruisci_rischio),
+                                          ("segnali", "Segnali", self._costruisci_segnali),
+                                          ("fondamentali", "Fondamentali", self._costruisci_fondamentali),
+                                          ("confronto", "Confronta", self._costruisci_confronto),
+                                          ("viste", "Grafici salvati", self._costruisci_viste)):
+            b = QPushButton(testo)
+            b.setCheckable(True)
+            b.setObjectName("pulsantePeriodo")
+            b.clicked.connect(lambda _=False, k=chiave: self.scegli_avanzata(k))
+            self._gruppo_avanzate.addButton(b)
+            self.pulsanti_avanzate[chiave] = b
+            schede.addWidget(b)
+            pagina = QWidget()
+            pl = QVBoxLayout(pagina)
+            pl.setContentsMargins(0, 0, 0, 0)
+            costruisci(pl)
+            self.pila_avanzate.addWidget(pagina)
+        schede.addStretch(1)
+        d.addLayout(schede)
+        d.addWidget(self.pila_avanzate)
         self.dettagli.setVisible(False)
         c.addWidget(self.dettagli)
         self.corpo.addWidget(self.contenuto)
         self.corpo.addStretch(1)
         self._aggiorna_controlli_tipo()
+        self.scegli_avanzata(str(self.preferenze.valore("analisi/scheda_avanzata", "rischio")), salva=False)
+        self.mostra_opzioni(self.preferenze.booleano("analisi/opzioni_aperte", False), salva=False)
+        if self.preferenze.booleano("analisi/avanzate_aperte", False):
+            self.pulsante_dettagli.setChecked(True)
 
     def _costruisci_rischio(self, lay) -> None:
         f, l = _riquadro()
@@ -764,9 +808,32 @@ class PaginaAnalisi(PaginaBase):
         self.aggiorna_netto()
 
     # ============================================================ dettagli
+    AVANZATE = ("rischio", "segnali", "fondamentali", "confronto", "viste")
+
+    def scegli_avanzata(self, chiave: str, salva: bool = True) -> None:
+        chiave = chiave if chiave in self.AVANZATE else "rischio"
+        self.pila_avanzate.setCurrentIndex(self.AVANZATE.index(chiave))
+        self.pulsanti_avanzate[chiave].setChecked(True)
+        if salva:
+            self.preferenze.scrivi("analisi/scheda_avanzata", chiave)
+            if self.dettagli.isVisible() and self.ticker:
+                {"rischio": self._aggiorna_rischio, "segnali": self.aggiorna_segnali,
+                 "fondamentali": self._aggiorna_fondamentali, "confronto": self.aggiorna_confronto,
+                 "viste": lambda: None}[chiave]()
+
+    def mostra_opzioni(self, attivo: bool, salva: bool = True) -> None:
+        self.opzioni.setVisible(attivo)
+        if self.pulsante_opzioni.isChecked() != attivo:
+            self.pulsante_opzioni.blockSignals(True)
+            self.pulsante_opzioni.setChecked(attivo)
+            self.pulsante_opzioni.blockSignals(False)
+        if salva:
+            self.preferenze.scrivi("analisi/opzioni_aperte", "1" if attivo else "")
+
     def _mostra_dettagli(self, attivo: bool) -> None:
         self.dettagli.setVisible(attivo)
-        self.pulsante_dettagli.setText("Nascondi dettagli" if attivo else "Mostra dettagli")
+        self.pulsante_dettagli.setText(("▾ " if attivo else "▸ ") + "Funzioni avanzate")
+        self.preferenze.scrivi("analisi/avanzate_aperte", "1" if attivo else "")
         if attivo:
             self._aggiorna_rischio()
             self._aggiorna_fondamentali()
@@ -936,7 +1003,7 @@ class PaginaAnalisi(PaginaBase):
                 f"<br><span style='color:{self._tema.testo_secondario}'>{v['spiegazione']}</span></p>")
         self.testo_segnali.setText("".join(blocchi))
         self.testo_segnali.setVisible(bool(blocchi))
-        if not self.tabella_segnali.isVisible():
+        if not self.pulsante_tutti_segnali.isChecked():
             return
         righe = [v for v in a["segnali"]]
         self.tabella_segnali.setRowCount(len(righe))

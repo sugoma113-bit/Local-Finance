@@ -1,5 +1,5 @@
-"""Pagina Mercati: ricerca di azioni ed ETF nei registri ufficiali, e quadro economico (tassi, inflazione,
-rendimenti e cambi da BCE, e FRED con chiave) con frasi di lettura."""
+"""Pagina Mercati: «Per te» (preferiti, i più mossi, titoli principali), ricerca di azioni ed ETF nei registri
+ufficiali, e quadro economico (tassi, inflazione, rendimenti e cambi da BCE, e FRED con chiave)."""
 
 from __future__ import annotations
 
@@ -17,17 +17,22 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import chiavi, macro
+from finanza import chiavi, dati, macro, mercato
 from finanza import grafici as calcoli
 
 from .cerca_strumenti import CercaStrumenti
 from .grafici_widget import GraficoSemplice
+from .lista_titoli import ListaTitoli
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
 from .widget_comuni import Pila, SelettorePeriodo
 
 GRUPPI = ("Area euro", "Cambi", "Stati Uniti")
-SCHEDE = (("cerca", "Cerca azioni ed ETF"), ("economia", "Economia: tassi, inflazione e cambi"))
+SCHEDE = (("home", "Per te"), ("cerca", "Cerca"), ("economia", "Economia"))
+PRINCIPALI_IN_VISTA = 10
+FILTRI_TIPO = (("tutti", "Tutti"), ("Azione", "Azioni"), ("ETF", "ETF"))
+FILTRI_AREA = (("tutte", "Tutte le aree"), ("Italia", "Italia"), ("Europa", "Europa"), ("USA", "USA"),
+               ("Mondo", "Mondo"))
 
 
 def _numero(x: float, decimali: int = 2) -> str:
@@ -71,8 +76,26 @@ class SchedaIndicatore(QFrame):
             self.scelta.emit(self.codice)
 
 
+def _gruppo_pulsanti(parent, voci, attiva: str, azione) -> tuple[QHBoxLayout, dict[str, QPushButton]]:
+    riga = QHBoxLayout()
+    riga.setSpacing(4)
+    gruppo = QButtonGroup(parent)
+    pulsanti = {}
+    for chiave, testo in voci:
+        b = QPushButton(testo)
+        b.setCheckable(True)
+        b.setObjectName("pulsantePeriodo")
+        b.setChecked(chiave == attiva)
+        b.clicked.connect(lambda _=False, c=chiave: azione(c))
+        gruppo.addButton(b)
+        pulsanti[chiave] = b
+        riga.addWidget(b)
+    return riga, pulsanti
+
+
 class PaginaMercati(PaginaBase):
     analizzaStrumento = Signal(str)
+    preferitoAggiunto = Signal(str)   # codice appena messo tra i preferiti: la finestra ne scarica i prezzi
 
     def __init__(self, preferenze):
         super().__init__()
@@ -82,7 +105,7 @@ class PaginaMercati(PaginaBase):
         self.ultimi_esiti: list[dict] = []
         self._costruisci()
         self.aggiorna()
-        self.scegli_scheda(str(self.preferenze.valore("mercati/scheda", "cerca")))
+        self.scegli_scheda(str(self.preferenze.valore("mercati/scheda", "home")))
 
     def _costruisci(self) -> None:
         testa = QHBoxLayout()
@@ -109,9 +132,11 @@ class PaginaMercati(PaginaBase):
         self.pila = Pila()
         self.corpo.addWidget(self.pila)
 
+        self._indice_schede = {"home": self.pila.addWidget(self._costruisci_home())}
         self.cerca = CercaStrumenti(self.preferenze)
         self.cerca.analizza.connect(self.analizzaStrumento.emit)
-        self._indice_schede = {"cerca": self.pila.addWidget(self.cerca)}
+        self.cerca.preferitiCambiati.connect(self._preferito_da_ricerca)
+        self._indice_schede["cerca"] = self.pila.addWidget(self.cerca)
         economia = QWidget()
         self._corpo_economia = QVBoxLayout(economia)
         self._corpo_economia.setContentsMargins(0, 0, 0, 0)
@@ -173,13 +198,149 @@ class PaginaMercati(PaginaBase):
         self._corpo_economia.addWidget(self.contenuto)
         self.corpo.addStretch(1)
 
+    def _costruisci_home(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(14)
+        self.periodo_mossi = str(self.preferenze.valore("mercati/periodo_mossi", "oggi"))
+        self.filtro_tipo = str(self.preferenze.valore("mercati/filtro_tipo", "tutti"))
+        self.filtro_area = str(self.preferenze.valore("mercati/filtro_area", "tutte"))
+
+        self.stato_prezzi = _etichetta("", "testoSecondario")
+        self.stato_prezzi.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(self.stato_prezzi)
+
+        f, v = _riquadro()
+        v.addWidget(_etichetta("I miei preferiti", "titoloRiquadro"))
+        self.lista_preferiti = ListaTitoli("Nessun preferito ancora: tocca ☆ accanto a un titolo qui sotto o nella "
+                                           "ricerca, e lo ritrovi qui con prezzo e variazione.")
+        self._collega(self.lista_preferiti)
+        v.addWidget(self.lista_preferiti)
+        lay.addWidget(f)
+
+        f, v = _riquadro()
+        testa = QHBoxLayout()
+        testa.addWidget(_etichetta("I più mossi", "titoloRiquadro"))
+        testa.addStretch(1)
+        riga, self.pulsanti_mossi = _gruppo_pulsanti(self, (("oggi", "Oggi"), ("settimana", "Settimana")),
+                                                     self.periodo_mossi, self.scegli_periodo_mossi)
+        testa.addLayout(riga)
+        v.addLayout(testa)
+        colonne = QHBoxLayout()
+        colonne.setSpacing(18)
+        for attr, titolo in (("lista_salita", "In salita"), ("lista_discesa", "In discesa")):
+            c = QVBoxLayout()
+            c.addWidget(_etichetta(titolo, "testoSecondario"))
+            lista = ListaTitoli("Nessun titolo." )
+            self._collega(lista)
+            setattr(self, attr, lista)
+            c.addWidget(lista)
+            c.addStretch(1)
+            colonne.addLayout(c, 1)
+        v.addLayout(colonne)
+        v.addWidget(_etichetta("Calcolati sulle ultime chiusure dei titoli principali e dei tuoi preferiti: "
+                               "dicono cosa si è mosso, non cosa comprare.", "testoSecondario"))
+        lay.addWidget(f)
+
+        f, v = _riquadro()
+        v.addWidget(_etichetta("Titoli principali", "titoloRiquadro"))
+        filtri = QHBoxLayout()
+        riga, self.pulsanti_tipo = _gruppo_pulsanti(self, FILTRI_TIPO, self.filtro_tipo, self.scegli_tipo)
+        filtri.addLayout(riga)
+        filtri.addSpacing(12)
+        riga, self.pulsanti_area = _gruppo_pulsanti(self, FILTRI_AREA, self.filtro_area, self.scegli_area)
+        filtri.addLayout(riga)
+        filtri.addStretch(1)
+        v.addLayout(filtri)
+        self.lista_principali = ListaTitoli("Nessun titolo con questi filtri.")
+        self._collega(self.lista_principali)
+        v.addWidget(self.lista_principali)
+        self.principali_tutti = False
+        self.pulsante_tutti = QPushButton("")
+        self.pulsante_tutti.setObjectName("collegamento")
+        self.pulsante_tutti.clicked.connect(self._mostra_tutti_principali)
+        v.addWidget(self.pulsante_tutti, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addWidget(f)
+        return w
+
+    def _collega(self, lista: ListaTitoli) -> None:
+        lista.apri.connect(lambda codice: codice and self.analizzaStrumento.emit(codice))
+        lista.stella.connect(self.cambia_preferito)
+
+    # ---------------------------------------------------------------- per te
+    def scegli_periodo_mossi(self, periodo: str) -> None:
+        self.periodo_mossi = periodo
+        self.preferenze.scrivi("mercati/periodo_mossi", periodo)
+        self.aggiorna_home()
+
+    def _mostra_tutti_principali(self) -> None:
+        self.principali_tutti = not self.principali_tutti
+        self.aggiorna_home()
+
+    def scegli_tipo(self, chiave: str) -> None:
+        self.filtro_tipo = chiave
+        self.preferenze.scrivi("mercati/filtro_tipo", chiave)
+        self.aggiorna_home()
+
+    def scegli_area(self, chiave: str) -> None:
+        self.filtro_area = chiave
+        self.preferenze.scrivi("mercati/filtro_area", chiave)
+        self.aggiorna_home()
+
+    def cambia_preferito(self, r: dict) -> None:
+        codice = r.get("codice") or r.get("ticker") or ""
+        if not codice:
+            return
+        ora = mercato.cambia_preferito(codice, r.get("nome") or "", r.get("tipo") or "", r.get("ticker"))
+        self.aggiorna_home()
+        if ora:
+            self.preferitoAggiunto.emit(codice)
+
+    def _preferito_da_ricerca(self, codice: str) -> None:
+        self.aggiorna_home()
+        if codice:
+            self.preferitoAggiunto.emit(codice)
+
+    def aggiorna_home(self) -> None:
+        pref = mercato.quadro_preferiti()
+        chiavi = {str(x).upper() for r in pref for x in (r.get("ticker"), r.get("codice")) if x}
+        principali = mercato.quadro_principali()
+        p = self.periodo_mossi
+        self.lista_preferiti.mostra(pref, p, chiavi)
+        tutti = {r["ticker"]: r for r in principali}
+        for r in pref:
+            if r.get("ticker"):
+                tutti.setdefault(r["ticker"], r)
+        salita, discesa = mercato.piu_mossi(list(tutti.values()), p)
+        self.lista_salita.mostra(salita, p, chiavi)
+        self.lista_discesa.mostra(discesa, p, chiavi)
+        filtrati = [r for r in principali if (self.filtro_tipo == "tutti" or r["tipo"] == self.filtro_tipo)
+                    and (self.filtro_area == "tutte" or r["area"] == self.filtro_area)]
+        corti = filtrati if self.principali_tutti else filtrati[:PRINCIPALI_IN_VISTA]
+        self.lista_principali.mostra(corti, p, chiavi)
+        self.pulsante_tutti.setVisible(len(filtrati) > PRINCIPALI_IN_VISTA)
+        self.pulsante_tutti.setText("Mostra meno" if self.principali_tutti else f"Mostra tutti ({len(filtrati)})")
+        con_prezzo = sum(1 for r in principali if r["prezzo"] is not None)
+        ultimo = mercato.ultimo_aggiornamento()
+        if con_prezzo:
+            quando = f"{ultimo[8:10]}/{ultimo[5:7]} alle {ultimo[11:16]}" if len(ultimo) >= 16 else "—"
+            self.stato_prezzi.setText(f"Prezzi di chiusura scaricati il {quando} · si aggiornano da soli una volta "
+                                      "al giorno, oppure con «Aggiorna dati».")
+        elif not any(dati.catena(t.ticker) for t in mercato.PRINCIPALI):
+            self.stato_prezzi.setText("<b>Prezzi non disponibili:</b> serve almeno una fonte di prezzi attiva. "
+                                      "Vai in Impostazioni → Fonti e chiavi e inserisci la chiave gratuita di "
+                                      "Stooq o Tiingo, oppure attiva Yahoo.")
+        else:
+            self.stato_prezzi.setText("Prezzi non ancora scaricati: premi «Aggiorna dati» in alto (pochi secondi).")
+
     # -------------------------------------------------------------- schede
     @property
     def scheda(self) -> str:
         return self._scheda
 
     def scegli_scheda(self, chiave: str) -> None:
-        chiave = chiave if chiave in self._indice_schede else "cerca"
+        chiave = chiave if chiave in self._indice_schede else "home"
         self._scheda = chiave
         self.pulsanti_schede[chiave].setChecked(True)
         self.pila.setCurrentIndex(self._indice_schede[chiave])
@@ -193,11 +354,14 @@ class PaginaMercati(PaginaBase):
 
     def applica_tema(self, t: Tema) -> None:
         self._tema = t
+        for lista in (self.lista_preferiti, self.lista_salita, self.lista_discesa, self.lista_principali):
+            lista.applica_tema(t)
         self.grafico.applica_tema(t)
         self.aggiorna_grafico()
 
     # ------------------------------------------------------------------ dati
     def aggiorna(self) -> None:
+        self.aggiorna_home()
         quadro = macro.quadro()
         self.vuoto.setVisible(not quadro)
         self.contenuto.setVisible(bool(quadro))

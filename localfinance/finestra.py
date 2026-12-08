@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import aggiornamento, avvisi, db, operazioni
+from finanza import aggiornamento, avvisi, db, mercato, operazioni
 
 from . import NOME_APP, __version__
 from .connessione import ControlloConnessione
@@ -221,6 +221,7 @@ class FinestraPrincipale(QMainWindow):
                 self.pagina_panoramica = p
             elif s.chiave == "bilancio":
                 p = PaginaBilancio(self.preferenze, self.dialoghi)
+                p.preferitoAggiunto.connect(self.prepara_preferito)
                 self.pagina_bilancio = p
             elif s.chiave == "pianifica":
                 p = PaginaPianifica(self.preferenze)
@@ -228,6 +229,7 @@ class FinestraPrincipale(QMainWindow):
             elif s.chiave == "mercati":
                 p = PaginaMercati(self.preferenze)
                 p.analizzaStrumento.connect(self.analizza_da_catalogo)
+                p.preferitoAggiunto.connect(self.prepara_preferito)
                 self.pagina_mercati = p
             else:
                 p = PaginaSegnaposto(s)
@@ -306,6 +308,9 @@ class FinestraPrincipale(QMainWindow):
         self.connessione.stato.connect(self.barra.imposta_online)
         if controllo_connessione:
             self.connessione.avvia()
+        self._quotazioni: Lavoro | None = None
+        self._preparazione: Lavoro | None = None
+        self._preparazione_da_rifare = False
         if controllo_aggiornamenti:
             QTimer.singleShot(8000, self._controllo_automatico)
 
@@ -629,7 +634,45 @@ class FinestraPrincipale(QMainWindow):
         return True
 
     # -------------------------------------------------------- aggiornamenti
+    # ------------------------------------------------------------- mercati
+    def aggiorna_quotazioni_se_serve(self) -> Lavoro | None:
+        """Una volta al giorno, in sottofondo: prezzi recenti dei titoli principali e dei preferiti."""
+        if (self._quotazioni is not None or self._aggiornamento is not None or self.barra.online is False
+                or not mercato.serve_aggiornare()):
+            return None
+        lavoro = Lavoro(mercato.aggiorna, con_avanzamento=True, parent=self)
+        lavoro.finito.connect(self._quotazioni_pronte)
+        lavoro.finished.connect(self._quotazioni_terminate)
+        self._quotazioni = lavoro
+        lavoro.start()
+        return lavoro
+
+    def _quotazioni_pronte(self, *_) -> None:
+        self.pagina_mercati.aggiorna_home()
+
+    def _quotazioni_terminate(self) -> None:
+        self._quotazioni = None
+
+    def prepara_preferito(self, codice: str = "") -> Lavoro | None:
+        """Nuovi preferiti: simbolo di borsa e prezzi recenti, in sottofondo, un lavoro alla volta."""
+        if self._preparazione is not None:
+            self._preparazione_da_rifare = True
+            return None
+        self._preparazione_da_rifare = False
+        lavoro = Lavoro(mercato.prepara_preferiti, parent=self)
+        lavoro.finito.connect(self._quotazioni_pronte)
+        lavoro.finished.connect(self._preparazione_terminata)
+        self._preparazione = lavoro
+        lavoro.start()
+        return lavoro
+
+    def _preparazione_terminata(self) -> None:
+        self._preparazione = None
+        if self._preparazione_da_rifare:
+            self.prepara_preferito()
+
     def _controllo_automatico(self) -> None:
+        self.aggiorna_quotazioni_se_serve()
         p = self.preferenze
         if p.controlla_aggiornamenti and srv_agg.e_ora_di_controllare(p.ultimo_controllo_aggiornamenti):
             self.controlla_aggiornamenti(manuale=False)

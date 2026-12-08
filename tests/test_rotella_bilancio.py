@@ -93,3 +93,56 @@ def test_bilancio_invio_crea_i_conti(qtbot, tmp_path):
     saldi = bil.saldi().set_index("nome")["saldo"].round(2)
     assert set(saldi.index) == {"Trade Republic", "Poste Italiane"} and saldi["Trade Republic"] == 1234
     assert pb.pile.currentIndex() == 2 and not pb.vuoto.isVisibleTo(pb)  # si apre la scheda Conti
+
+
+def test_abbonamenti_esempi_azioni_e_menu(qtbot, tmp_path, monkeypatch):
+    from finanza import bilancio as bil
+    from localfinance import pagina_bilancio as pbm
+    from localfinance.finestra import FinestraPrincipale
+    from localfinance.preferenze import Preferenze
+
+    f = FinestraPrincipale(Preferenze(str(tmp_path / "p.ini")), controllo_connessione=False,
+                           copie_automatiche=False, controllo_aggiornamenti=False)
+    qtbot.addWidget(f)
+    pb = f.pagina_bilancio
+    bil.crea_conti_suggeriti(["Revolut"], {"Revolut": 100})
+    pb.aggiorna()
+    pb.scegli_scheda("abbonamenti")
+    assert pb.ab_vuoto.isVisibleTo(pb) and not pb.tabella_abbonamenti.isVisibleTo(pb)
+    aperti = []
+
+    def finto_esegui(dialogo):
+        aperti.append(dialogo)
+        assert dialogo.campo_nome.text() == "Spotify"
+        assert dialogo.campo_frequenza.currentData() == "mensile"
+        assert not dialogo.altre.isVisibleTo(dialogo)           # opzioni in più nascoste
+        dialogo.campo_importo.setValue(11.99)
+        dialogo.conferma()
+        return True
+
+    monkeypatch.setattr(pb, "_esegui", finto_esegui)
+    pb.pulsanti_esempi["Spotify"].click()
+    assert len(aperti) == 1
+    ab = bil.abbonamenti(tutti=True)
+    assert ab["nome"].tolist() == ["Spotify"] and ab["importo"].tolist() == [11.99]
+    assert not pb.ab_vuoto.isVisibleTo(pb) and pb.tabella_abbonamenti.isVisibleTo(pb)
+    assert not pb.azioni_abbonamento.isVisibleTo(pb)            # nessuna selezione: niente pulsanti
+    pb.tabella_abbonamenti.selectRow(0)
+    assert pb.azioni_abbonamento.isVisibleTo(pb) and pb.pulsante_disdici.text() == "Disdici"
+    pb.disattiva_abbonamento()
+    pb.tabella_abbonamenti.selectRow(0)
+    assert pb.pulsante_disdici.text() == "Riattiva" and not pb.pulsante_pagato.isEnabled()
+    # menu del tasto destro
+    voci = []
+    class FintoMenu(pbm.QMenu):
+        def exec(self, *a):  # noqa: A003
+            voci.extend(x.text() for x in self.actions())
+
+    monkeypatch.setattr(pbm, "QMenu", FintoMenu)
+    rect = pb.tabella_abbonamenti.visualRect(pb.tabella_abbonamenti.model().index(0, 0))
+    pb._menu_abbonamento(rect.center())
+    assert voci == ["Modifica…", "Riattiva", "", "Elimina"]
+    # con opzioni già compilate la finestra le mostra subito
+    d = pbm.DialogoAbbonamento(pb, esistente={**bil.abbonamenti(tutti=True).iloc[0].to_dict(), "nota": "famiglia"})
+    qtbot.addWidget(d)
+    assert d.altre.isVisibleTo(d)

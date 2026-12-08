@@ -228,6 +228,8 @@ def test_aggiorna_tutto_con_macro_avanzamento_e_riepilogo(monkeypatch, server_da
     dati.importa_csv_prezzi("MIO", io.StringIO("Data;Chiusura\n02/01/2025;10,5\n03/01/2025;10,7\n"))
     server_dati.rotte = {"/bce/*": (200, "text/csv", "TIME_PERIOD,OBS_VALUE\n2025-03-10,2.5\n2025-03-11,2.75\n")}
     passi = []
+    from finanza import mercato
+    monkeypatch.setattr(mercato, "serve_aggiornare", lambda oggi=None, percorso=None: False)  # in test_mercato
     esito = aggiornamento.aggiorna_tutto(avanzamento=lambda i, n, t: passi.append((i, n, t)), oggi=OGGI)
     assert [p[2] for p in passi] == ["Prezzi di SWDA.L", "Prezzi di VWCE.DE", "Tassi, inflazione e cambi"]
     assert all(p[1] == 3 for p in passi)

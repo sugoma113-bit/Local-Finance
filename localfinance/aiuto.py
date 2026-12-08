@@ -32,7 +32,8 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
             "prezzi anche apertura, massimo, minimo, variazione, medie e stop).",
             "Sotto il rendimento c'è il netto: tasse, commissioni e bollo per chi avesse investito la somma "
             "indicata in Impostazioni. Per i titoli di Stato spunta «Titolo di Stato».",
-            "«Mostra dettagli» apre rischio, segnali, fondamentali e confronto con altri strumenti.",
+            "«Opzioni del grafico» apre date esatte, periodi salvati, tipo di grafico, medie, stop e volumi.",
+            "«Funzioni avanzate» apre, a schede, rischio e stop, segnali, fondamentali, confronto e grafici salvati.",
             "«Crea grafico» incrocia i dati che vuoi (prezzo, medie, volumi, rendimenti) e salva il grafico.",
             "I segnali dicono cosa è successo in passato dopo casi simili: non sono previsioni.",
         ],
@@ -53,6 +54,8 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         [
             "La prima volta spunta i conti che usi, scrivi il saldo di oggi e premi «Crea i conti» (o Invio). "
             "Per una banca che non è in elenco usa «Aggiungi un altro conto…».",
+            "Abbonamenti: scegli un esempio (Netflix, palestra…) o «+ Aggiungi abbonamento»; selezionandone uno "
+            "compaiono «Pagato», «Modifica» e «Disdici» (anche con il tasto destro).",
             "Importa l'estratto conto (Trade Republic, Revolut, PayPal, Poste): prima vedi un'anteprima e "
             "controlli i saldi, poi confermi.",
             "Le categorie si imparano: correggi un movimento e l'app propone la stessa regola per i simili.",
@@ -71,9 +74,13 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         ],
     ),
     "mercati": (
-        "Due schede: la ricerca di azioni ed ETF nei registri ufficiali e il quadro economico.",
+        "Tre schede: «Per te» (preferiti, i più mossi, titoli principali), la ricerca e il quadro economico.",
         [
-            "«Cerca azioni ed ETF»: scrivi un nome anche parziale («MSCI World», «Ferrari») o un ISIN. L'Europa "
+            "«Per te»: i tuoi preferiti, i titoli più mossi di oggi o della settimana e circa 40 azioni ed ETF "
+            "principali. I prezzi si scaricano da soli una volta al giorno (o con «Aggiorna dati»).",
+            "La stellina ☆ mette un titolo tra i preferiti; un clic sulla riga lo apre in Analisi. Quando importi "
+            "i movimenti di Trade Republic nel Bilancio, l'app propone di aggiungere i titoli comprati.",
+            "«Cerca»: scrivi un nome anche parziale («MSCI World», «Ferrari») o un ISIN. L'Europa "
             "viene dal registro FIRDS dell'ESMA, gli Stati Uniti dall'elenco della SEC (serve il contatto SEC).",
             "Scegli un risultato per vedere la scheda: tipo, ISIN, valuta, borse dove si negozia, accumulazione o "
             "distribuzione per gli ETF.",
@@ -118,6 +125,14 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.13.0", [
+        "Mercati → «Per te»: preferiti con la stellina, i più mossi di oggi e della settimana e i titoli "
+        "principali, con i prezzi che si aggiornano da soli una volta al giorno.",
+        "Importando l'estratto di Trade Republic l'app propone di aggiungere ai preferiti i titoli comprati.",
+        "Abbonamenti più semplici: esempi pronti, azioni sull'abbonamento scelto e menu del tasto destro.",
+        "Analisi più ordinata: periodi e grafico in vista, «Opzioni del grafico» e «Funzioni avanzate» a schede.",
+        "Corretti i nomi delle schede tagliati (per esempio «Movimenti»).",
+    ]),
     ("0.12.1", [
         "Corretto un blocco dei grafici: allontanando troppo lo zoom l'asse delle date andava in errore.",
         "La rotella sopra i grafici ora fa scorrere la pagina; lo zoom si fa con Ctrl + rotella.",

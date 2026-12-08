@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 
-VERSIONE_SCHEMA = 8
+VERSIONE_SCHEMA = 9
 
 COLONNE_POSIZIONI = [
     "ticker",
@@ -410,8 +410,28 @@ def _a_v8(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _a_v9(conn: sqlite3.Connection) -> None:
+    """Mercati: titoli preferiti e quotazioni recenti dei titoli principali (per «I più mossi»)."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS preferiti (
+            codice TEXT PRIMARY KEY,
+            ticker TEXT,
+            nome TEXT NOT NULL DEFAULT '',
+            tipo TEXT NOT NULL DEFAULT '',
+            aggiunto TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS quotazioni_brevi (
+            ticker TEXT NOT NULL,
+            data TEXT NOT NULL,
+            chiusura REAL NOT NULL,
+            fonte TEXT,
+            PRIMARY KEY (ticker, data)
+        );
+    """)
+
+
 # Passaggi di aggiornamento: l'elemento i porta l'archivio dalla versione i alla i+1.
-_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6, _a_v7, _a_v8)
+_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6, _a_v7, _a_v8, _a_v9)
 assert len(_PASSAGGI) == VERSIONE_SCHEMA
 
 

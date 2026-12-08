@@ -38,6 +38,8 @@ from typing import Protocol
 
 import pandas as pd
 
+from .fonti.simboli import isin_valido
+
 BANCHE = {"trade_republic": "Trade Republic", "revolut": "Revolut", "paypal": "PayPal", "poste": "Poste Italiane"}
 
 MESI = {
@@ -70,6 +72,8 @@ class Riga:
     verso: str = ""                   # "contanti", "paypal", "banca": possibile trasferimento tra conti propri
     investimento: bool = False        # acquisto/vendita di titoli o cripto
     impronta: str = ""
+    isin: str = ""                    # titolo comprato o venduto, se il file lo riporta
+    titolo: str = ""
 
     @property
     def nome(self) -> str:
@@ -280,6 +284,28 @@ def _eu(c: int | None) -> str:
 
 # ========================================================================== Trade Republic
 
+_ISIN = re.compile(r"\b([A-Z]{2}[A-Z0-9]{9}[0-9])\b")
+
+
+def titoli_investiti(lettura: "Lettura") -> list[dict]:
+    """ISIN e nome dei titoli comprati o venduti nell'estratto (righe di investimento), senza doppioni."""
+    visti: dict[str, str] = {}
+    for r in lettura.righe:
+        if not r.investimento:
+            continue
+        isin, nome = r.isin, r.titolo
+        if not isin:
+            m = _ISIN.search(r.descrizione.upper())
+            if not m or not isin_valido(m.group(1)):
+                continue
+            isin = m.group(1)
+            dopo = r.descrizione[m.end():].strip(" ·,:-")
+            nome = re.split(r",|\s{2,}|quantity|quantità|·", dopo, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+        if isin not in visti or (nome and not visti[isin]):
+            visti[isin] = nome
+    return [{"isin": k, "nome": v} for k, v in visti.items()]
+
+
 _TR_COLONNE = {"datetime", "date", "account_type", "category", "type", "asset_class", "name", "symbol", "shares",
                "price", "amount", "fee", "tax", "currency", "description", "transaction_id"}
 
@@ -309,6 +335,9 @@ def _tr_csv(df: pd.DataFrame, lettura: Lettura) -> None:
                     investimento=categoria == "TRADING" or any(k in tipo for k in ("BUY", "SELL", "SAVINGS_PLAN")))
         if "ATM" in tipo or riga.mcc == "6011":
             riga.verso = "contanti"
+        simbolo = (r.get("symbol") or "").strip().upper()
+        if riga.investimento and isin_valido(simbolo):
+            riga.isin, riga.titolo = simbolo, titolo
         righe.append(riga)
     righe.sort(key=lambda x: x.giorno)
     lettura.righe = righe
