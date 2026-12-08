@@ -211,3 +211,17 @@ def test_prepara_preferiti(monkeypatch):
                         lambda t, oggi=None, percorso=None: scaricati.append(t) or {"ticker": t, "stato": "ok"})
     esito = mercato.prepara_preferiti()
     assert sorted(scaricati) == ["AAPL", "VWCE.DE"] and esito["problemi"] == []
+
+
+def test_quotazioni_in_sottofondo_una_volta_al_giorno(qtbot, tmp_path, monkeypatch, quotazioni_automatiche):
+    chiamate = []
+    monkeypatch.setattr(mercato, "aggiorna", lambda percorso=None, avanzamento=None, annullato=None, oggi=None:
+                        chiamate.append(1) or {"riusciti": 0})
+    f = _finestra(qtbot, tmp_path)
+    lavoro = f.aggiorna_quotazioni_se_serve()
+    assert lavoro is not None
+    qtbot.waitUntil(lavoro.isFinished, timeout=5000)
+    qtbot.waitUntil(lambda: f._quotazioni is None, timeout=5000)
+    assert chiamate == [1]
+    monkeypatch.setattr(mercato, "serve_aggiornare", lambda oggi=None, percorso=None: False)
+    assert f.aggiorna_quotazioni_se_serve() is None              # già fatto oggi

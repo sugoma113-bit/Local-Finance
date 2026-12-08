@@ -46,6 +46,26 @@ def cassaforte(monkeypatch):
     chiavi_nucleo.registra_lettore(None)
 
 
+_AGGIORNA_QUOTAZIONI = None
+
+
+@pytest.fixture(autouse=True)
+def niente_quotazioni_automatiche(monkeypatch):
+    """Le quotazioni di Mercati in sottofondo (8 secondi dopo l'apertura) non partono da sole nei test:
+    finirebbero dentro un altro test. Chi le vuole provare usa `quotazioni_automatiche`."""
+    global _AGGIORNA_QUOTAZIONI
+    from localfinance.finestra import FinestraPrincipale
+    if _AGGIORNA_QUOTAZIONI is None:
+        _AGGIORNA_QUOTAZIONI = FinestraPrincipale.aggiorna_quotazioni_se_serve
+    monkeypatch.setattr(FinestraPrincipale, "aggiorna_quotazioni_se_serve", lambda self: None)
+
+
+@pytest.fixture
+def quotazioni_automatiche(monkeypatch):
+    from localfinance.finestra import FinestraPrincipale
+    monkeypatch.setattr(FinestraPrincipale, "aggiorna_quotazioni_se_serve", _AGGIORNA_QUOTAZIONI)
+
+
 @pytest.fixture(autouse=True)
 def db_temporaneo(tmp_path, monkeypatch):
     """Ogni test usa un database vuoto e un Ollama irraggiungibile, salvo diversa richiesta."""

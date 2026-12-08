@@ -672,6 +672,8 @@ class FinestraPrincipale(QMainWindow):
             self.prepara_preferito()
 
     def _controllo_automatico(self) -> None:
+        if not self.isVisible():        # finestra già chiusa: niente lavori in sottofondo
+            return
         self.aggiorna_quotazioni_se_serve()
         p = self.preferenze
         if p.controlla_aggiornamenti and srv_agg.e_ora_di_controllare(p.ultimo_controllo_aggiornamenti):
@@ -737,6 +739,10 @@ class FinestraPrincipale(QMainWindow):
         if self._aggiornamento is not None:
             self._aggiornamento.annulla()
             self._aggiornamento.wait(30000)
+        for lavoro in (self._quotazioni, self._preparazione):   # prezzi di Mercati in sottofondo
+            if lavoro is not None:
+                lavoro.annulla()
+                lavoro.wait(30000)
         self.connessione.ferma()
         self.notifiche.nascondi()
         QApplication.instance().removeEventFilter(self)
