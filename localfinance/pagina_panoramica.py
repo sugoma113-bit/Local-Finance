@@ -1,7 +1,8 @@
 """Panoramica: la pagina iniziale, ridotta a tre domande.
 
 1. «Quanto ho?»: patrimonio netto, variazione del mese, conti e investimenti, un grafico pulito.
-2. «Come va questo mese?»: speso rispetto alle entrate, cosa resta, piano di accumulo.
+2. «Come va questo mese?»: speso rispetto alle entrate, cosa resta, confronto col mese prima, dove vanno i
+   soldi (grafico dei flussi e spese principali), piano di accumulo.
 3. «Da fare»: al massimo tre avvisi (o «Tutto a posto»).
 
 I dettagli (guadagni, rendimenti, migliori e peggiori) stanno nel Portafoglio e nel Bilancio."""
@@ -19,7 +20,7 @@ from finanza import grafici as calcoli
 from finanza import operazioni as ops
 from finanza import panoramica as pano
 
-from .grafici_bilancio import BarraMese
+from .grafici_bilancio import BarraMese, GraficoFlussi
 from .grafici_widget import GraficoSemplice
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
@@ -170,6 +171,37 @@ class PaginaPanoramica(PaginaBase):
         m.addWidget(self.barra_mese)
         self.resto_mese = _etichetta("", "testoSecondario")
         m.addWidget(self.resto_mese)
+        self.confronto_mese = _etichetta("", "testoSecondario")
+        self.confronto_mese.setTextFormat(Qt.TextFormat.RichText)
+        m.addWidget(self.confronto_mese)
+        # dove vanno i soldi: entrate e spese per categoria con il grafico dei flussi del Bilancio
+        self.pulsante_flussi = QPushButton("")
+        self.pulsante_flussi.setObjectName("collegamento")
+        self.pulsante_flussi.setCheckable(True)
+        self.pulsante_flussi.setChecked(self.preferenze.booleano("panoramica/flussi_aperti", True))
+        self.pulsante_flussi.toggled.connect(self.mostra_flussi)
+        m.addWidget(self.pulsante_flussi, 0, Qt.AlignmentFlag.AlignLeft)
+        self.blocco_flussi = QWidget()
+        bf = QHBoxLayout(self.blocco_flussi)
+        bf.setContentsMargins(0, 0, 0, 0)
+        bf.setSpacing(16)
+        self.flussi_mese = GraficoFlussi()
+        self.flussi_mese.setMinimumHeight(220)
+        bf.addWidget(self.flussi_mese, 3)
+        colonna = QVBoxLayout()
+        colonna.setSpacing(4)
+        colonna.addWidget(_etichetta("Spese principali", "testoSecondario"))
+        self.spese_principali = _etichetta("")
+        self.spese_principali.setTextFormat(Qt.TextFormat.RichText)
+        colonna.addWidget(self.spese_principali)
+        colonna.addSpacing(6)
+        colonna.addWidget(_etichetta("Entrate", "testoSecondario"))
+        self.entrate_principali = _etichetta("")
+        self.entrate_principali.setTextFormat(Qt.TextFormat.RichText)
+        colonna.addWidget(self.entrate_principali)
+        colonna.addStretch(1)
+        bf.addLayout(colonna, 2)
+        m.addWidget(self.blocco_flussi)
         self.riga_pac = _etichetta("")
         self.riga_pac.setTextFormat(Qt.TextFormat.RichText)
         self.riga_pac.linkActivated.connect(self.vaiA.emit)
@@ -194,6 +226,7 @@ class PaginaPanoramica(PaginaBase):
         self._tema = t
         self.grafico.applica_tema(t)
         self.barra_mese.applica_tema(t)
+        self.flussi_mese.applica_tema(t)
         self.aggiorna()
 
     # ------------------------------------------------------------------ dati
@@ -262,6 +295,11 @@ class PaginaPanoramica(PaginaBase):
         con_movimenti = ha_conti and (r.entrate > 0 or r.uscite > 0)
         self.barra_mese.setVisible(con_movimenti)
         self.resto_mese.setVisible(con_movimenti)
+        self.confronto_mese.setVisible(con_movimenti)
+        self.pulsante_flussi.setVisible(con_movimenti)
+        if con_movimenti:
+            self._aggiorna_dettaglio_mese(r, oggi)
+        self.mostra_flussi(con_movimenti and self.pulsante_flussi.isChecked(), salva=False)
         if not ha_conti:
             self.testo_mese.setText("Aggiungi i tuoi conti nel Bilancio per vedere qui quanto spendi e quanto ti resta.")
         elif not con_movimenti:
@@ -287,6 +325,38 @@ class PaginaPanoramica(PaginaBase):
                 mancano = ", ".join(self.pac["mancanti"])
                 self.riga_pac.setText(f"Piano di accumulo <span style='color:{t.giallo}'>●</span> da fare: "
                                       f"manca l'acquisto di {nome} per {mancano}")
+
+    def _aggiorna_dettaglio_mese(self, r, oggi: date) -> None:
+        t = self._tema
+        _, m1, entrate_prima, uscite_prima = bil.stessi_giorni_mese_prima(oggi)
+        pezzi = []
+        for nome, ora, allora, buono_se_sale in (("spese", r.uscite, uscite_prima, False),
+                                                 ("entrate", r.entrate, entrate_prima, True)):
+            if allora > 0:
+                d = ora / allora - 1
+                colore = t.verde if (d >= 0) == buono_se_sale else t.rosso
+                pezzi.append(f"{nome} <span style='color:{colore}'>{'+' if d >= 0 else '−'}{abs(d):.0%}</span>"
+                             .replace(".", ","))
+        self.confronto_mese.setText(f"Rispetto agli stessi giorni di {MESI[m1 - 1]}: " + ", ".join(pezzi)
+                                    if pezzi else "")
+        self.confronto_mese.setVisible(bool(pezzi))
+        f = bil.flussi(r)
+        self.flussi_mese.imposta(f["sorgenti"], f["destinazioni"])
+
+        def elenco(df, quanti=5) -> str:
+            righe = [x for x in df.to_dict("records") if x["importo"] > 0][:quanti]
+            return "<br>".join(f"<span style='color:{x['colore']}'>●</span> {x['nome']}: <b>{euro(x['importo'], 0)}"
+                               "</b>" for x in righe) or "—"
+        self.spese_principali.setText(elenco(r.spese.sort_values("importo", ascending=False)))
+        self.entrate_principali.setText(elenco(r.entrate_cat.sort_values("importo", ascending=False), 3))
+
+    def mostra_flussi(self, attivo: bool, salva: bool = True) -> None:
+        self.blocco_flussi.setVisible(attivo)
+        if self.pulsante_flussi.isChecked() != attivo and salva:
+            self.pulsante_flussi.setChecked(attivo)
+        self.pulsante_flussi.setText(("▾ " if self.pulsante_flussi.isChecked() else "▸ ") + "Dove vanno i soldi")
+        if salva:
+            self.preferenze.scrivi("panoramica/flussi_aperti", "1" if attivo else "0")
 
     # ---------------------------------------------------------------- avvisi
     def promemoria(self) -> dict:

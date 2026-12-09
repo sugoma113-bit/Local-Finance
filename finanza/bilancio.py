@@ -406,6 +406,22 @@ def imposta_budget(categoria: str, importo_mensile: float | None, percorso=None)
                       (categoria, cent(importo_mensile), db.adesso()))
 
 
+def totali_periodo(dal: date, al: date, percorso=None) -> tuple[float, float]:
+    """(entrate, uscite) fra due date, con le stesse regole del riepilogo del mese."""
+    g = _per_categoria(movimenti(percorso, dal, al))
+    entrate = float(g[g["tipo"] == "entrata"]["importo"].sum())
+    uscite = -float(g[g["tipo"] == "uscita"]["importo"].sum())
+    return entrate + 0.0, uscite + 0.0
+
+
+def stessi_giorni_mese_prima(oggi: date, percorso=None) -> tuple[int, int, float, float]:
+    """Mese precedente dal giorno 1 allo stesso giorno di oggi: (anno, mese, entrate, uscite).
+    Serve a confrontare un mese ancora in corso con un periodo di uguale lunghezza."""
+    a, m = _mese_prima(oggi.year, oggi.month)
+    giorno = min(oggi.day, calendar.monthrange(a, m)[1])
+    return (a, m, *totali_periodo(date(a, m, 1), date(a, m, giorno), percorso))
+
+
 def riepilogo(anno: int, mese: int, percorso=None) -> Riepilogo:
     dal, al = _mese(anno, mese)
     m = movimenti(percorso, dal, al)

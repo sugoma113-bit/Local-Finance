@@ -32,18 +32,18 @@ SEZIONI: tuple[Sezione, ...] = (
     Sezione("panoramica", "Panoramica", "home",
             "Valore del portafoglio, rendimento con selettore del periodo, stop raggiunti o vicini, "
             "migliore e peggiore posizione, e al massimo tre avvisi da guardare oggi.", 6),
-    Sezione("analisi", "Analisi", "chart-line",
-            "Ricerca di uno strumento, quattro numeri chiave con una frase, grafico con selettore del "
-            "periodo e, su richiesta, rischio, segnali, fondamentali e confronto.", 4),
     Sezione("portafoglio", "Portafoglio", "briefcase",
             "Le tue operazioni e posizioni con guadagni, dividendi, andamento, ripartizione e stato dello stop.", 6),
     Sezione("bilancio", "Bilancio", "wallet",
             "Conti, entrate e uscite per categoria, trasferimenti, abbonamenti, budget e grafico dei flussi.", 8),
+    Sezione("analisi", "Analisi", "chart-line",
+            "Ricerca di uno strumento, quattro numeri chiave con una frase, grafico con selettore del "
+            "periodo e, nelle funzioni avanzate, rischio, segnali, fondamentali e confronto.", 4),
     Sezione("pianifica", "Pianifica", "target",
             "Simulazione futura, piano di accumulo, quante azioni comprare e prova dello stop sullo storico.", 7),
     Sezione("mercati", "Mercati", "world",
-            "Ricerca di azioni ed ETF nei registri ufficiali (ESMA e SEC) e quadro economico: tassi, inflazione, "
-            "rendimenti e cambi, con una frase di lettura.", 7),
+            "Preferiti, i più mossi e i titoli principali; ricerca di azioni ed ETF nei registri ufficiali (ESMA "
+            "e SEC) e quadro economico: tassi, inflazione, rendimenti e cambi.", 7),
     Sezione("dati", "Dati", "database",
             "Strumenti salvati con fonte e stato, aggiunta di strumenti, importazione di file e verifica delle fonti.", 3),
     Sezione("impostazioni", "Impostazioni", "settings",

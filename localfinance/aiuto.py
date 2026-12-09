@@ -15,7 +15,8 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         [
             "«Quanto ho?» somma portafoglio e conti del Bilancio (patrimonio netto) e mostra il rendimento del "
             "periodo scelto.",
-            "«Come va il mese?» confronta entrate, uscite e budget del mese in corso.",
+            "«Come va il mese?» confronta entrate, uscite e budget del mese in corso e col mese prima; «Dove vanno "
+            "i soldi» mostra il grafico dei flussi con le spese e le entrate principali.",
             "«Da fare» raccoglie al massimo tre avvisi: stop raggiunti o vicini, estratti da importare, "
             "spese grandi da controllare.",
             "I collegamenti nei blocchi portano alla sezione con i dettagli.",
@@ -125,6 +126,11 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.14.0", [
+        "Menu riordinato: Panoramica, Portafoglio, Bilancio, Analisi, Pianifica, Mercati.",
+        "Panoramica: confronto col mese prima e «Dove vanno i soldi», con il grafico dei flussi e le spese e "
+        "le entrate principali del mese.",
+    ]),
     ("0.13.0", [
         "Mercati → «Per te»: preferiti con la stellina, i più mossi di oggi e della settimana e i titoli "
         "principali, con i prezzi che si aggiornano da soli una volta al giorno.",
