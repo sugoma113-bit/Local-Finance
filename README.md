@@ -47,9 +47,10 @@ python -m pytest -q          # test (l'interfaccia si prova anche senza schermo)
 python -m localfinance       # avvia l'app
 ```
 
-Il file `Setup.exe` viene costruito da GitHub Actions (`.github/workflows/build.yml`): test su Linux e Windows,
-eseguibile con PyInstaller, installatore con Inno Setup, poi installazione silenziosa, avvio di prova con schermate
-di tutte le sezioni nei due temi e disinstallazione.
+Il file `Setup.exe` viene costruito da GitHub Actions (`.github/workflows/build.yml`). Per risparmiare minuti, i
+test completi girano su Linux a ogni modifica di `main`; i rami `rilascio/**` e `pubblica/**` costruiscono solo il
+Setup su Windows: eseguibile con PyInstaller, installatore con Inno Setup, poi installazione silenziosa, avvio di
+prova con schermate di tutte le sezioni nei due temi e disinstallazione.
 
 ## Versioni di prova e versioni pubblicate
 

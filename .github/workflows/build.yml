@@ -14,8 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Per risparmiare i minuti di GitHub Actions (Windows conta il doppio):
+  # - ramo main e richieste di modifica: solo i test su Linux;
+  # - rami rilascio/** e pubblica/** (e avvio manuale): solo il Setup su Windows, con la prova di
+  #   installazione e avvio. I test completi si eseguono prima, in locale e su main.
   prove-linux:
     name: Test automatici (Linux)
+    if: ${{ !startsWith(github.ref, 'refs/heads/rilascio/') && !startsWith(github.ref, 'refs/heads/pubblica/') && github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -36,10 +41,10 @@ jobs:
         run: python -m pytest -q -n auto
 
   windows:
-    name: Windows - test, Setup.exe e prova di installazione
+    name: Windows - Setup.exe e prova di installazione
+    if: ${{ startsWith(github.ref, 'refs/heads/rilascio/') || startsWith(github.ref, 'refs/heads/pubblica/') || github.event_name == 'workflow_dispatch' }}
     runs-on: windows-latest
-    timeout-minutes: 90
-    needs: prove-linux
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -47,9 +52,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Dipendenze
-        run: pip install -e ".[test,build]"
-      - name: Test su Windows
-        run: python -m pytest -q -n auto
+        run: pip install -e ".[build]"
       - name: Versione
         id: versione
         shell: pwsh
