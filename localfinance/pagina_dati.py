@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from finanza import aggiornamento, dati, db
+from finanza import aggiornamento, dati, db, diagnostica
 from finanza.fonti.http import ErroreFonte
 
 from .lavori import Lavoro
@@ -150,6 +150,15 @@ class PaginaDati(PaginaBase):
         lay.addWidget(self.tabella_fonti)
         self.nota_macro = _etichetta("", "testoSecondario")
         lay.addWidget(self.nota_macro)
+        self.pulsante_prova_rete = QPushButton("Prova le connessioni")
+        self.pulsante_prova_rete.setToolTip("Una richiesta leggera a BCE, ESMA e GitHub: dice quali rispondono e, "
+                                            "se no, perché (rete, certificato, servizio lento).")
+        self.pulsante_prova_rete.clicked.connect(self.prova_connessioni)
+        lay.addLayout(_riga_sinistra(self.pulsante_prova_rete))
+        self.esito_rete = _etichetta("", "testoSecondario")
+        self.esito_rete.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(self.esito_rete)
+        self._prova_rete: Lavoro | None = None
         self.dettagli.setVisible(False)
         self.corpo.addWidget(self.dettagli)
         self.corpo.addStretch(1)
@@ -165,6 +174,36 @@ class PaginaDati(PaginaBase):
         self.pulsante_dettagli.setText("Nascondi dettagli" if attivo else "Mostra dettagli")
         if attivo:
             self._aggiorna_fonti()
+
+    def prova_connessioni(self) -> Lavoro | None:
+        if self._prova_rete is not None:
+            return None
+        self.pulsante_prova_rete.setEnabled(False)
+        self.esito_rete.setText("Prova in corso…")
+        lavoro = Lavoro(diagnostica.prova_tutto, parent=self)
+        lavoro.finito.connect(self.mostra_esito_rete)
+        lavoro.errore.connect(lambda testo: self.esito_rete.setText(f"Prova non riuscita: {testo}"))
+        lavoro.finished.connect(self._fine_prova_rete)
+        self._prova_rete = lavoro
+        lavoro.start()
+        return lavoro
+
+    def _fine_prova_rete(self) -> None:
+        self._prova_rete = None
+        self.pulsante_prova_rete.setEnabled(True)
+
+    def mostra_esito_rete(self, esiti: list) -> None:
+        t = self._tema
+        righe = []
+        for e in esiti:
+            if e["ok"]:
+                righe.append(f"<span style='color:{t.verde}'>●</span> <b>{e['nome']}</b> ({e['uso']}): "
+                             f"risponde in {e['secondi']:.1f} s".replace(".", ","))
+            else:
+                righe.append(f"<span style='color:{t.rosso}'>●</span> <b>{e['nome']}</b> ({e['uso']}): "
+                             f"{e['messaggio']}")
+        righe.append(f"<br>{diagnostica.riassunto(esiti)}")
+        self.esito_rete.setText("<br>".join(righe))
 
     def stato_strumento(self, r: dict, oggi: date | None = None) -> tuple[str, str]:
         """(testo, colore) dello stato di uno strumento."""

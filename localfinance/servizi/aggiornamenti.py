@@ -34,6 +34,8 @@ OGNI_ORE = 24  # al massimo un controllo automatico al giorno
 class ErroreAggiornamento(RuntimeError):
     """Problema leggibile da mostrare all'utente."""
 
+    previsto = True   # nel registro basta il messaggio, senza la traccia completa
+
 
 @dataclass
 class Rilascio:
@@ -84,7 +86,8 @@ def _leggi_json(url: str, timeout: float) -> dict:
             raise ErroreAggiornamento("GitHub ha limitato le richieste: riprova tra un'ora.") from e
         raise ErroreAggiornamento(f"GitHub ha risposto con un errore ({e.code}).") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise ErroreAggiornamento("Non riesco a contattare GitHub: controlla la connessione.") from e
+        from finanza.fonti.http import errore_di_rete
+        raise ErroreAggiornamento(str(errore_di_rete("GitHub", e))) from e
     except ValueError as e:
         raise ErroreAggiornamento("Risposta non valida da GitHub.") from e
 

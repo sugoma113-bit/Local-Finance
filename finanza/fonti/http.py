@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -12,6 +14,7 @@ import urllib.request
 import zlib
 
 AGENTE = "LocalFinance/0.3 (uso personale)"
+log = logging.getLogger(__name__)
 _LOCALI = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -112,6 +115,25 @@ def invia_json(url: str, corpo, intestazioni: dict | None = None, timeout: float
         raise ErroreFonte(f"{nome_fonte} ha restituito una risposta non valida.") from e
 
 
+CODICE_CERTIFICATO = -2   # certificato del sito non verificato
+CODICE_SENZA_RETE = -3    # nessuna connessione (o nome del sito non trovato)
+
+
+def errore_di_rete(nome_fonte: str, e: BaseException) -> "ErroreFonte":
+    """Messaggio preciso per un errore di rete; il dettaglio tecnico va nel registro."""
+    motivo = getattr(e, "reason", e)
+    log.warning("%s: errore di rete: %r", nome_fonte, motivo)
+    if isinstance(motivo, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(motivo):
+        return ErroreFonte(
+            f"{nome_fonte}: il certificato di sicurezza del sito non è stato verificato. Succede quando un "
+            "antivirus controlla le connessioni HTTPS o con una rete aziendale; riprova, e se continua "
+            "controlla le impostazioni dell'antivirus.", CODICE_CERTIFICATO)
+    if isinstance(motivo, (socket.timeout, TimeoutError)):
+        return ErroreFonte(f"{nome_fonte} non risponde in tempo: riprova più tardi.", CODICE_TEMPO_SCADUTO)
+    return ErroreFonte(f"{nome_fonte} non è raggiungibile: controlla la connessione a internet e riprova.",
+                       CODICE_SENZA_RETE)
+
+
 # errori del server che di solito passano da soli: si riprova dopo una pausa (secondi)
 ERRORI_TEMPORANEI = {502, 503, 504}
 PAUSE_RIPROVA: tuple[float, ...] = (2.0, 6.0)
@@ -124,8 +146,10 @@ def scarica(
     intestazioni: dict | None = None,
     timeout: float = 30,
     nome_fonte: str = "La fonte",
+    riprova: bool = True,
 ) -> bytes:
-    """Esegue una richiesta GET e restituisce il corpo della risposta."""
+    """Esegue una richiesta GET e restituisce il corpo della risposta (con `riprova`, gli errori temporanei
+    si riprovano dopo una pausa)."""
     if parametri:
         puliti = {k: v for k, v in parametri.items() if v is not None}
         separatore = "&" if "?" in url else "?"
@@ -133,7 +157,7 @@ def scarica(
     testa = {"User-Agent": AGENTE, "Accept-Encoding": "gzip, deflate", "Accept": "*/*"}
     testa.update(intestazioni or {})
     richiesta = urllib.request.Request(url, headers=testa, method="GET")
-    for tentativo, pausa in enumerate((*PAUSE_RIPROVA, None)):
+    for tentativo, pausa in enumerate((*(PAUSE_RIPROVA if riprova else ()), None)):
         try:
             with _apri(url).open(richiesta, timeout=timeout) as r:
                 return _decomprimi(r.read(), r.headers.get("Content-Encoding"))
@@ -149,12 +173,11 @@ def scarica(
             raise ErroreFonte(f"{nome_fonte} non risponde in tempo: riprova più tardi.",
                               CODICE_TEMPO_SCADUTO) from e
         except (urllib.error.URLError, ConnectionError, OSError) as e:
-            if pausa is not None and isinstance(getattr(e, "reason", None), (socket.timeout, TimeoutError)):
+            motivo = getattr(e, "reason", e)
+            if pausa is not None and isinstance(motivo, (socket.timeout, TimeoutError)):
                 time.sleep(pausa)
                 continue
-            raise ErroreFonte(
-                f"{nome_fonte} non è raggiungibile: controlla la connessione a internet e riprova."
-            ) from e
+            raise errore_di_rete(nome_fonte, e) from e
     raise AssertionError("non raggiungibile")  # il ciclo termina sempre con return o raise
 
 

@@ -638,6 +638,21 @@ def prova_avvio(finestra: FinestraPrincipale, cartella: Path) -> None:
     QTimer.singleShot(800, esegui)
 
 
+def usa_certificati_di_sistema() -> bool:
+    """Le connessioni sicure (HTTPS) si fidano degli stessi certificati di Windows, come Edge e Chrome.
+
+    Senza, Python usa un suo elenco interno: con un antivirus che controlla le connessioni HTTPS, o con un sito
+    che non manda il certificato intermedio, la verifica fallisce («unable to get issuer certificate»)."""
+    try:
+        import truststore
+        truststore.inject_into_ssl()
+    except Exception:  # noqa: BLE001 - senza, restano i certificati interni di Python
+        log.warning("Certificati di sistema non disponibili: uso quelli interni.", exc_info=True)
+        return False
+    log.info("Connessioni sicure: certificati di sistema.")
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     parser = argparse.ArgumentParser(prog="LocalFinance", add_help=True)
@@ -649,6 +664,7 @@ def main(argv: list[str] | None = None) -> int:
     file_registro = _prepara_registro()
     sys.excepthook = _gestore_errori(file_registro)
     log.info("Avvio %s %s", NOME_APP, __version__)
+    usa_certificati_di_sistema()
     collega_cassaforte()
     if opzioni.prova_avvio:
         cartella = Path(opzioni.prova_avvio)

@@ -42,7 +42,10 @@ class Lavoro(QThread):
                 kwargs["annullato"] = self._stop.is_set
             risultato = self._funzione(*self._args, **kwargs)
         except Exception as e:  # il messaggio va all'interfaccia, il dettaglio al registro
-            log.exception("Lavoro non riuscito")
+            if getattr(e, "previsto", False):
+                log.info("Lavoro non riuscito: %s", e)
+            else:
+                log.exception("Lavoro non riuscito")
             self.errore.emit(str(e) or e.__class__.__name__)
             return
         self.finito.emit(risultato)
