@@ -133,6 +133,8 @@ NOVITA: list[tuple[str, list[str]]] = [
         "che controllano le connessioni HTTPS.",
         "Messaggi d'errore più precisi (rete, certificato, servizio lento) e «Prova le connessioni» in Dati.",
         "Apertura dell'app circa tre volte più rapida: le pagine non si ridisegnano più due volte all'avvio.",
+        "Bilancio e Panoramica si aggiornano in circa metà del tempo; corretto un file lasciato aperto quando "
+        "si importa un archivio non valido della versione 2.",
     ]),
     ("0.14.0", [
         "Menu riordinato: Panoramica, Portafoglio, Bilancio, Analisi, Pianifica, Mercati.",

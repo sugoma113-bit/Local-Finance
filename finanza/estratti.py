@@ -55,6 +55,8 @@ MESI = {
 class ErroreEstratto(ValueError):
     """Il file non si può leggere o i conti non tornano: il messaggio spiega cosa fare."""
 
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
+
 
 # ================================================================== righe e letture
 

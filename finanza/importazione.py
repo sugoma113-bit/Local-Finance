@@ -30,7 +30,7 @@ _NUMERICHE = ["quantita", "prezzo_carico", "prezzo_attuale", "stop_pct", "massim
 
 
 class ErroreImportazione(Exception):
-    pass
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
 
 
 def leggi_csv_posizioni(file_o_percorso) -> pd.DataFrame:

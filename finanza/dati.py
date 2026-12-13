@@ -40,6 +40,8 @@ PORTAFOGLIO = "Il mio portafoglio"
 class ErroreDati(Exception):
     """Problema nel recupero o nella preparazione dei dati."""
 
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
+
 
 # ------------------------------------------------------------ serie demo
 

@@ -1,6 +1,7 @@
 """Tappa 6: operazioni, prezzo medio, realizzato, dividendi, valore nel tempo, importazione e dati DEMO."""
 
 import sqlite3
+from contextlib import closing
 from datetime import date
 
 import numpy as np
@@ -206,7 +207,7 @@ def test_migrazione_converte_le_posizioni_esistenti(tmp_path):
     vecchio = tmp_path / "vecchio.db"
     with db.connessione(vecchio) as c:
         pass
-    with sqlite3.connect(vecchio) as c:  # simula un archivio v5 con una posizione e senza operazioni
+    with closing(sqlite3.connect(vecchio)) as c, c:  # simula un archivio v5 con una posizione e senza operazioni
         c.execute("DROP TABLE operazioni")
         c.execute("PRAGMA user_version = 5")
         c.execute("INSERT INTO posizioni (ticker, tipo, valuta, quantita, prezzo_carico, stop_pct, uuid, creato, "

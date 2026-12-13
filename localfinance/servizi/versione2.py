@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+from contextlib import closing
 import tempfile
 from pathlib import Path
 
@@ -21,7 +22,7 @@ _CHIAVI_V2 = {"tiingo_token": "tiingo", "fred_key": "fred", "sec_contatto": "sec
 
 
 class ErroreVersione2(RuntimeError):
-    pass
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
 
 
 def importa(file_v2: str | Path, percorso=None) -> dict[str, int]:
@@ -29,9 +30,8 @@ def importa(file_v2: str | Path, percorso=None) -> dict[str, int]:
     if not file_v2.is_file():
         raise ErroreVersione2("File non trovato.")
     try:
-        conn = sqlite3.connect(f"file:{file_v2.as_posix()}?mode=ro", uri=True)
-        tabelle = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        conn.close()
+        with closing(sqlite3.connect(f"file:{file_v2.as_posix()}?mode=ro", uri=True)) as conn:
+            tabelle = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except sqlite3.DatabaseError as e:
         raise ErroreVersione2("Il file scelto non è un archivio valido.") from e
     if "posizioni" not in tabelle:

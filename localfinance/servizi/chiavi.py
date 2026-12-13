@@ -37,7 +37,7 @@ PER_CHIAVE = {f.chiave: f for f in FONTI}
 
 
 class ErroreCassaforte(RuntimeError):
-    pass
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
 
 
 _preparata = False

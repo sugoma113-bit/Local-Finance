@@ -201,10 +201,11 @@ def test_testo_di_piu_avvisi():
 
 def test_migrazione_aggiunge_la_tabella_avvisi(tmp_path):
     import sqlite3
+    from contextlib import closing
     vecchio = tmp_path / "v6.db"
     with db.connessione(vecchio):
         pass
-    with sqlite3.connect(vecchio) as c:
+    with closing(sqlite3.connect(vecchio)) as c, c:
         c.execute("DROP TABLE avvisi")
         c.execute("PRAGMA user_version = 6")
     db.dimentica_preparazione()

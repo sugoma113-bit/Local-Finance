@@ -17,6 +17,8 @@ CARTELLA_COPIE = "copie-automatiche"
 class ErroreCartella(RuntimeError):
     """Problema con la cartella dei dati, con un messaggio leggibile."""
 
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
+
 
 def cartella_predefinita() -> Path:
     if sys.platform == "win32":

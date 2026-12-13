@@ -29,6 +29,8 @@ CONTESTO_TOKEN = 8192
 class ErroreOllama(Exception):
     """Ollama non raggiungibile o risposta non valida."""
 
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
+
 
 SISTEMA = (
     "Sei l'assistente analista di un'app di finanza personale che gira sul computer dell'utente. "

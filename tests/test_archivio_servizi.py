@@ -378,7 +378,7 @@ def test_importa_dalla_versione_2(tmp_path):
     # una seconda importazione non duplica nulla
     assert versione2.importa(v2)["posizioni"] == 0
     assert len(db.carica_posizioni()) == 2
-    assert sqlite3.connect(v2).execute("PRAGMA user_version").fetchone()[0] == 2  # l'originale resta com'era
+    assert db.versione_archivio(v2) == 2  # l'originale resta com'era
 
 
 def test_importa_versione_2_file_non_valido(tmp_path):

@@ -40,7 +40,7 @@ COLORE_SENZA = "#94A3B8"
 
 
 class ErroreBilancio(ValueError):
-    pass
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
 
 
 def cent(euro) -> int:
@@ -467,19 +467,43 @@ def _totali_mese(m: pd.DataFrame) -> dict:
     neutri = normali[(normali["tipo_categoria"].fillna("") == "neutro") & (normali["nome_categoria"] != GIROCONTI)]
     investito = -float(neutri["importo_cent"].sum()) / 100
     return {"entrate": entrate + 0.0, "uscite": uscite + 0.0, "risparmio": entrate - uscite,
-            "investito": investito + 0.0}
+            "investito": investito + 0.0, "movimenti": int(len(normali))}
+
+
+def totali_mesi(anno: int, mese: int, mesi: int = 12, percorso=None) -> list[dict]:
+    """Per ognuno degli ultimi «mesi» mesi fino a quello indicato: anno, mese, entrate, uscite, risparmio,
+    investito e numero di movimenti. Una sola lettura dei movimenti e un solo raggruppamento per tutto
+    il periodo; le regole sono quelle del riepilogo (_totali_mese), riga per riga."""
+    a0, m0 = _mese_prima(anno, mese, mesi - 1)
+    m = movimenti(percorso, date(a0, m0, 1), _mese(anno, mese)[1])
+    chiave = [(d.year, d.month) for d in m["data"]]
+    m = m.assign(_chiave=pd.Series(chiave, index=m.index, dtype=object))
+    normali = m[m["tipo"] == "normale"]
+    cat = normali["tipo_categoria"].fillna("")
+    # entrate e uscite: categorie non neutre; senza categoria decide il segno
+    conta = normali[cat != "neutro"]
+    tipo = np.where(conta["categoria"].isna(), np.where(conta["importo_cent"] > 0, "entrata", "uscita"),
+                    conta["tipo_categoria"].fillna(""))
+    somme = conta.assign(_tipo=tipo).groupby(["_chiave", "_tipo"])["importo_cent"].sum()
+    neutri = normali[(cat == "neutro") & (normali["nome_categoria"] != GIROCONTI)]
+    investito = neutri.groupby("_chiave")["importo_cent"].sum()
+    quanti = normali.groupby("_chiave").size()
+    esito = []
+    for k in range(mesi - 1, -1, -1):
+        a, mm = _mese_prima(anno, mese, k)
+        e = float(somme.get(((a, mm), "entrata"), 0)) / 100
+        u = -float(somme.get(((a, mm), "uscita"), 0)) / 100
+        esito.append({"anno": a, "mese": mm, "entrate": e + 0.0, "uscite": u + 0.0, "risparmio": e - u,
+                      "investito": -float(investito.get((a, mm), 0)) / 100 + 0.0,
+                      "movimenti": int(quanti.get((a, mm), 0))})
+    return esito
 
 
 def andamento_mensile(anno: int, mese: int, mesi: int = 12, percorso=None) -> pd.DataFrame:
-    """Entrate, uscite e risparmio degli ultimi «mesi» mesi fino a quello indicato.
-    Legge i movimenti una volta sola per tutto il periodo e li divide per mese."""
-    a0, m0 = _mese_prima(anno, mese, mesi - 1)
-    tutti = movimenti(percorso, date(a0, m0, 1), _mese(anno, mese)[1])
-    chiave = pd.Series([(d.year, d.month) for d in tutti["data"]], index=tutti.index, dtype=object)
-    righe = []
-    for k in range(mesi - 1, -1, -1):
-        a, mm = _mese_prima(anno, mese, k)
-        righe.append({"mese": pd.Timestamp(a, mm, 1), **_totali_mese(tutti[chiave == (a, mm)])})
+    """Entrate, uscite e risparmio degli ultimi «mesi» mesi fino a quello indicato."""
+    righe = [{"mese": pd.Timestamp(t["anno"], t["mese"], 1), "entrate": t["entrate"], "uscite": t["uscite"],
+              "risparmio": t["risparmio"], "investito": t["investito"]}
+             for t in totali_mesi(anno, mese, mesi, percorso)]
     return pd.DataFrame(righe, columns=["mese", "entrate", "uscite", "risparmio", "investito"]).set_index("mese")
 
 

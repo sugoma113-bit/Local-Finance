@@ -21,6 +21,8 @@ _LOCALI = {"127.0.0.1", "localhost", "::1"}
 class ErroreFonte(Exception):
     """Errore nel dialogo con una fonte dati esterna."""
 
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
+
     def __init__(self, messaggio: str, codice: int | None = None):
         super().__init__(messaggio)
         self.codice = codice

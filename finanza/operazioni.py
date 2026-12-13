@@ -35,7 +35,7 @@ FONTE_DEMO = "demo"
 
 
 class ErroreOperazione(ValueError):
-    pass
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
 
 
 # --------------------------------------------------------------------- archivio

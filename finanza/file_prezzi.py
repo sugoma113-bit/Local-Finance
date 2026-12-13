@@ -24,7 +24,7 @@ RIGHE_DA_ESPLORARE = 40
 
 
 class ErroreFile(ValueError):
-    pass
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
 
 
 def _norm(x) -> str:

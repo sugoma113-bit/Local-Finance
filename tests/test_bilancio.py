@@ -186,10 +186,11 @@ def test_demo_del_bilancio_insieme_al_portafoglio():
 
 def test_migrazione_v8(tmp_path):
     import sqlite3
+    from contextlib import closing
     vecchio = tmp_path / "v7.db"
     with db.connessione(vecchio):
         pass
-    with sqlite3.connect(vecchio) as c:
+    with closing(sqlite3.connect(vecchio)) as c, c:
         c.execute("DROP TABLE budget")
         c.execute("PRAGMA user_version = 7")
     db.dimentica_preparazione()

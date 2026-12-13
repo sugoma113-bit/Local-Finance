@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
+from . import db
 from . import segnali as motore_segnali
 from .operazioni import Valutazione
 
@@ -24,6 +25,30 @@ def _nome(r) -> str:
 
 def _e(x: float) -> str:
     return f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+_CACHE_SEGNALI: dict[tuple, list] = {}
+
+
+def _segnali_attivi(ticker: str) -> list | None:
+    """Segnali accesi di un titolo, ricalcolati solo se cambiano i prezzi, il giorno o le impostazioni dei
+    segnali (la Panoramica si aggiorna spesso, i prezzi una volta al giorno)."""
+    try:
+        chiave = (ticker, db.ultimo_giorno(ticker), date.today(), motore_segnali.orizzonte(),
+                  tuple(sorted(motore_segnali.spenti())), str(db.percorso_db()))
+    except Exception:  # noqa: BLE001 - senza chiave affidabile si ricalcola
+        chiave = None
+    if chiave is not None and chiave in _CACHE_SEGNALI:
+        return _CACHE_SEGNALI[chiave]
+    try:
+        attivi = motore_segnali.analizza(ticker, incrocia=False)["attivi"]
+    except Exception:  # noqa: BLE001 - un titolo senza storico non deve fermare gli avvisi
+        return None
+    if chiave is not None:
+        if len(_CACHE_SEGNALI) > 200:
+            _CACHE_SEGNALI.clear()
+        _CACHE_SEGNALI[chiave] = attivi
+    return attivi
 
 
 def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dict]] | None = None,
@@ -53,11 +78,9 @@ def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dic
     if segnali is None:
         segnali = {}
         for t in pos["ticker"]:
-            try:
-                a = motore_segnali.analizza(t, incrocia=False)
-            except Exception:  # noqa: BLE001 - un titolo senza storico non deve fermare gli avvisi
-                continue
-            segnali[t] = a["attivi"]
+            attivi = _segnali_attivi(t)
+            if attivi is not None:
+                segnali[t] = attivi
     nomi = {r["ticker"]: r for r in pos.to_dict("records")}
     for t, attivi in segnali.items():  # un avviso per titolo, con i suoi segnali dal più recente
         if not attivi:

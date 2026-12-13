@@ -75,3 +75,14 @@ def test_pulsante_prova_le_connessioni(qtbot, tmp_path, monkeypatch):
     qtbot.waitUntil(lambda: pd_.pulsante_prova_rete.isEnabled(), timeout=5000)
     testo = pd_.esito_rete.text()
     assert "certificato" in testo and "GitHub" in testo and "0,4 s" in testo and "antivirus" in testo
+
+
+def test_errori_leggibili_sono_previsti():
+    """Ogni errore con un messaggio per l'utente va nel registro senza la traccia completa."""
+    from finanza import bilancio, dati, estratti, operazioni
+    from finanza.fonti.http import ErroreFonte
+    from localfinance.servizi.copie import ErroreCopia
+
+    for classe in (ErroreFonte, bilancio.ErroreBilancio, dati.ErroreDati, estratti.ErroreEstratto,
+                   operazioni.ErroreOperazione, ErroreCopia):
+        assert classe.previsto is True, classe

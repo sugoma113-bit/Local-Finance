@@ -58,7 +58,7 @@ PREDEFINITE = (Regola(dal=date(2014, 7, 1)),)
 
 
 class ErroreRegole(ValueError):
-    pass
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
 
 
 def controlla(regole: list[Regola]) -> list[Regola]:

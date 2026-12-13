@@ -266,7 +266,7 @@ def test_migrazione_da_versione_1(tmp_path):
     assert len(db.carica_prezzi("ENI.MI", p)) == 2
     db.salva_documento("prova", {"a": 1}, p)  # le tabelle nuove esistono
     assert db.carica_documento("prova", p)[0] == {"a": 1}
-    assert sqlite3.connect(p).execute("PRAGMA user_version").fetchone()[0] == db.VERSIONE_SCHEMA
+    assert db.versione_archivio(p) == db.VERSIONE_SCHEMA
 
 
 def test_database_ricreato_se_cancellato(tmp_path):

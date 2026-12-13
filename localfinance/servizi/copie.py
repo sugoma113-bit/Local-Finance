@@ -44,7 +44,7 @@ _CONTEGGI = {
 
 
 class ErroreCopia(RuntimeError):
-    pass
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
 
 
 class PasswordRichiesta(ErroreCopia):

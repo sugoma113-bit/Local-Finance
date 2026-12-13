@@ -184,21 +184,16 @@ def piano_del_mese(oggi: date | None = None, percorso=None) -> dict:
     from . import operazioni as ops
     from .panoramica import stato_pac
     oggi = oggi or date.today()
-    mesi = []
-    a, m = oggi.year, oggi.month
-    for k in range(1, 4):
-        aa, mm = bil._mese_prima(a, m, k)
-        r = bil.riepilogo(aa, mm, percorso)
-        if r.movimenti:
-            mesi.append(r)
-    attuale = bil.riepilogo(a, m, percorso)
-    esito = {"mesi_usati": len(mesi), "speso_finora": attuale.uscite, "entrato_finora": attuale.entrate,
+    # i 3 mesi precedenti e quello in corso, con una sola lettura dei movimenti
+    *precedenti, attuale = bil.totali_mesi(oggi.year, oggi.month, 4, percorso)
+    mesi = [r for r in precedenti if r["movimenti"]]
+    esito = {"mesi_usati": len(mesi), "speso_finora": attuale["uscite"], "entrato_finora": attuale["entrate"],
              "entrate": 0.0, "fisse": 0.0, "variabili": 0.0, "disponibile": 0.0, "pac": 0.0, "semaforo": None,
              "testo_pac": ""}
     if not mesi:
         return esito
-    entrate = float(np.mean([r.entrate for r in mesi]))
-    uscite = float(np.mean([r.uscite for r in mesi]))
+    entrate = float(np.mean([r["entrate"] for r in mesi]))
+    uscite = float(np.mean([r["uscite"] for r in mesi]))
     fisse = bil.totale_abbonamenti(percorso)["al_mese"]
     variabili = max(0.0, uscite - fisse)
     disponibile = entrate - fisse - variabili

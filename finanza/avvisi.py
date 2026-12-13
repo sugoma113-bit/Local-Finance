@@ -30,7 +30,7 @@ GIORNI_IN_PANORAMICA = 3
 
 
 class ErroreAvviso(ValueError):
-    pass
+    previsto = True   # errore spiegato all'utente: nel registro basta il messaggio
 
 
 def _ora() -> str:
