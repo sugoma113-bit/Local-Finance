@@ -3,6 +3,7 @@ name: Prove e Setup.exe
 on:
   push:
     branches: [main, "rilascio/**", "pubblica/**"]
+    paths-ignore: ["**.md"]          # solo testi: nessuna build
   pull_request:
   workflow_dispatch:
 
@@ -107,17 +108,20 @@ jobs:
           git add -A
           git commit -q -m "Schermate Windows di ${{ github.sha }} (${{ github.ref_name }})"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" schermate
+      # Allegati solo quando servono (lo spazio gratuito è di 0,5 GB): il Setup delle versioni di prova e
+      # definitive è già nella pagina dei rilasci, le schermate sono sul ramo «schermate».
       - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/heads/rilascio/') && !startsWith(github.ref, 'refs/heads/pubblica/') }}
         with:
           name: LocalFinance-Setup
           path: installer/Output/*.exe
-          retention-days: 14
+          retention-days: 3
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
         with:
           name: schermate-windows
           path: schermate-windows
-          retention-days: 14
+          retention-days: 3
       - name: Nome della versione di prova
         # Un ramo «rilascio/<nome>» pubblica la versione di prova con quel nome (es. rilascio/v0.1.0-tappa1).
         if: startsWith(github.ref, 'refs/heads/rilascio/')
