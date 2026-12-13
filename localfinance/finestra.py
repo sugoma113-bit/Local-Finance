@@ -42,7 +42,10 @@ from .servizi import copie as srv_copie
 from .pagina_aiuto import PaginaAiuto
 from .servizi import aggiornamenti as srv_agg
 from .sezioni import SEZIONI, PaginaSegnaposto, sezione
-from .temi import CHIAVE_PERSONALIZZATO, SCALE_TESTO, Tema, con_daltonici, foglio_di_stile, tema, tema_personalizzato
+from .temi import (
+    CHIAVE_PERSONALIZZATO, SCALE_TESTO, Tema, con_daltonici, foglio_di_stile, imposta_tema_iniziale, tema,
+    tema_personalizzato,
+)
 
 log = logging.getLogger(__name__)
 DIMENSIONE_TESTO_BASE = 10
@@ -194,6 +197,7 @@ class FinestraPrincipale(QMainWindow):
         riga.addLayout(destra, 1)
 
         self.pagina: dict[str, QWidget] = {}
+        imposta_tema_iniziale(self.tema_attivo())   # le pagine nascono già con il tema giusto
         for s in SEZIONI:
             if s.chiave == "impostazioni":
                 p = PaginaImpostazioni(self.preferenze, self.dialoghi)

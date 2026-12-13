@@ -23,7 +23,7 @@ from finanza import panoramica as pano
 from .grafici_bilancio import BarraMese, GraficoFlussi
 from .grafici_widget import GraficoSemplice
 from .sezioni import PaginaBase, _etichetta, _riquadro
-from .temi import TEMI, Tema
+from .temi import Tema, tema_iniziale
 from .widget_comuni import colora, euro
 
 PREF_SOGLIA = "bilancio/soglia_spesa_grande"
@@ -54,7 +54,7 @@ class PaginaPanoramica(PaginaBase):
     def __init__(self, preferenze):
         super().__init__()
         self.preferenze = preferenze
-        self._tema: Tema = TEMI["B"]
+        self._tema: Tema = tema_iniziale()
         self.valutazione: ops.Valutazione | None = None
         self.patrimonio = pd.DataFrame()
         self.avvisi: list[dict] = []
@@ -227,10 +227,12 @@ class PaginaPanoramica(PaginaBase):
         self.grafico.applica_tema(t)
         self.barra_mese.applica_tema(t)
         self.flussi_mese.applica_tema(t)
-        self.aggiorna()
+        if getattr(self, "_tema_dati", None) != t:   # stesso tema e dati già disegnati: niente da rifare
+            self.aggiorna()
 
     # ------------------------------------------------------------------ dati
     def aggiorna(self, segnali: dict | None = None) -> None:
+        self._tema_dati = self._tema   # i dati sono disegnati con questo tema
         self.valutazione = ops.valuta()
         saldi = bil.saldi()
         ha_conti = len(saldi) > 0

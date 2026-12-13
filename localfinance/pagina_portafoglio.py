@@ -35,7 +35,7 @@ from finanza.formati import analizza_numero
 from .grafici_widget import GraficoSemplice
 from .pagina_dati import _tabella, adatta_altezza
 from .sezioni import PaginaBase, _etichetta, _riquadro
-from .temi import TEMI, Tema
+from .temi import Tema, tema_iniziale
 from .widget_comuni import (
     BarreRipartizione,
     SelettorePeriodo,
@@ -358,7 +358,7 @@ class PaginaPortafoglio(PaginaBase):
         super().__init__()
         self.preferenze = preferenze
         self.dialoghi = dialoghi
-        self._tema: Tema = TEMI["B"]
+        self._tema: Tema = tema_iniziale()
         self.valutazione: ops.Valutazione | None = None
         self.serie = pd.DataFrame()
         self._operazioni = pd.DataFrame()
@@ -575,11 +575,13 @@ class PaginaPortafoglio(PaginaBase):
         self._tema = t
         self.grafico.applica_tema(t)
         self.barre.applica_tema(t)
-        self.aggiorna()
+        if getattr(self, "_tema_dati", None) != t:   # stesso tema e dati già disegnati: niente da rifare
+            self.aggiorna()
 
     # ---------------------------------------------------------- aggiornamento
     def aggiorna(self) -> None:
         """Ricalcola tutto dalle operazioni e dai prezzi salvati."""
+        self._tema_dati = self._tema   # i dati sono disegnati con questo tema
         self.valutazione = ops.valuta()
         self._operazioni = ops.elenco()
         self.serie = ops.serie_valore()

@@ -132,6 +132,7 @@ NOVITA: list[tuple[str, list[str]]] = [
         "Connessioni sicure con i certificati di Windows: risolve «BCE non raggiungibile» sui PC con antivirus "
         "che controllano le connessioni HTTPS.",
         "Messaggi d'errore più precisi (rete, certificato, servizio lento) e «Prova le connessioni» in Dati.",
+        "Apertura dell'app circa tre volte più rapida: le pagine non si ridisegnano più due volte all'avvio.",
     ]),
     ("0.14.0", [
         "Menu riordinato: Panoramica, Portafoglio, Bilancio, Analisi, Pianifica, Mercati.",

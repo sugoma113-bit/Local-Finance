@@ -308,3 +308,16 @@ QCalendarWidget QAbstractItemView:enabled {{ selection-background-color: {t.prin
 #avvisoGiallo {{ border-left: 4px solid {t.giallo}; }}
 #avvisoBlu {{ border-left: 4px solid {t.principale}; }}
 {frecce}"""
+
+
+# Tema con cui nascono le pagine: la finestra lo imposta prima di crearle, così non le ridisegnano subito dopo.
+_tema_iniziale: Tema | None = None
+
+
+def imposta_tema_iniziale(t: Tema) -> None:
+    global _tema_iniziale
+    _tema_iniziale = t
+
+
+def tema_iniziale() -> Tema:
+    return _tema_iniziale or TEMI["B"]

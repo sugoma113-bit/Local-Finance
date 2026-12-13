@@ -458,15 +458,29 @@ def riepilogo(anno: int, mese: int, percorso=None) -> Riepilogo:
                      int(len(normali)), int(normali["categoria"].isna().sum()))
 
 
+def _totali_mese(m: pd.DataFrame) -> dict:
+    """Entrate, uscite, risparmio e investito di un insieme di movimenti (stesse regole del riepilogo)."""
+    g = _per_categoria(m)
+    entrate = float(g[g["tipo"] == "entrata"]["importo"].sum())
+    uscite = -float(g[g["tipo"] == "uscita"]["importo"].sum())
+    normali = m[m["tipo"] == "normale"]
+    neutri = normali[(normali["tipo_categoria"].fillna("") == "neutro") & (normali["nome_categoria"] != GIROCONTI)]
+    investito = -float(neutri["importo_cent"].sum()) / 100
+    return {"entrate": entrate + 0.0, "uscite": uscite + 0.0, "risparmio": entrate - uscite,
+            "investito": investito + 0.0}
+
+
 def andamento_mensile(anno: int, mese: int, mesi: int = 12, percorso=None) -> pd.DataFrame:
-    """Entrate, uscite e risparmio degli ultimi «mesi» mesi fino a quello indicato."""
+    """Entrate, uscite e risparmio degli ultimi «mesi» mesi fino a quello indicato.
+    Legge i movimenti una volta sola per tutto il periodo e li divide per mese."""
+    a0, m0 = _mese_prima(anno, mese, mesi - 1)
+    tutti = movimenti(percorso, date(a0, m0, 1), _mese(anno, mese)[1])
+    chiave = pd.Series([(d.year, d.month) for d in tutti["data"]], index=tutti.index, dtype=object)
     righe = []
     for k in range(mesi - 1, -1, -1):
         a, mm = _mese_prima(anno, mese, k)
-        r = riepilogo(a, mm, percorso)
-        righe.append({"mese": pd.Timestamp(a, mm, 1), "entrate": r.entrate, "uscite": r.uscite,
-                      "risparmio": r.risparmio, "investito": r.investito + 0.0})
-    return pd.DataFrame(righe).set_index("mese")
+        righe.append({"mese": pd.Timestamp(a, mm, 1), **_totali_mese(tutti[chiave == (a, mm)])})
+    return pd.DataFrame(righe, columns=["mese", "entrate", "uscite", "risparmio", "investito"]).set_index("mese")
 
 
 def flussi(r: Riepilogo) -> dict:

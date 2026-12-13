@@ -43,7 +43,7 @@ from .grafici_bilancio import BarreBudget, GraficoFlussi
 from .grafici_widget import GraficoSemplice
 from .pagina_dati import _tabella, adatta_altezza
 from .sezioni import PaginaBase, _etichetta, _riquadro
-from .temi import TEMI, Tema
+from .temi import Tema, tema_iniziale
 from .widget_comuni import (
     SelettorePeriodo,
     Pila,
@@ -448,7 +448,7 @@ class PaginaBilancio(PaginaBase):
         super().__init__()
         self.preferenze = preferenze
         self.dialoghi = dialoghi
-        self._tema: Tema = TEMI["B"]
+        self._tema: Tema = tema_iniziale()
         oggi = date.today()
         self.anno, self.mese = oggi.year, oggi.month
         self._movimenti = pd.DataFrame()
@@ -605,7 +605,8 @@ class PaginaBilancio(PaginaBase):
             w.applica_tema(t)
         for g in (self.grafico_mesi, self.grafico_saldi):
             g.applica_tema(t)
-        self.aggiorna()
+        if getattr(self, "_tema_dati", None) != t:   # stesso tema e dati già disegnati: niente da rifare
+            self.aggiorna()
 
     # --------------------------------------------------------------- riepilogo
     def _scheda_riepilogo(self) -> QWidget:
@@ -1305,6 +1306,7 @@ class PaginaBilancio(PaginaBase):
 
     # -------------------------------------------------------------- aggiornamento
     def aggiorna(self) -> None:
+        self._tema_dati = self._tema   # i dati sono disegnati con questo tema
         vuoto = len(bil.conti()) == 0
         self.vuoto.setVisible(vuoto)
         self.contenuto.setVisible(not vuoto)

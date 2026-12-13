@@ -48,3 +48,44 @@ def test_stessi_giorni_del_mese_prima():
     assert (a, m) == (2026, 11) and entrate == 1000 and uscite == 50          # il 20 novembre non conta
     # 31 marzo → fino al 28 (o 29) febbraio
     assert bil.stessi_giorni_mese_prima(date(2026, 3, 31))[:2] == (2026, 2)
+
+
+def test_pagine_non_ridisegnate_due_volte(qtbot, tmp_path, monkeypatch):
+    from localfinance import pagina_bilancio, pagina_panoramica, pagina_portafoglio
+    from localfinance.finestra import FinestraPrincipale
+    from localfinance.preferenze import Preferenze
+    from localfinance.temi import TEMI
+
+    conti = {"bil": 0, "pan": 0, "por": 0}
+    for chiave, classe in (("bil", pagina_bilancio.PaginaBilancio), ("pan", pagina_panoramica.PaginaPanoramica),
+                           ("por", pagina_portafoglio.PaginaPortafoglio)):
+        originale = classe.aggiorna
+
+        def contato(self, *a, _o=originale, _k=chiave, **k):
+            conti[_k] += 1
+            return _o(self, *a, **k)
+        monkeypatch.setattr(classe, "aggiorna", contato)
+    f = FinestraPrincipale(Preferenze(str(tmp_path / "p.ini")), controllo_connessione=False,
+                           copie_automatiche=False, controllo_aggiornamenti=False)
+    qtbot.addWidget(f)
+    assert conti == {"bil": 1, "pan": 1, "por": 1}          # una volta sola all'apertura
+    altro = next(t for k, t in TEMI.items() if t != f._tema)
+    for p in (f.pagina_bilancio, f.pagina_panoramica, f.pagina_portafoglio):
+        p.applica_tema(altro)                                # tema diverso: si ridisegnano
+    assert conti == {"bil": 2, "pan": 2, "por": 2}
+    f.pagina_bilancio.applica_tema(altro)                    # stesso tema: niente da rifare
+    assert conti["bil"] == 2
+
+
+def test_andamento_mensile_uguale_al_riepilogo():
+    from finanza import operazioni
+
+    operazioni.crea_demo()
+    if bil.conti().empty:
+        bil.crea_demo()
+    oggi = date.today()
+    a = bil.andamento_mensile(oggi.year, oggi.month, 6)
+    for (mese, riga) in a.iterrows():
+        r = bil.riepilogo(mese.year, mese.month)
+        assert abs(riga["entrate"] - r.entrate) < 1e-9 and abs(riga["uscite"] - r.uscite) < 1e-9
+        assert abs(riga["investito"] - r.investito) < 1e-9 and abs(riga["risparmio"] - r.risparmio) < 1e-9
