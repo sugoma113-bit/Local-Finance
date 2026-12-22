@@ -290,9 +290,40 @@ class RotellaConCtrl(QObject):
             QApplication.sendEvent(barra, evento.clone())
 
 
+_TACCHE_ORIGINALI = pg.AxisItem.tickStrings
+
+
+def scrivi_tacca(v: float, spaziatura: float, massimo: float) -> str:
+    """Numero di un asse all'italiana: «20.000», «1,5», «1,2 mln» (mai «1e+08» né «250000»)."""
+    import math
+    if not np.isfinite(v):
+        return ""
+    if massimo >= 1e6:
+        v, spaziatura, suffisso = v / 1e6, spaziatura / 1e6, " mln"
+    else:
+        suffisso = ""
+    decimali = 0 if spaziatura <= 0 or spaziatura >= 1 else min(4, int(math.ceil(-math.log10(spaziatura) - 1e-9)))
+    if abs(v) < 0.5 * 10 ** -decimali:
+        v = 0.0
+    testo = f"{v:,.{decimali}f}".replace(",", "§").replace(".", ",").replace("§", ".")
+    return testo.replace("-", "−") + suffisso
+
+
+def _tacche_italiane(self, valori, scala, spaziatura):
+    if getattr(self, "logMode", False):   # scala logaritmica: le tacche restano quelle di pyqtgraph
+        return _TACCHE_ORIGINALI(self, valori, scala, spaziatura)
+    valori = [float(v) * scala for v in valori]
+    massimo = max((abs(v) for v in valori if np.isfinite(v)), default=0.0)
+    return [scrivi_tacca(v, spaziatura * scala, massimo) for v in valori]
+
+
+pg.AxisItem.tickStrings = _tacche_italiane   # tutti gli assi numerici dell'app (l'asse delle date ha il suo)
+
+
 def _applica_tema_plot(plot: pg.PlotItem, t: Tema) -> None:
     for nome in ("left", "bottom", "right"):
         asse = plot.getAxis(nome)
+        asse.enableAutoSIPrefix(False)
         asse.setPen(pg.mkPen(t.bordo))
         asse.setTextPen(pg.mkPen(t.testo_secondario))
     plot.showGrid(x=True, y=True, alpha=0.12)
@@ -677,6 +708,11 @@ class GraficoSemplice(pg.PlotWidget):
             self.legenda = None
         self.getPlotItem().legend = None  # altrimenti la prossima legenda sarebbe quella appena tolta
         self.getPlotItem().setLogMode(False, False)
+        if getattr(self, "_vuoto", False):
+            for nome in ("left", "bottom"):
+                self.getPlotItem().getAxis(nome).setStyle(showValues=True)
+            self._nota_vuoto.hide()
+            self._vuoto = False
         self.mirino.aggiungi()
 
     def colori(self) -> list[str]:
@@ -725,8 +761,12 @@ class GraficoSemplice(pg.PlotWidget):
             pi.getAxis("right").setVisible(bool(destra))
         pi.setLogMode(False, log)
         colori = self.colori()
+        usati: set[str] = set()
         for i, tr in enumerate(tracce):
             colore = tr.get("colore") or colori[i % len(colori)]
+            if colore in usati:   # due linee dello stesso colore (per esempio conti tutti azzurri): una diversa
+                colore = next((c for c in colori if c not in usati), colore)
+            usati.add(colore)
             x = secondi(tr["date"])
             y = np.asarray(tr["valori"], float)
             self._registra(tr["nome"], x, y, a_destra=tr.get("asse") == "destra")
@@ -753,6 +793,49 @@ class GraficoSemplice(pg.PlotWidget):
         if self.destra is not None:
             self.destra.enableAutoRange()
             self._allinea_destra()
+        punti = max((int(np.isfinite(np.asarray(tr["valori"], float)).sum()) for tr in tracce), default=0)
+        if punti < 2:
+            self.messaggio_vuoto("Servono almeno due giorni di dati per disegnare il grafico.")
+        elif not log and tipo != "barre":
+            sinistra = [np.asarray(tr["valori"], float) for tr in tracce if tr.get("asse") != "destra"]
+            self.scala_non_esagerata(sinistra)
+
+    def scala_non_esagerata(self, serie: list[np.ndarray], minimo_relativo: float = 0.05) -> None:
+        """Se le linee variano pochissimo rispetto al loro livello (50 € su 250.000 €) l'asse non si stringe fino
+        a farle sembrare un precipizio: l'intervallo mostrato è almeno il ±2,5% del livello."""
+        valori = np.concatenate([v[np.isfinite(v)] for v in serie]) if serie else np.array([])
+        if len(valori) == 0:
+            return
+        basso, alto = float(valori.min()), float(valori.max())
+        livello = max(abs(basso), abs(alto))
+        if livello <= 0 or alto - basso >= minimo_relativo * livello:
+            return
+        centro = (alto + basso) / 2
+        meta = minimo_relativo * livello / 2
+        self.getPlotItem().setYRange(centro - meta, centro + meta, padding=0)
+
+    def messaggio_vuoto(self, testo: str) -> None:
+        """Al posto di un grafico vuoto con un asse senza senso, una frase al centro."""
+        if getattr(self, "_nota_vuoto", None) is None:
+            self._nota_vuoto = QLabel(self)
+            self._nota_vuoto.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._nota_vuoto.setWordWrap(True)
+            self._nota_vuoto.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._nota_vuoto.setText(testo)
+        self._nota_vuoto.setStyleSheet(f"color: {self._tema.testo_secondario}; background: transparent;")
+        self._nota_vuoto.setGeometry(self.rect())
+        self._nota_vuoto.show()
+        self._nota_vuoto.raise_()
+        if self.legenda is not None:
+            self.legenda.hide()
+        for nome in ("left", "bottom"):
+            self.getPlotItem().getAxis(nome).setStyle(showValues=False)
+        self._vuoto = True
+
+    def resizeEvent(self, evento) -> None:  # noqa: N802
+        super().resizeEvent(evento)
+        if getattr(self, "_nota_vuoto", None) is not None:
+            self._nota_vuoto.setGeometry(self.rect())
 
     def barre_mensili(self, df: pd.DataFrame, colonne: list[tuple[str, str, str]], linea: tuple[str, str, str] | None = None) -> None:
         """Barre affiancate per mese. colonne: (colonna, nome, colore); linea facoltativa sopra le barre."""

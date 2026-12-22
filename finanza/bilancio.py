@@ -118,6 +118,15 @@ def conti(percorso=None, archiviati: bool = False) -> pd.DataFrame:
     return df
 
 
+COLORI_CONTI = ("#60A5FA", "#22C55E", "#FBBF24", "#F472B6", "#C084FC", "#FB923C", "#2DD4BF", "#F87171")
+
+
+def _colore_libero(c) -> str:
+    """Il primo colore della tavolozza non ancora usato dai conti (così le linee del grafico si distinguono)."""
+    usati = {r[0] for r in c.execute("SELECT colore FROM conti WHERE eliminato IS NULL")}
+    return next((x for x in COLORI_CONTI if x not in usati), COLORI_CONTI[len(usati) % len(COLORI_CONTI)])
+
+
 def salva_conto(conto: dict, percorso=None) -> str:
     nome = (conto.get("nome") or "").strip()
     if not nome:
@@ -133,8 +142,9 @@ def salva_conto(conto: dict, percorso=None) -> str:
         doppio = c.execute("SELECT uuid FROM conti WHERE lower(nome) = lower(?) AND eliminato IS NULL", (nome,)).fetchone()
         if doppio and doppio[0] != codice:
             raise ErroreBilancio(f"Esiste già un conto «{nome}».")
+        colore = conto.get("colore") or _colore_libero(c)
         valori = (nome, (conto.get("istituto") or "").strip(), tipo, saldo, giorno.isoformat(),
-                  conto.get("colore") or "#60A5FA", int(bool(conto.get("demo"))))
+                  colore, int(bool(conto.get("demo"))))
         if codice:
             c.execute("UPDATE conti SET nome=?, istituto=?, tipo=?, saldo_iniziale_cent=?, data_saldo_iniziale=?, "
                       "colore=?, demo=?, modificato=? WHERE uuid=?", (*valori, ora, codice))

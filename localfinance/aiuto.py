@@ -129,6 +129,12 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.15.1", [
+        "Le tabelle non restano più schiacciate all'avvio: si rimisurano quando tema e dimensione del testo sono pronti.",
+        "Numeri dei grafici all'italiana («20.000», «1,2 mln»), senza «1e+08».",
+        "Una piccola variazione su un saldo grande non sembra più un crollo: l'asse mostra almeno il ±2,5% del livello.",
+        "Conti con lo stesso colore hanno linee diverse; con un solo giorno di dati compare una frase al posto del grafico vuoto.",
+    ]),
     ("0.15.0", [
         "Numeri letti sempre allo stesso modo: «1.500» negli importi è millecinquecento, «12.5» è 12,50; per "
         "prezzi e quantità come «1.250» l'app chiede quale intendi. «inf» e date impossibili non sono accettati.",

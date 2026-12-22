@@ -28,7 +28,7 @@ from .dialoghi import Dialoghi
 from .impostazioni import PaginaImpostazioni
 from .lavori import Lavoro
 from .pagina_analisi import PaginaAnalisi
-from .pagina_dati import PaginaDati, quando_leggibile
+from .pagina_dati import PaginaDati, quando_leggibile, riadatta_tabelle
 from .avvisi_ui import PREFERENZA_NOTIFICHE, Notifiche, testo_notifica
 from .pagina_bilancio import PaginaBilancio
 from .pagina_mercati import PaginaMercati
@@ -429,6 +429,7 @@ class FinestraPrincipale(QMainWindow):
         self.barra.applica_tema(t)
         for p in self.pagina.values():
             p.applica_tema(t)
+        QTimer.singleShot(0, lambda: riadatta_tabelle(self))   # dopo che il nuovo stile è stato applicato
 
     def imposta_tema(self, chiave: str, salva: bool = True) -> None:
         if salva:
@@ -736,6 +737,11 @@ class FinestraPrincipale(QMainWindow):
     def resizeEvent(self, evento) -> None:
         super().resizeEvent(evento)
         self.avviso.riposiziona()
+
+    def showEvent(self, evento) -> None:
+        super().showEvent(evento)
+        # alla prima apparizione lo stile è applicato davvero: le tabelle riempite prima vanno rimisurate
+        QTimer.singleShot(0, lambda: riadatta_tabelle(self))
 
     def closeEvent(self, evento: QCloseEvent) -> None:
         if Lavoro.attivi():   # aggiornamenti, prezzi di Mercati, ricerche: si fermano tutti, al massimo 5 s

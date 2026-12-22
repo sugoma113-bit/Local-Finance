@@ -83,10 +83,20 @@ def _tabella(colonne: list[str]) -> QTableWidget:
 
 def adatta_altezza(t: QTableWidget, minimo_righe: int = 1, massimo_righe: int = 14) -> None:
     """Altezza della tabella pari alle sue righe (entro un massimo), così la pagina scorre tutta insieme."""
+    t.setProperty("adatta_righe", (minimo_righe, massimo_righe))   # per riadattarla quando cambia il tema/testo
     t.resizeRowsToContents()
     righe = max(minimo_righe, min(t.rowCount(), massimo_righe))
     alta = t.verticalHeader().defaultSectionSize() if t.rowCount() == 0 else t.rowHeight(0)
     t.setFixedHeight(t.horizontalHeader().height() + righe * alta + 2 * t.frameWidth() + 4)
+
+
+def riadatta_tabelle(radice) -> None:
+    """Ricalcola l'altezza di tutte le tabelle adattate sotto «radice»: all'avvio le tabelle vengono riempite
+    prima che tema e dimensione del testo siano applicati, e resterebbero schiacciate."""
+    for t in radice.findChildren(QTableWidget):
+        limiti = t.property("adatta_righe")
+        if limiti:
+            adatta_altezza(t, int(limiti[0]), int(limiti[1]))
 
 
 class PaginaDati(PaginaBase):
