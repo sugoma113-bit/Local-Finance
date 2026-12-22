@@ -188,22 +188,24 @@ def ripristina(file: str | Path, archivio: str | Path, password: str | None = No
         raise ErroreCopia("La copia è stata fatta con una versione più recente di Local Finance: aggiorna l'app.")
     z, _ = _apri(file, password)
     archivio.parent.mkdir(parents=True, exist_ok=True)
-    with z, tempfile.TemporaryDirectory(dir=archivio.parent) as tmp:
-        estratto = Path(tmp) / FILE_ARCHIVIO
-        estratto.write_bytes(_leggi_membro(z, FILE_ARCHIVIO))
-        if scheda.impronta and _impronta_file(estratto) != scheda.impronta:
-            raise ErroreCopia("La copia è danneggiata: l'archivio non corrisponde alla sua impronta.")
-        esito = db.verifica_integrita(estratto)
-        if esito != "ok":
-            raise ErroreCopia(f"La copia è danneggiata: {esito}")
-        preferenze = _leggi_membro(z, FILE_PREFERENZE) if FILE_PREFERENZE in z.namelist() else None
-        salvataggio = None
-        if archivio.exists():
-            salvataggio = archivio.with_name(
-                f"{archivio.stem}-prima-del-ripristino-{datetime.now():%Y-%m-%d-%H%M%S}{archivio.suffix}")
-            db.copia_archivio(archivio, salvataggio)
-        os.replace(estratto, archivio)
-    db.dimentica_preparazione()
+    try:
+        with z, tempfile.TemporaryDirectory(dir=archivio.parent, ignore_cleanup_errors=True) as tmp:
+            estratto = Path(tmp) / FILE_ARCHIVIO
+            estratto.write_bytes(_leggi_membro(z, FILE_ARCHIVIO))
+            if scheda.impronta and _impronta_file(estratto) != scheda.impronta:
+                raise ErroreCopia("La copia è danneggiata: l'archivio non corrisponde alla sua impronta.")
+            esito = db.verifica_integrita(estratto)
+            if esito != "ok":
+                raise ErroreCopia(f"La copia è danneggiata: {esito}")
+            preferenze = _leggi_membro(z, FILE_PREFERENZE) if FILE_PREFERENZE in z.namelist() else None
+            salvataggio = None
+            if archivio.exists() and archivio.stat().st_size > 0:
+                salvataggio = archivio.with_name(
+                    f"{archivio.stem}-prima-del-ripristino-{datetime.now():%Y-%m-%d-%H%M%S}{archivio.suffix}")
+                db.copia_archivio(archivio, salvataggio)
+            os.replace(estratto, archivio)
+    finally:
+        db.dimentica_preparazione()   # l'archivio ripristinato va controllato (e aggiornato) alla prossima apertura
     if preferenze is not None and file_preferenze:
         _unisci_preferenze(Path(file_preferenze), preferenze.decode("utf-8"))
     return scheda, salvataggio
@@ -247,8 +249,10 @@ def copia_automatica_se_serve(archivio: str | Path, ultima: datetime | None, fil
     archivio = Path(archivio)
     if not archivio.exists():
         return None
-    if ultima is not None and adesso - ultima < timedelta(days=ogni_giorni):
-        return None
+    if ultima is not None and timedelta(0) <= adesso - ultima < timedelta(days=ogni_giorni):
+        return None   # (un'ultima copia «nel futuro», per un orologio sbagliato, non blocca le copie)
+    if archivio.stat().st_size == 0:
+        return None   # niente da salvare: una copia vuota sostituirebbe, col tempo, quelle buone
     cartella = archivio.parent / CARTELLA_COPIE
     cartella.mkdir(parents=True, exist_ok=True)
     destinazione = cartella / f"copia-automatica-{adesso:%Y-%m-%d-%H%M%S}.zip"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from html import escape
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -58,6 +59,7 @@ class DialogoAggiornamento(QDialog):
         self._scarica = scarica or agg.scarica
         self._lavoro: Lavoro | None = None
         self.esito: str | None = None  # "installato", "dopo", "saltata"
+        self._annullato = False
         self.setWindowTitle("Nuova versione disponibile")
         self.setMinimumSize(560, 460)
         lay = QVBoxLayout(self)
@@ -114,12 +116,25 @@ class DialogoAggiornamento(QDialog):
 
     def _dopo(self) -> None:
         if self._lavoro is not None:
+            self._annullato = True
             self._lavoro.annulla()
             return
         self.esito = "dopo"
         self.reject()
 
+    def reject(self) -> None:
+        """Esc e la X valgono come «Annulla»: lo scaricamento si ferma e il Setup non parte."""
+        self._annullato = True
+        if self._lavoro is not None:
+            self._lavoro.annulla()
+            self._lavoro.wait(5000)
+            self._lavoro = None
+        if self.esito is None:
+            self.esito = "dopo"
+        super().reject()
+
     def avvia(self) -> None:
+        self._annullato = False   # anche per «Riprova» dopo un errore
         self.aggiorna.setEnabled(False)
         self.salta.setEnabled(False)
         self.dopo.setText("Annulla")
@@ -139,16 +154,28 @@ class DialogoAggiornamento(QDialog):
             self._mostra(f"Scarico la nuova versione… {_mb(fatti)} di {_mb(totale)}")
 
     def _scaricato(self, setup) -> None:
+        if self._annullato:   # annullato con Esc mentre finiva lo scaricamento
+            log.info("Aggiornamento annullato dall'utente: il Setup non viene avviato")
+            try:
+                Path(setup).unlink(missing_ok=True)
+            except (OSError, TypeError):
+                pass
+            return
         self._lavoro = None
         self.barra.setRange(0, 0)
         self._mostra("File verificato. Faccio la copia di sicurezza dei tuoi dati…")
         QApplication.processEvents()
+        if self._annullato:
+            return
         try:
             copia = copia_prima_di_aggiornare(self.rilascio.versione,
                                               self.preferenze.file if self.preferenze is not None else None)
             log.info("Copia prima dell'aggiornamento: %s", copia)
             self._mostra("Avvio l'installazione: l'app si chiude e si riapre da sola.")
             QApplication.processEvents()
+            if self._annullato:   # annullato durante la copia di sicurezza
+                log.info("Aggiornamento annullato prima di avviare il Setup")
+                return
             self._installa(setup)
         except Exception as e:  # nessuna installazione a metà: si resta sulla versione attuale
             log.exception("Aggiornamento non avviato")
@@ -174,9 +201,9 @@ class DialogoAggiornamento(QDialog):
         self.messaggio.setVisible(True)
 
     def closeEvent(self, evento) -> None:
+        self._annullato = True   # la X vale come «Annulla» (QDialog chiama reject, che aspetta lo scaricamento)
         if self._lavoro is not None:
             self._lavoro.annulla()
-            self._lavoro.wait(5000)
         super().closeEvent(evento)
 
 

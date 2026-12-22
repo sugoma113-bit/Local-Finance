@@ -128,6 +128,16 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.14.2", [
+        "«Cambia cartella» sposta solo i file di Local Finance: gli altri file della cartella non vengono più "
+        "toccati. Se scegli una cartella che contiene già altri file, i dati vanno nella sottocartella "
+        "«Local Finance».",
+        "Se il file dei dati è rovinato, vuoto o sparito, all'avvio l'app propone di ripristinare la copia più "
+        "recente; il file rovinato viene messo da parte, mai cancellato.",
+        "Chiusura senza errori anche durante un aggiornamento; Esc durante lo scaricamento di una nuova versione "
+        "la annulla davvero.",
+        "Corretto il falso avviso «archivio danneggiato» con le cartelle di rete o con «%» nel nome.",
+    ]),
     ("0.14.1", [
         "Connessioni sicure con i certificati di Windows: risolve «BCE non raggiungibile» sui PC con antivirus "
         "che controllano le connessioni HTTPS.",

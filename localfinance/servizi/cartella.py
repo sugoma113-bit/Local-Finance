@@ -57,9 +57,42 @@ def stato(cartella: str | Path | None) -> str:
     return "ok"
 
 
-def dimensione(cartella: str | Path) -> int:
+# I soli file che appartengono a Local Finance nella cartella dei dati: tutto il resto è dell'utente
+# e non va mai spostato né cancellato.
+# (i file temporanei di SQLite, come «archivio.db-journal», non si copiano: l'archivio viene copiato
+# con l'API di copia di SQLite, che include già tutto ciò che è stato salvato.)
+_FILE_DELL_APP = (NOME_ARCHIVIO, "archivio-prima-*.db", "archivio-danneggiato-*.db",
+                  "archivio-danneggiato-*.db-journal", "archivio-danneggiato-*.db-wal", "archivio-danneggiato-*.db-shm")
+
+
+def file_dell_app(cartella: str | Path) -> list[Path]:
+    """Archivio, copie dell'archivio e copie automatiche: l'elenco chiuso dei file di Local Finance."""
     c = Path(cartella)
-    return sum(f.stat().st_size for f in c.rglob("*") if f.is_file()) if c.is_dir() else 0
+    if not c.is_dir():
+        return []
+    trovati = {f for schema in _FILE_DELL_APP for f in c.glob(schema) if f.is_file()}
+    copie = c / CARTELLA_COPIE
+    if copie.is_dir():
+        trovati |= {f for f in copie.glob("*.zip") if f.is_file()}
+    return sorted(trovati)
+
+
+def dimensione(cartella: str | Path) -> int:
+    """Spazio occupato dai soli file di Local Finance."""
+    return sum(f.stat().st_size for f in file_dell_app(cartella))
+
+
+def cartella_per_i_dati(scelta: str | Path) -> Path:
+    """La cartella da usare quando l'utente ne sceglie una: se contiene già altri file (e non un
+    archivio di Local Finance), i dati vanno nella sottocartella «Local Finance», così non si
+    mescolano mai con i file dell'utente."""
+    c = Path(scelta)
+    try:
+        if c.is_dir() and not file_dell_app(c) and not (c / CARTELLA_COPIE).is_dir() and any(c.iterdir()):
+            return c / "Local Finance"
+    except OSError:   # cartella non leggibile: il controllo di scrittura del passo dopo lo dirà
+        pass
+    return c
 
 
 def _impronta(file: Path) -> str:
@@ -79,8 +112,9 @@ def _dentro(figlia: Path, madre: Path) -> bool:
 
 
 def sposta(vecchia: str | Path, nuova: str | Path, avanzamento=None) -> int:
-    """Copia tutti i file nella nuova cartella, verifica che le copie siano identiche e solo
-    allora elimina gli originali. Se qualcosa va storto, la vecchia cartella resta intatta e le
+    """Copia i file di Local Finance (solo quelli: vedi file_dell_app) nella nuova cartella, verifica
+    che le copie siano identiche e solo allora elimina gli originali. Gli altri file della vecchia
+    cartella non vengono toccati. Se qualcosa va storto, la vecchia cartella resta intatta e le
     copie parziali vengono tolte. Ritorna il numero di file spostati."""
     vecchia, nuova = Path(vecchia).resolve(), Path(nuova).resolve()
     if vecchia == nuova:
@@ -89,7 +123,7 @@ def sposta(vecchia: str | Path, nuova: str | Path, avanzamento=None) -> int:
         raise ErroreCartella("La nuova cartella non può stare dentro quella attuale.")
     if percorso_archivio(nuova).exists():
         raise ErroreCartella("La cartella scelta contiene già un archivio di Local Finance: scegline una vuota.")
-    file = [f for f in vecchia.rglob("*") if f.is_file()] if vecchia.is_dir() else []
+    file = file_dell_app(vecchia)
     creata = not nuova.exists()
     copiati: list[Path] = []
     cartelle_create: list[Path] = []
@@ -102,6 +136,14 @@ def sposta(vecchia: str | Path, nuova: str | Path, avanzamento=None) -> int:
             if not dest.parent.exists():
                 dest.parent.mkdir(parents=True)
                 cartelle_create.append(dest.parent)
+            if f.name == NOME_ARCHIVIO:
+                db.copia_archivio(f, dest)   # copia coerente anche se l'archivio è aperto
+                copiati.append(dest)
+                if db.verifica_integrita(dest) != "ok":
+                    raise ErroreCartella("La copia dell'archivio non è integra.")
+                if avanzamento:
+                    avanzamento(i, len(file))
+                continue
             shutil.copy2(f, dest)
             copiati.append(dest)
             if _impronta(f) != _impronta(dest):
@@ -130,14 +172,10 @@ def sposta(vecchia: str | Path, nuova: str | Path, avanzamento=None) -> int:
             f.unlink()
         except OSError:
             pass
-    for d in sorted((p for p in vecchia.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+    for d in (vecchia / CARTELLA_COPIE, vecchia):   # solo se restano vuote
         try:
             d.rmdir()
         except OSError:
             pass
-    try:
-        vecchia.rmdir()
-    except OSError:
-        pass
     db.dimentica_preparazione()
     return len(file)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import sqlite3
 import sys
 import traceback
 from pathlib import Path
@@ -16,9 +18,11 @@ from finanza import db, operazioni
 
 from . import NOME_APP, ORGANIZZAZIONE, __version__
 from .finestra import FinestraPrincipale
+from .lavori import Lavoro
 from .istanza import Istanza, avvisa_istanza_attiva
 from .preferenze import Preferenze
 from .servizi import cartella as srv_cartella
+from .servizi import recupero as srv_recupero
 from .sezioni import SEZIONI
 
 log = logging.getLogger("localfinance")
@@ -147,24 +151,130 @@ def prepara_avvio(preferenze: Preferenze, esegui=None):
     return None
 
 
-def controlla_archivio(finestra_padre=None) -> bool:
-    """Apre l'archivio (aggiornandolo se serve) e ne verifica l'integrità. False se non si può usare."""
+_TESTI_RECUPERO = {
+    srv_recupero.DANNEGGIATO: (
+        "Il file dei tuoi dati è rovinato e non si apre. Può succedere se il computer si spegne di colpo, "
+        "se il disco si scollega o con programmi di sincronizzazione come OneDrive.\n\n"
+        "Il file rovinato lo metto da parte, non lo cancello."),
+    srv_recupero.DIFETTOSO: (
+        "Il controllo dei tuoi dati ha trovato degli errori: alcune informazioni potrebbero essere rovinate.\n\n"
+        "Puoi ripristinare una copia (il file attuale lo metto da parte, non lo cancello) oppure continuare così."),
+    srv_recupero.VUOTO: (
+        "Il file dei tuoi dati è vuoto, ma nella cartella ci sono copie di sicurezza.\n\n"
+        "Se non hai cancellato tu i dati, ripristina la copia più recente."),
+    srv_recupero.NON_RAGGIUNGIBILE: (
+        "Il file dei tuoi dati è occupato o non raggiungibile: può essere in uso da un altro programma "
+        "(OneDrive, antivirus) o su un disco di rete scollegato. I dati non sono rovinati.\n\n"
+        "Aspetta qualche secondo e premi «Riprova»."),
+    srv_recupero.MANCANTE: (
+        "Non trovo il file dei tuoi dati in questa cartella, ma ci sono copie di sicurezza.\n\n"
+        "Se non l'hai cancellato tu, ripristina la copia più recente."),
+}
+
+
+def _data_copia(copia: Path) -> str:
+    from datetime import datetime
+    return datetime.fromtimestamp(copia.stat().st_mtime).strftime("%d/%m/%Y")
+
+
+def chiedi_recupero(stato: str, dettaglio: str, copie: list[Path], finestra_padre=None) -> tuple[str, Path | None]:
+    """Finestra «Non riesco ad aprire i tuoi dati». Ritorna ("ripristina", copia), ("continua", None) o ("esci", None)."""
+    from PySide6.QtWidgets import QFileDialog
+
+    box = QMessageBox(finestra_padre)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle(NOME_APP)
+    box.setText("Non riesco ad aprire i tuoi dati" if stato != srv_recupero.DIFETTOSO else "I tuoi dati hanno degli errori")
+    box.setInformativeText(_TESTI_RECUPERO[stato])
+    if dettaglio:
+        box.setDetailedText(dettaglio)
+    if stato == srv_recupero.NON_RAGGIUNGIBILE:   # archivio sano: niente ripristino, solo riprovare
+        riprova = box.addButton("Riprova", QMessageBox.ButtonRole.AcceptRole)
+        esci = box.addButton("Esci", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(riprova)
+        box.setEscapeButton(esci)
+        box.exec()
+        return ("di_nuovo", None) if box.clickedButton() is riprova else ("esci", None)
+    ultima = box.addButton(f"Ripristina la copia del {_data_copia(copie[0])}", QMessageBox.ButtonRole.AcceptRole) \
+        if copie else None
+    scegli = box.addButton("Scegli una copia…", QMessageBox.ButtonRole.ActionRole)
+    continua = None
+    if stato == srv_recupero.DIFETTOSO:
+        continua = box.addButton("Continua comunque", QMessageBox.ButtonRole.ActionRole)
+    elif stato in (srv_recupero.VUOTO, srv_recupero.MANCANTE):
+        continua = box.addButton("Inizia senza dati", QMessageBox.ButtonRole.ActionRole)
+    esci = box.addButton("Esci", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(ultima or scegli)
+    box.setEscapeButton(esci)
+    box.exec()
+    premuto = box.clickedButton()
+    if ultima is not None and premuto is ultima:
+        return "ripristina", copie[0]
+    if premuto is scegli:
+        cartella = str(copie[0].parent) if copie else ""
+        file, _ = QFileDialog.getOpenFileName(finestra_padre, "Scegli la copia da ripristinare", cartella,
+                                              "Copia di sicurezza (*.zip)")
+        return ("ripristina", Path(file)) if file else ("di_nuovo", None)
+    if continua is not None and premuto is continua:
+        return "continua", None
+    return "esci", None
+
+
+def _chiedi_password(finestra_padre=None, domanda: str = "Scrivi la password:") -> str | None:
+    from PySide6.QtWidgets import QInputDialog, QLineEdit
+
+    testo, ok = QInputDialog.getText(finestra_padre, NOME_APP, domanda, QLineEdit.EchoMode.Password)
+    return testo if ok and testo else None
+
+
+def controlla_archivio(finestra_padre=None, chiedi=None, chiedi_password=None) -> bool:
+    """Apre l'archivio (aggiornandolo se serve) e ne verifica l'integrità. Se è rovinato, vuoto o sparito
+    mentre esistono copie di sicurezza, propone di ripristinarne una. False se non si può usare."""
+    from .servizi import copie as srv_copie
+
     archivio = db.percorso_db()
-    try:
-        with db.connessione():
-            pass
-    except db.ArchivioPiuRecente as e:
-        QMessageBox.critical(finestra_padre, NOME_APP, str(e))
-        return False
-    esito = db.verifica_integrita(archivio)
-    if esito != "ok":
-        log.error("Archivio danneggiato: %s", esito)
-        QMessageBox.warning(
-            finestra_padre, NOME_APP,
-            "L'archivio dei dati sembra danneggiato.\n\nPuoi ripristinare una copia di sicurezza da "
-            "Impostazioni → Copia di sicurezza (le copie automatiche sono nella cartella dei dati, "
-            "sottocartella «copie-automatiche»).\n\nDettagli: " + esito)
-    return True
+    chiedi = chiedi or (lambda st, det, cp: chiedi_recupero(st, det, cp, finestra_padre))
+    chiedi_password = chiedi_password or (lambda domanda: _chiedi_password(finestra_padre, domanda))
+    for _ in range(20):   # si ripete finché l'archivio è a posto, l'utente esce o sceglie di continuare
+        try:
+            stato, dettaglio = srv_recupero.diagnosi(archivio)
+        except db.ArchivioPiuRecente as e:
+            QMessageBox.critical(finestra_padre, NOME_APP, str(e))
+            return False
+        if stato is None:
+            return True
+        log.error("Archivio non utilizzabile (%s): %s", stato, dettaglio)
+        scelta, copia = chiedi(stato, dettaglio, srv_recupero.copie_disponibili(archivio))
+        if scelta == "esci":
+            return False
+        if scelta == "continua":
+            if stato == srv_recupero.VUOTO or stato == srv_recupero.MANCANTE:
+                with db.connessione(archivio):
+                    pass   # archivio nuovo e vuoto
+            return True
+        if scelta != "ripristina" or copia is None or stato == srv_recupero.NON_RAGGIUNGIBILE:
+            continue   # un archivio solo occupato è sano: non si sostituisce mai con una copia
+        password, errate = None, 0
+        while True:
+            try:
+                srv_recupero.ripristina_da(copia, archivio, password)
+                break
+            except srv_copie.PasswordRichiesta:
+                password = chiedi_password("Questa copia è protetta. Scrivi la password:")
+            except srv_copie.PasswordErrata:
+                errate += 1
+                if errate >= 3:
+                    QMessageBox.warning(finestra_padre, NOME_APP, "Password errata per tre volte.")
+                    break
+                password = chiedi_password("Password errata. Riprova:")
+            except (srv_copie.ErroreCopia, OSError, sqlite3.Error) as e:
+                log.warning("Ripristino all'avvio non riuscito", exc_info=True)
+                QMessageBox.warning(finestra_padre, NOME_APP, f"Questa copia non si può ripristinare: {e}\n\n"
+                                    "Il file dei dati è rimasto dove era. Prova con un'altra copia o riprova tra poco.")
+                break
+            if password is None:
+                break
+    return False
 
 
 def controlli_funzionali(cartella: Path) -> str:
@@ -702,7 +812,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             QTimer.singleShot(600, finestra.mostra_novita_se_serve)
     codice = app.exec()
+    tutti_fermi = Lavoro.ferma_tutti(2000) and not Lavoro.trattenuti_vivi()
     log.info("Chiusura con codice %s", codice)
+    if not tutti_fermi:
+        # un lavoro è ancora bloccato (per esempio in una richiesta di rete): i dati sono già salvati,
+        # si esce senza distruggere il thread, che altrimenti farebbe chiudere l'app con un errore
+        logging.shutdown()
+        os._exit(codice)
     return codice
 
 

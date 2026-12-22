@@ -26,6 +26,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import pandas as pd
 
@@ -461,11 +462,26 @@ def copia_archivio(sorgente: str | Path, destinazione: str | Path) -> Path:
     return destinazione
 
 
+def uri_sola_lettura(percorso: str | Path) -> str:
+    """Indirizzo «file:» per aprire un archivio in sola lettura. I caratteri speciali del percorso
+    («%», «#», «?», spazi) vengono codificati; le cartelle di rete (\\\\server\\cartella) diventano
+    «file:////server/cartella», la forma che SQLite accetta."""
+    p = Path(percorso)
+    if not p.is_absolute():
+        p = p.absolute()
+    testo = quote(p.as_posix(), safe="/:")
+    if testo.startswith("//"):
+        testo = "//" + testo
+    return f"file:{testo}?mode=ro"
+
+
 def verifica_integrita(percorso: str | Path | None = None) -> str:
     """'ok' se l'archivio è integro, altrimenti la descrizione del problema."""
     p = Path(percorso) if percorso else percorso_db()
     try:
-        conn = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
+        if not p.is_file():
+            return "file non trovato"
+        conn = sqlite3.connect(uri_sola_lettura(p), uri=True)
         try:
             righe = conn.execute("PRAGMA quick_check").fetchall()
         finally:

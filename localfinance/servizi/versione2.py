@@ -30,7 +30,7 @@ def importa(file_v2: str | Path, percorso=None) -> dict[str, int]:
     if not file_v2.is_file():
         raise ErroreVersione2("File non trovato.")
     try:
-        with closing(sqlite3.connect(f"file:{file_v2.as_posix()}?mode=ro", uri=True)) as conn:
+        with closing(sqlite3.connect(db.uri_sola_lettura(file_v2), uri=True)) as conn:
             tabelle = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except sqlite3.DatabaseError as e:
         raise ErroreVersione2("Il file scelto non è un archivio valido.") from e

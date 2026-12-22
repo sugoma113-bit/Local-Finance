@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -385,21 +386,34 @@ class PaginaImpostazioni(PaginaBase):
         self.etichetta_spazio.setText(f"Spazio occupato: {leggibile(srv_cartella.dimensione(self.cartella_dati))}")
 
     def cambia_cartella(self) -> None:
+        if self._lavori_in_corso():
+            return
         nuova = self.dialoghi.scegli_cartella(self, "Scegli la nuova cartella dei dati", self.cartella_dati.parent)
         if not nuova:
             return
+        nuova = srv_cartella.cartella_per_i_dati(nuova)
         nome_archivio = self.archivio.name
-        n = sum(1 for p in self.cartella_dati.rglob("*") if p.is_file())
+        n = len(srv_cartella.file_dell_app(self.cartella_dati))
+        copie = n - 1 if srv_cartella.percorso_archivio(self.cartella_dati).exists() else n
+        descrizione = f"l'archivio e {copie} copie" if copie else "l'archivio"
         if not self.dialoghi.conferma(
                 self, "Cambia cartella dei dati",
-                f"Sposto {n} file ({leggibile(srv_cartella.dimensione(self.cartella_dati))}) in:\n{nuova}\n\n"
-                "Prima copio e verifico, poi cancello la cartella attuale.", si="Sposta"):
+                f"Sposto i dati di Local Finance ({descrizione}, "
+                f"{leggibile(srv_cartella.dimensione(self.cartella_dati))}) in:\n{nuova}\n\n"
+                "Prima copio e verifico. Gli altri file della cartella attuale non vengono toccati.", si="Sposta"):
+            return
+        if self._lavori_in_corso():   # un lavoro può essere partito mentre sceglievi la cartella
             return
         try:
             with self._attesa():
                 srv_cartella.sposta(self.cartella_dati, nuova)
         except srv_cartella.ErroreCartella as e:
             self.dialoghi.errore(self, "Cartella non cambiata", str(e))
+            return
+        except (OSError, sqlite3.Error) as e:
+            log.warning("Spostamento della cartella non riuscito", exc_info=True)
+            self.dialoghi.errore(self, "Cartella non cambiata", f"Spostamento non riuscito, i dati sono rimasti "
+                                 f"dove erano.\n\nDettagli: {e}")
             return
         self.preferenze.cartella_dati = nuova
         self.preferenze.salva()
@@ -527,6 +541,8 @@ class PaginaImpostazioni(PaginaBase):
         return dest
 
     def ripristina_copia(self) -> bool:
+        if self._lavori_in_corso():
+            return False
         file = self.dialoghi.apri_file(self, "Scegli la copia da ripristinare", "Copia di sicurezza (*.zip)")
         if not file:
             return False
@@ -555,6 +571,8 @@ class PaginaImpostazioni(PaginaBase):
                      "I dati attuali verranno sostituiti; prima ne salvo una copia nella cartella dei dati.")
         if not self.dialoghi.conferma(self, "Ripristina la copia", riepilogo, si="Ripristina"):
             return False
+        if self._lavori_in_corso():   # un lavoro può essere partito mentre sceglievi la copia
+            return False
         try:
             with self._attesa():
                 self.preferenze.salva()
@@ -562,6 +580,12 @@ class PaginaImpostazioni(PaginaBase):
                 self.preferenze.salva()
         except srv_copie.ErroreCopia as e:
             self.dialoghi.errore(self, "Ripristino non riuscito", f"{e}\n\nI dati attuali non sono stati toccati.")
+            return False
+        except (OSError, sqlite3.Error) as e:   # per esempio file bloccato da OneDrive o dall'antivirus
+            log.warning("Ripristino non riuscito", exc_info=True)
+            self.dialoghi.errore(self, "Ripristino non riuscito",
+                                 "Non riesco a sostituire l'archivio: forse è bloccato da un altro programma "
+                                 f"(OneDrive, antivirus). Riprova tra poco.\n\nDettagli: {e}")
             return False
         self.aggiorna_tutto()
         self.preferenzeRipristinate.emit()
@@ -953,6 +977,15 @@ class PaginaImpostazioni(PaginaBase):
         self.ultimo_controllo.setText(f"Ultimo controllo: {u:%d/%m/%Y alle %H:%M}." if u else "Nessun controllo fatto finora.")
 
     # ================================================================ comune
+    def _lavori_in_corso(self) -> bool:
+        """True (con un messaggio) se c'è un lavoro in sottofondo: ripristino e spostamento aspettano."""
+        if not Lavoro.attivi():
+            return False
+        self.dialoghi.informa(self, "Attendi un momento",
+                              "C'è un aggiornamento dei dati in corso: questa operazione sarà disponibile "
+                              "appena finisce.")
+        return True
+
     @contextmanager
     def _attesa(self):
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)

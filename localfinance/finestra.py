@@ -738,15 +738,22 @@ class FinestraPrincipale(QMainWindow):
         self.avviso.riposiziona()
 
     def closeEvent(self, evento: QCloseEvent) -> None:
-        if self._controllo is not None:
-            self._controllo.wait(16000)
-        if self._aggiornamento is not None:
-            self._aggiornamento.annulla()
-            self._aggiornamento.wait(30000)
-        for lavoro in (self._quotazioni, self._preparazione):   # prezzi di Mercati in sottofondo
-            if lavoro is not None:
-                lavoro.annulla()
-                lavoro.wait(30000)
+        if Lavoro.attivi():   # aggiornamenti, prezzi di Mercati, ricerche: si fermano tutti, al massimo 5 s
+            from PySide6.QtCore import QEventLoop
+            from PySide6.QtWidgets import QMessageBox
+            nota = QMessageBox(QMessageBox.Icon.Information, NOME_APP,
+                               "Sto fermando l'aggiornamento in corso… (al massimo qualche secondo)",
+                               QMessageBox.StandardButton.NoButton, self)
+            nota.setModal(False)
+            nota.show()
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                Lavoro.ferma_tutti(5000)
+            finally:
+                QApplication.restoreOverrideCursor()
+                nota.close()
+                nota.deleteLater()
         self.connessione.ferma()
         self.notifiche.nascondi()
         QApplication.instance().removeEventFilter(self)

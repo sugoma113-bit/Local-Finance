@@ -209,7 +209,8 @@ class PrimoAvvio(QDialog):
         else:
             scelta = self._scegli()
         if scelta:
-            self.scelte.cartella = Path(scelta)
+            self.scelte.cartella = srv_cartella.cartella_per_i_dati(scelta)
+            self._sottocartella = self.scelte.cartella != Path(scelta)
             self._mostra_cartella()
 
     def _mostra_cartella(self) -> None:
@@ -218,6 +219,9 @@ class PrimoAvvio(QDialog):
         if srv_cartella.percorso_archivio(c).exists():
             self.stato_cartella.setText("In questa cartella c'è già un archivio di Local Finance: lo userò così com'è, "
                                         "senza cancellare nulla.")
+        elif getattr(self, "_sottocartella", False):
+            self.stato_cartella.setText("La cartella scelta contiene già altri file: metto i dati nella sottocartella "
+                                        "«Local Finance», così restano separati dai tuoi file.")
         elif c.exists():
             self.stato_cartella.setText("La cartella esiste: aggiungerò lì il nuovo archivio.")
         else:

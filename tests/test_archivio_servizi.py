@@ -162,11 +162,13 @@ def _cartella_piena(base):
 
 def test_sposta_cartella_verificata(tmp_path):
     vecchia = _cartella_piena(tmp_path / "vecchia")
-    contenuto = (vecchia / "archivio.db").read_bytes()
+    versione = db.versione_archivio(vecchia / "archivio.db")
     nuova = tmp_path / "altrove" / "Dati"
     passi = []
     assert cartella.sposta(vecchia, nuova, lambda i, n: passi.append((i, n))) == 2
-    assert (nuova / "archivio.db").read_bytes() == contenuto
+    # l'archivio è copiato con l'API di copia di SQLite: stesso contenuto, verificato
+    assert db.verifica_integrita(nuova / "archivio.db") == "ok"
+    assert db.versione_archivio(nuova / "archivio.db") == versione
     assert (nuova / "copie-automatiche" / "copia-automatica-1.zip").exists()
     assert not vecchia.exists() and passi[-1] == (2, 2)
 
@@ -179,7 +181,7 @@ def test_sposta_cartella_errore_a_meta_non_perde_nulla(tmp_path, monkeypatch):
 
     def copia_che_si_rompe(a, b):
         chiamate.append(a)
-        if len(chiamate) == 2:
+        if len(chiamate) == 1:   # la copia automatica, dopo l'archivio già copiato
             raise OSError("disco pieno")
         return originale(a, b)
 
