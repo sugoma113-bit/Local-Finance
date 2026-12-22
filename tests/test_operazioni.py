@@ -15,7 +15,8 @@ from finanza import operazioni as o
 def prezzi(ticker, valori, inizio="2025-01-01", fonte="stooq"):
     s = pd.Series(valori, index=pd.bdate_range(inizio, periods=len(valori)), dtype=float)
     db.salva_prezzi(ticker, s, sostituisci=True, fonte=fonte)
-    db.registra_strumento(ticker, fonte=fonte)
+    # «csv»: prezzi nella valuta indicata (EUR), non in quella della borsa del simbolo (AAA senza suffisso = USA)
+    db.registra_strumento(ticker, fonte="csv" if fonte == "stooq" else fonte)
     return s
 
 
@@ -77,7 +78,17 @@ def test_valutazione_guadagni_dividendi_e_stop():
     r = v.posizioni.iloc[0]
     assert r["valore_eur"] == 840 and r["guadagno_eur"] == -160 and r["guadagno_pct"] == pytest.approx(-0.16)
     assert r["oggi_eur"] == pytest.approx(-60) and r["peso"] == 1
+    assert r["livello_stop"] == pytest.approx(100 * 0.85) and r["codice_stop"] == "stop"  # fisso: dal prezzo medio
+    assert r["modo_stop"] == "fisso"
+    o.imposta_titolo("AAA", modo_stop="massimo")
+    r = o.valuta().posizioni.iloc[0]
     assert r["livello_stop"] == pytest.approx(104 * 0.85) and r["codice_stop"] == "stop"  # stop dal massimo
+    o.imposta_titolo("AAA", modo_stop="manuale", prezzo_stop=81)
+    r = o.valuta().posizioni.iloc[0]
+    assert r["livello_stop"] == pytest.approx(81) and r["codice_stop"] == "vicino"        # ordine scritto a mano
+    with pytest.raises(o.ErroreOperazione):
+        o.imposta_titolo("AAA", modo_stop="manuale")
+    o.imposta_titolo("AAA", modo_stop="massimo")
     assert v.totali["dividendi"] == pytest.approx(7.4)
     assert v.totali["guadagno_totale"] == pytest.approx(840 + 7.4 - 1000)
     o.imposta_titolo("AAA", piano=True)
@@ -95,6 +106,7 @@ def test_senza_prezzi_usa_l_ultima_operazione():
 
 def test_valuta_estera_con_cambio_del_giorno():
     prezzi("USA", [100, 100, 110])
+    db.registra_strumento("USA", valuta="USD")   # prezzi importati in dollari
     db.salva_serie_macro("FX_USD", pd.Series([1.0, 1.25, 1.1], index=pd.bdate_range("2025-01-01", periods=3)))
     op(ticker="USA", valuta="USD")
     v = o.valuta()
@@ -150,8 +162,8 @@ def test_importazione_da_file(tmp_path):
     assert {r["tipo"] for r in letto.righe} == {"acquisto", "vendita"}
     assert next(r for r in letto.righe if r["tipo"] == "vendita")["quantita"] == 4
     esito = o.importa(letto.righe)
-    assert esito == {"aggiunte": 2, "gia_presenti": 0}
-    assert o.importa(letto.righe) == {"aggiunte": 0, "gia_presenti": 2}  # reimportare non duplica
+    assert esito == {"aggiunte": 2, "gia_presenti": 0, "eliminate": 0}
+    assert o.importa(letto.righe) == {"aggiunte": 0, "gia_presenti": 2, "eliminate": 0}  # reimportare non duplica
     assert o.stato_titoli(o.elenco())["AAA"]["quantita"] == 6
     modello = tmp_path / "modello.csv"
     modello.write_text(o.MODELLO_CSV, encoding="utf-8")

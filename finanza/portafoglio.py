@@ -46,12 +46,18 @@ def valuta_posizione(riga, cambi: dict | None = None) -> dict:
     if not _valido(stop_pct) or float(stop_pct) >= 100:
         stop_pct = 15.0
 
+    # modo dello stop, come l'ordine sul broker: «fisso» dal prezzo medio (predefinito), «massimo» (sale col
+    # prezzo più alto raggiunto dopo il primo acquisto) o «manuale» (il prezzo dell'ordine scritto da te)
+    modo = riga.get("modo_stop") or "fisso"
     base = None
-    if _valido(carico):
-        base = float(carico)
-        if _valido(massimo):
-            base = max(base, float(massimo))
-    livello = base * (1 - float(stop_pct) / 100) if base else None
+    if modo == "manuale" and _valido(riga.get("prezzo_stop")):
+        livello = float(riga.get("prezzo_stop"))
+    else:
+        if _valido(carico):
+            base = float(carico)
+            if modo == "massimo" and _valido(massimo):
+                base = max(base, float(massimo))
+        livello = base * (1 - float(stop_pct) / 100) if base else None
 
     esito = {
         "ticker": riga.get("ticker"),
@@ -71,7 +77,8 @@ def valuta_posizione(riga, cambi: dict | None = None) -> dict:
         "stato": "Dati mancanti",
         "codice": "mancante",
     }
-    if not _valido(attuale) or livello is None:
+    esito["modo_stop"] = modo
+    if not _valido(attuale) or livello is None or not _valido(carico):
         return esito
 
     attuale = float(attuale)

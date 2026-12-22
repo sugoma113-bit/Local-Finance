@@ -44,6 +44,12 @@ def _segnali_attivi(ticker: str) -> list | None:
         attivi = motore_segnali.analizza(ticker, incrocia=False)["attivi"]
     except Exception:  # noqa: BLE001 - un titolo senza storico non deve fermare gli avvisi
         return None
+    # nella pagina iniziale solo i segnali con un vantaggio storico chiaro (molti casi, oltre il caso, ≥10 punti):
+    # gli altri restano in Analisi, così «Da fare» non si riempie di segnali contrastanti
+    # e solo se il passato va nel verso che il segnale promette (un «segnale d'acquisto» seguito di solito da
+    # cali non è un invito a comprare)
+    attivi = [a for a in attivi if (a.get("propri") or {}).get("utile")
+              and np.sign((a.get("propri") or {}).get("vantaggio") or 0) == np.sign(a.get("direzione") or 0)]
     if chiave is not None:
         if len(_CACHE_SEGNALI) > 200:
             _CACHE_SEGNALI.clear()
@@ -94,8 +100,9 @@ def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dic
             parti.append(f"{freccia} {s['nome']} ({quando})")
         su = sum(1 for s in attivi if s["direzione"] > 0)
         giu = sum(1 for s in attivi if s["direzione"] < 0)
-        verso = ("al rialzo" if su and not giu else "al ribasso" if giu and not su else "contrastanti" if su and giu
-                 else "neutri")
+        seguito = "seguito" if len(attivi) == 1 else "seguiti"
+        verso = (f"storicamente {seguito} da rialzi" if su and not giu else f"storicamente {seguito} da ribassi"
+                 if giu and not su else "contrastanti" if su and giu else "neutri" if len(attivi) > 1 else "neutro")
         titolo = _nome(nomi.get(t, {"ticker": t, "nome": ""}))
         esito.append({"tipo": "segnale", "livello": "blu", "ticker": t, "giorni_fa": attivi[0].get("giorni_fa", 9),
                       "testo": f"{'Segnale' if len(attivi) == 1 else str(len(attivi)) + ' segnali'} {verso} su "
@@ -114,7 +121,7 @@ def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dic
     if v.senza_cambio:
         esito.append({"tipo": "cambio", "livello": "giallo", "ticker": None,
                       "testo": "Manca il cambio BCE per " + ", ".join(v.senza_cambio) +
-                               ": quei valori sono contati 1:1 in euro finché non aggiorni i dati."})
+                               ": quei titoli restano fuori dai totali finché non aggiorni i dati."})
     from . import avvisi as avvisi_personali
     for a in (personali if personali is not None else avvisi_personali.recenti()):
         quando = pd.Timestamp(a["scattato_il"])

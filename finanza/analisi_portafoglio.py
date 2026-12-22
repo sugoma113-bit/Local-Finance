@@ -36,22 +36,44 @@ def cambi_correnti(valute, percorso=None) -> dict:
     return esito
 
 
+def allinea_stop(valutato: pd.DataFrame, percorso=None) -> pd.DataFrame:
+    """Livello e stato dello stop presi dal Portafoglio (operazioni.valuta), l'unico posto che conosce il modo
+    dello stop (fisso, col massimo, prezzo dell'ordine) e i massimi: così Analisi, Assistente e Portafoglio
+    dicono la stessa cosa sullo stesso titolo."""
+    from . import operazioni
+    try:
+        pos = operazioni.valuta(percorso).posizioni.set_index("ticker")
+    except Exception:  # noqa: BLE001 - senza operazioni resta il calcolo semplice
+        return valutato
+    v = valutato.copy()
+    for i, t in v["ticker"].items():
+        if t in pos.index:
+            r = pos.loc[t]
+            v.at[i, "livello_stop"] = r["livello_stop"]
+            v.at[i, "scarto_dallo_stop"] = r["scarto_stop"]
+            v.at[i, "stato"] = r["stato_stop"]
+            v.at[i, "codice"] = r["codice_stop"]
+    return v
+
+
 def valuta_tutto(percorso=None) -> tuple[pd.DataFrame, dict]:
     """Posizioni salvate, valutate e convertite in euro dove possibile."""
     posizioni = db.carica_posizioni(percorso)
     cambi = cambi_correnti(posizioni["valuta"].tolist(), percorso)
-    valutato = valuta_portafoglio(posizioni, cambi)
+    valutato = allinea_stop(valuta_portafoglio(posizioni, cambi), percorso)
     return valutato, riepilogo(valutato)
 
 
 def _pesi(valutato: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
-    """Controvalore in euro per simbolo. Senza cambio si usa 1:1 e lo si segnala."""
+    """Controvalore in euro per simbolo. Senza cambio il titolo resta fuori (mai 1:1) e lo si segnala."""
     righe = valutato[pd.to_numeric(valutato["controvalore"], errors="coerce") > 0].copy()
     if len(righe) == 0:
         return pd.DataFrame(columns=["ticker", "valore", "peso"]), []
     senza_cambio = sorted(set(righe.loc[righe["controvalore_eur"].isna(), "valuta"]))
-    righe["valore"] = pd.to_numeric(righe["controvalore_eur"], errors="coerce").fillna(
-        pd.to_numeric(righe["controvalore"], errors="coerce"))
+    righe["valore"] = pd.to_numeric(righe["controvalore_eur"], errors="coerce")
+    righe = righe[righe["valore"].notna()]
+    if len(righe) == 0:
+        return pd.DataFrame(columns=["ticker", "valore", "peso"]), senza_cambio
     per_simbolo = righe.groupby("ticker", sort=False).agg(
         valore=("valore", "sum"), nome=("nome", "first"), valuta=("valuta", "first")).reset_index()
     per_simbolo["peso"] = per_simbolo["valore"] / per_simbolo["valore"].sum()
@@ -101,8 +123,8 @@ def analizza(percorso=None) -> dict:
         "simbolo_massimo": pesi["ticker"].iloc[0],
     }
     righe = valutato[pd.to_numeric(valutato["controvalore"], errors="coerce") > 0].copy()
-    righe["valore"] = pd.to_numeric(righe["controvalore_eur"], errors="coerce").fillna(
-        pd.to_numeric(righe["controvalore"], errors="coerce"))
+    righe["valore"] = pd.to_numeric(righe["controvalore_eur"], errors="coerce")
+    righe = righe[righe["valore"].notna()]   # senza cambio: fuori, mai 1:1 (come in _pesi)
     esito["per_tipo"] = (righe.groupby("tipo")["valore"].sum() / totale).to_dict()
     esito["per_valuta"] = (righe.groupby("valuta")["valore"].sum() / totale).to_dict()
 
@@ -124,8 +146,8 @@ def analizza(percorso=None) -> dict:
         )
     if senza_cambio:
         oss.append(
-            f"Manca il cambio per: {', '.join(senza_cambio)}. Questi importi sono contati 1:1 con l'euro; "
-            "scarica i dati BCE nella pagina «Contesto macro» per convertirli."
+            f"Manca il cambio per: {', '.join(senza_cambio)}. Quei titoli sono esclusi da questa analisi; "
+            "premi «Aggiorna dati» per scaricare i cambi BCE."
         )
 
     # ------------------------------------------------------------- rischio

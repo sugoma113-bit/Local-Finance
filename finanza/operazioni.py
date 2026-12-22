@@ -17,14 +17,17 @@ from __future__ import annotations
 
 import io
 import math
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from . import db, macro
-from .formati import analizza_numero, stile_italiano
+from .messaggi import per_utente
+from .numeri import DATA_MINIMA, VUOTI, deduci_formato, leggi_data, leggi_in_colonna, stile_colonna
 from .portafoglio import valuta_posizione
 
 TIPI = {"acquisto": "Acquisto", "vendita": "Vendita", "dividendo": "Dividendo", "iniziale": "Già posseduto"}
@@ -60,7 +63,29 @@ def _num(v) -> float | None:
         x = float(v)
     except (TypeError, ValueError):
         return None
-    return None if math.isnan(x) else x
+    return x if math.isfinite(x) else None
+
+
+# limiti di buon senso: oltre, quasi sempre è un errore di battitura
+QUANTITA_MASSIMA = 1e13          # anche miliardi di monete da frazioni di centesimo
+PREZZO_MASSIMO = 1e7
+IMPORTO_MASSIMO = 1e9
+CONTROVALORE_MASSIMO = 1e10      # quantità × prezzo
+
+
+def _controlla_numero(op: dict, chiave: str, nome: str, massimo: float) -> None:
+    grezzo = op.get(chiave)
+    if grezzo is None or (isinstance(grezzo, str) and not grezzo.strip()):
+        return
+    if isinstance(grezzo, float) and math.isnan(grezzo):
+        return
+    x = _num(grezzo)
+    if x is None:
+        raise ErroreOperazione(f"{nome}: «{grezzo}» non è un numero valido.")
+    if abs(x) > massimo:
+        verbo = "sono troppo alte" if nome.startswith("Commissioni") else "è troppo grande"
+        raise ErroreOperazione(f"{nome} {verbo} ({x:,.0f}): controlla di non aver scritto qualche zero in più."
+                               .replace(",", "."))
 
 
 def normalizza(op: dict) -> dict:
@@ -79,9 +104,18 @@ def normalizza(op: dict) -> dict:
     if giorno is None:
         raise ErroreOperazione("Manca la data o non è valida.")
     if giorno > date.today():
-        raise ErroreOperazione("La data è nel futuro.")
+        raise ErroreOperazione(f"la data {giorno:%d/%m/%Y} è nel futuro.")
+    if giorno < DATA_MINIMA:
+        raise ErroreOperazione(f"La data {giorno:%d/%m/%Y} è troppo vecchia: controlla l'anno.")
+    _controlla_numero(op, "quantita", "La quantità", QUANTITA_MASSIMA)
+    _controlla_numero(op, "prezzo", "Il prezzo", PREZZO_MASSIMO)
+    _controlla_numero(op, "importo", "L'importo", IMPORTO_MASSIMO)
+    _controlla_numero(op, "costi", "Commissioni e tasse", IMPORTO_MASSIMO)
     quantita, prezzo = _num(op.get("quantita")), _num(op.get("prezzo"))
     importo, costi = _num(op.get("importo")), _num(op.get("costi")) or 0.0
+    if quantita and prezzo and abs(quantita * prezzo) > CONTROVALORE_MASSIMO:
+        raise ErroreOperazione("Quantità per prezzo fa un importo enorme: controlla di non aver scritto qualche zero "
+                               "in più.")
     if costi < 0:
         raise ErroreOperazione("Commissioni e tasse non possono essere negative.")
     if tipo == "dividendo":
@@ -194,14 +228,26 @@ def elimina(codice: str, percorso=None) -> None:
 
 
 def imposta_titolo(ticker: str, stop_pct: float | None = None, piano: bool | None = None, nome: str | None = None,
-                   percorso=None) -> None:
-    """Scelte di un titolo: percentuale di stop, piano di accumulo (nessuno stop automatico), nome."""
+                   percorso=None, modo_stop: str | None = None, prezzo_stop: float | None = None,
+                   valuta_stop: str | None = None) -> None:
+    """Scelte di un titolo: percentuale e modo dello stop (fisso, che segue il massimo o prezzo dell'ordine
+    scritto a mano), piano di accumulo (nessuno stop automatico), nome."""
     t = db.normalizza_ticker(ticker)
+    if modo_stop is not None and modo_stop not in db.MODI_STOP:
+        raise ErroreOperazione("Modo dello stop non valido.")
+    if modo_stop == "manuale" and not (prezzo_stop is not None and math.isfinite(prezzo_stop) and prezzo_stop > 0):
+        raise ErroreOperazione("Scrivi il prezzo dell'ordine di stop che hai sul broker.")
     with db.connessione(percorso) as c:
         if stop_pct is not None:
             if not 0 < stop_pct < 100:
                 raise ErroreOperazione("Lo stop deve essere tra 0 e 100%.")
             c.execute("UPDATE posizioni SET stop_pct = ?, modificato = ? WHERE ticker = ?", (stop_pct, db.adesso(), t))
+        if modo_stop is not None:
+            manuale = modo_stop == "manuale"
+            c.execute("UPDATE posizioni SET modo_stop = ?, prezzo_stop = ?, valuta_stop = ?, modificato = ? "
+                      "WHERE ticker = ?", (modo_stop, prezzo_stop if manuale else None,
+                                           db.normalizza_valuta(valuta_stop) if manuale and valuta_stop else None,
+                                           db.adesso(), t))
         if piano is not None:
             c.execute("UPDATE posizioni SET tipo = ?, modificato = ? WHERE ticker = ?",
                       ("PAC" if piano else "Azione", db.adesso(), t))
@@ -212,18 +258,27 @@ def imposta_titolo(ticker: str, stop_pct: float | None = None, piano: bool | Non
 # ------------------------------------------------------------------------ cambi
 
 class Cambi:
-    """Cambi BCE (unità di valuta per un euro) con memoria; 1:1 se mancano, annotando la valuta."""
+    """Cambi BCE (unità di valuta per un euro) con memoria.
+
+    Se una valuta non ha nessun cambio salvato il risultato è NaN (mai 1:1 in silenzio): i valori in quella
+    valuta restano fuori dai totali, che diventano «parziali». Se il cambio c'è ma è vecchio si usa l'ultimo
+    disponibile e se ne ricorda la data."""
 
     def __init__(self, percorso=None):
         self.percorso = percorso
         self._serie: dict[str, pd.Series] = {}
         self.mancanti: set[str] = set()
+        self.date_usate: dict[str, date] = {}   # data dell'ultimo cambio usato per ogni valuta
 
     def serie(self, valuta: str) -> pd.Series:
         v = db.normalizza_valuta(valuta)
         if v not in self._serie:
             self._serie[v] = pd.Series(dtype=float) if v == "EUR" else macro.serie_cambio(v, self.percorso)
         return self._serie[v]
+
+    def disponibile(self, valuta: str) -> bool:
+        v = db.normalizza_valuta(valuta)
+        return v == "EUR" or len(self.serie(v)) > 0
 
     def al(self, valuta: str, giorno=None) -> float:
         v = db.normalizza_valuta(valuta)
@@ -232,8 +287,9 @@ class Cambi:
         s = self.serie(v)
         if len(s) == 0:
             self.mancanti.add(v)
-            return 1.0
+            return float("nan")
         if giorno is None:
+            self.date_usate[v] = s.index[-1].date()
             return float(s.iloc[-1])
         prima = s.loc[:pd.Timestamp(giorno)]
         return float(prima.iloc[-1] if len(prima) else s.iloc[0])
@@ -245,8 +301,49 @@ class Cambi:
         s = self.serie(v)
         if len(s) == 0:
             self.mancanti.add(v)
-            return pd.Series(1.0, index=indice)
+            return pd.Series(np.nan, index=indice)
         return s.reindex(s.index.union(indice)).ffill().bfill().reindex(indice)
+
+    def cambi_vecchi(self, giorni: int = 7) -> dict[str, date]:
+        """Valute il cui ultimo cambio usato ha più di «giorni» giorni (per avvisare)."""
+        limite = date.today() - pd.Timedelta(days=giorni)
+        return {v: d for v, d in self.date_usate.items() if d < limite}
+
+
+_CODICI_VALUTA = {"EUR", "USD", "GBP", "CHF", "JPY", "CAD", "AUD", "SEK", "NOK", "DKK", "PLN", "HKD", "CNY",
+                  "USDT", "USDC"}
+
+
+def valuta_quotazione(ticker: str, strumento: dict | None, valuta_operazioni: str) -> str:
+    """La valuta dei prezzi salvati del titolo.
+
+    - prezzi importati da un file (o dimostrativi): la valuta indicata all'importazione;
+    - simboli con la valuta nel nome («BTC-EUR», «ETH-USD»): quella;
+    - simboli con il suffisso di una borsa («VWCE.DE» → EUR, «ENI.MI» → EUR, «.SW» → CHF): quella della borsa;
+    - simboli americani senza suffisso («AAPL», «BRK.B»): USD, anche se pagati in euro su Trade Republic;
+    - tutto il resto (ISIN, simboli non riconosciuti): la valuta salvata per lo strumento se non è quella
+      predefinita, altrimenti quella delle operazioni."""
+    import re
+
+    from .fonti import simboli
+    info = strumento or {}
+    fonte = str(info.get("fonte") or "")
+    salvata = info.get("valuta") if isinstance(info.get("valuta"), str) and info.get("valuta").strip() else None
+    if fonte in ("csv", FONTE_DEMO):
+        return db.normalizza_valuta(salvata or valuta_operazioni)
+    t = (ticker or "").strip().upper()
+    m = re.fullmatch(r"[A-Z0-9]{2,10}-([A-Z]{3,4})", t)
+    if m and m.group(1) in _CODICI_VALUTA:
+        return db.normalizza_valuta(m.group(1))
+    if fonte:
+        radice, b = simboli.separa(t)
+        if b is not None and b.suffisso:
+            return b.valuta
+        if b is not None and re.fullmatch(r"[A-Z]{1,5}(\.[A-Z])?", t):   # simbolo di una borsa USA
+            return "USD"
+    if salvata and db.normalizza_valuta(salvata) != "EUR":
+        return db.normalizza_valuta(salvata)
+    return db.normalizza_valuta(valuta_operazioni)
 
 
 # ------------------------------------------------------------------------ calcoli
@@ -259,8 +356,18 @@ def stato_titoli(ops: pd.DataFrame, cambi: Cambi | None = None) -> dict[str, dic
         s = esito.setdefault(r.ticker, {"quantita": 0.0, "costo": 0.0, "costo_eur": 0.0, "realizzato": 0.0,
                                         "realizzato_eur": 0.0, "dividendi": 0.0, "dividendi_eur": 0.0,
                                         "costi_eur": 0.0, "versato_eur": 0.0, "incassato_eur": 0.0,
-                                        "primo": None, "valuta": r.valuta, "demo": False, "operazioni": 0})
+                                        "primo": None, "valuta": r.valuta, "valute": set(), "demo": False,
+                                        "operazioni": 0})
+        s["valute"].add(db.normalizza_valuta(r.valuta))
         fx = cambi.al(r.valuta, r.data)
+        if fx != fx and r.tipo == "dividendo":
+            # dividendo in una valuta senza cambio: resta fuori dai totali (segnati «parziali»), il titolo no
+            s["dividendi_senza_cambio"] = True
+            s["operazioni"] += 1
+            s["dividendi"] += r.importo - r.costi
+            continue
+        if fx != fx:
+            s["senza_cambio"] = True   # acquisto o vendita senza cambio: titolo fuori dai totali
         s["operazioni"] += 1
         s["demo"] = s["demo"] or bool(r.demo)
         s["costi_eur"] += r.costi / fx
@@ -294,10 +401,23 @@ def stato_titoli(ops: pd.DataFrame, cambi: Cambi | None = None) -> dict[str, dic
 
 def sincronizza(percorso=None) -> None:
     """Riporta nelle posizioni la quantità e il prezzo medio calcolati dalle operazioni."""
-    stato = stato_titoli(elenco(percorso))
+    cambi = Cambi(percorso)
+    stato = stato_titoli(elenco(percorso), cambi)
+    strumenti = {r["ticker"]: r for r in db.carica_strumenti(percorso).to_dict("records")}
     with db.connessione(percorso) as c:
         for t, s in stato.items():
-            pmc = s["costo"] / s["quantita"] if s["quantita"] > EPS else None
+            # posizione espressa nella valuta della quotazione, come i prezzi salvati (AAPL in USD anche se
+            # pagata in euro), così prezzo medio, prezzo attuale e stop sono confrontabili
+            ha_prezzi = c.execute("SELECT 1 FROM prezzi WHERE ticker = ? LIMIT 1", (t,)).fetchone() is not None
+            valuta_q = valuta_quotazione(t, strumenti.get(t), s["valuta"]) if ha_prezzi else s["valuta"]
+            if s["quantita"] <= EPS:
+                pmc = None
+            elif s["valute"] == {valuta_q}:
+                pmc = s["costo"] / s["quantita"]
+            else:
+                fx = cambi.al(valuta_q)
+                pmc = s["costo_eur"] * fx / s["quantita"] if fx == fx else None
+            s = {**s, "valuta": valuta_q}
             ultimo = c.execute("SELECT chiusura FROM prezzi WHERE ticker = ? ORDER BY data DESC LIMIT 1", (t,)).fetchone()
             c.execute("UPDATE posizioni SET quantita = ?, prezzo_carico = ?, valuta = ?, "
                       "prezzo_attuale = COALESCE(?, prezzo_attuale) WHERE ticker = ?",
@@ -334,9 +454,11 @@ class Valutazione:
     senza_prezzi: list[str]
 
 
-COLONNE_VALUTAZIONE = ["ticker", "nome", "categoria", "valuta", "quantita", "prezzo_medio", "prezzo", "data_prezzo",
+COLONNE_VALUTAZIONE = ["ticker", "nome", "categoria", "valuta", "valuta_operazioni", "quantita", "prezzo_medio",
+                       "prezzo", "data_prezzo",
                        "prezzo_da_operazione", "valore", "valore_eur", "costo_eur", "guadagno_eur", "guadagno_pct",
-                       "oggi_eur", "oggi_pct", "peso", "piano", "stop_pct", "livello_stop", "scarto_stop",
+                       "oggi_eur", "oggi_pct", "peso", "piano", "stop_pct", "modo_stop", "prezzo_stop", "valuta_stop",
+                       "livello_stop", "scarto_stop",
                        "stato_stop", "codice_stop", "realizzato_eur", "dividendi_eur", "primo", "demo"]
 
 
@@ -347,11 +469,12 @@ def valuta(percorso=None) -> Valutazione:
     stato = stato_titoli(ops, cambi)
     impostazioni = {r["ticker"]: r for r in db.carica_posizioni(percorso).to_dict("records")}
     strumenti = {r["ticker"]: r for r in db.carica_strumenti(percorso).to_dict("records")}
+    modi_stop = db.impostazioni_stop(percorso)
     righe, chiuse, senza_prezzi = [], [], []
     ultimo_op_prezzo = {}
     for r in ops.itertuples():
         if r.tipo != "dividendo":
-            ultimo_op_prezzo[r.ticker] = (r.prezzo, r.data)
+            ultimo_op_prezzo[r.ticker] = (r.prezzo, r.data, db.normalizza_valuta(r.valuta))
     for t, s in stato.items():
         imp = impostazioni.get(t, {})
         st = strumenti.get(t, {})
@@ -364,7 +487,8 @@ def valuta(percorso=None) -> Valutazione:
         da_operazione = len(prezzi) == 0
         if da_operazione:
             senza_prezzi.append(t)
-            prezzo, giorno = ultimo_op_prezzo.get(t, (s["costo"] / s["quantita"], s["primo"]))
+            prezzo, giorno, valuta_ultima = ultimo_op_prezzo.get(t, (s["costo"] / s["quantita"], s["primo"],
+                                                                     s["valuta"]))
             precedente = None
             massimo = None
         else:
@@ -372,39 +496,68 @@ def valuta(percorso=None) -> Valutazione:
             precedente = float(prezzi.iloc[-2]) if len(prezzi) > 1 else None
             dal_primo = prezzi.loc[pd.Timestamp(s["primo"]):] if s["primo"] else prezzi
             massimo = float(dal_primo.max()) if len(dal_primo) else None
-        fx = cambi.al(s["valuta"])
+        # prezzi nella valuta della quotazione (es. AAPL in USD), costo nella valuta in cui hai pagato (es. EUR su
+        # Trade Republic): il valore si converte con il cambio di oggi, il costo con quello del giorno di ogni operazione
+        # senza storico il prezzo è quello dell'ultima operazione, nella sua valuta
+        valuta_q = valuta_ultima if da_operazione else valuta_quotazione(t, st, s["valuta"])
+        fx = cambi.al(valuta_q)
         valore = s["quantita"] * prezzo
-        pmc = s["costo"] / s["quantita"]
+        stessa_valuta = s["valute"] == {valuta_q}
+        if stessa_valuta:
+            pmc = s["costo"] / s["quantita"]
+        else:   # prezzo medio espresso nella valuta della quotazione, per confrontarlo con il prezzo e lo stop
+            pmc = s["costo_eur"] * fx / s["quantita"] if fx == fx else float("nan")
         piano = (imp.get("tipo") or "Azione") == "PAC"
+        modo, prezzo_stop, valuta_stop = modi_stop.get(t, (db.MODO_STOP_PREDEFINITO, None, None))
+        stop_in_quotazione = prezzo_stop
+        if modo == "manuale" and prezzo_stop is not None and valuta_stop and \
+                db.normalizza_valuta(valuta_stop) != valuta_q:
+            # ordine scritto in euro (come su Trade Republic) per un titolo quotato in dollari: lo si confronta
+            # col prezzo convertendolo al cambio di oggi
+            fx_stop = cambi.al(valuta_stop)
+            stop_in_quotazione = prezzo_stop * fx / fx_stop if fx == fx and fx_stop == fx_stop else None
         stop = valuta_posizione({"ticker": t, "tipo": "PAC" if piano else "Azione", "prezzo_carico": pmc,
                                  "prezzo_attuale": prezzo, "quantita": s["quantita"], "stop_pct": imp.get("stop_pct"),
-                                 "massimo": massimo, "valuta": s["valuta"]})
-        oggi = s["quantita"] * (prezzo - precedente) / fx if precedente else None
+                                 "massimo": massimo, "valuta": valuta_q, "modo_stop": modo,
+                                 "prezzo_stop": stop_in_quotazione})
+        oggi = s["quantita"] * (prezzo - precedente) / fx if precedente and fx == fx else None
+        valore_eur = valore / fx
         righe.append({
-            "ticker": t, "nome": nome, "categoria": categoria(st.get("tipo"), nome), "valuta": s["valuta"],
+            "ticker": t, "nome": nome, "categoria": categoria(st.get("tipo"), nome), "valuta": valuta_q,
+            "valuta_operazioni": "/".join(sorted(s["valute"])),
             "quantita": s["quantita"], "prezzo_medio": pmc, "prezzo": prezzo, "data_prezzo": giorno,
-            "prezzo_da_operazione": da_operazione, "valore": valore, "valore_eur": valore / fx,
-            "costo_eur": s["costo_eur"], "guadagno_eur": valore / fx - s["costo_eur"],
-            "guadagno_pct": (valore / fx) / s["costo_eur"] - 1 if s["costo_eur"] > EPS else None,
+            "prezzo_da_operazione": da_operazione, "valore": valore, "valore_eur": valore_eur,
+            "costo_eur": s["costo_eur"], "guadagno_eur": valore_eur - s["costo_eur"],
+            "guadagno_pct": valore_eur / s["costo_eur"] - 1 if s["costo_eur"] > EPS else None,
             "oggi_eur": oggi, "oggi_pct": prezzo / precedente - 1 if precedente else None,
             "peso": None, "piano": piano, "stop_pct": imp.get("stop_pct") or db.STOP_PREDEFINITO,
+            "modo_stop": modo, "prezzo_stop": prezzo_stop, "valuta_stop": valuta_stop,
             "livello_stop": stop["livello_stop"], "scarto_stop": stop["scarto_dallo_stop"],
             "stato_stop": stop["stato"], "codice_stop": stop["codice"],
             "realizzato_eur": s["realizzato_eur"], "dividendi_eur": s["dividendi_eur"], "primo": s["primo"],
             "demo": s["demo"],
         })
     pos = pd.DataFrame(righe, columns=COLONNE_VALUTAZIONE)
-    totale = float(pos["valore_eur"].sum()) if len(pos) else 0.0
+    # i titoli senza nessun cambio (valore o costo NaN) restano fuori dai totali, che diventano «parziali»
+    incompleti = {t for t, s in stato.items() if s.get("senza_cambio")}
+    con_cambio = pos[pos["valore_eur"].notna() & pos["costo_eur"].notna() & ~pos["ticker"].isin(incompleti)] \
+        if len(pos) else pos
+    esclusi = sorted(set(pos["ticker"]) - set(con_cambio["ticker"])) if len(pos) else []
+    esclusi_chiusi = sorted(t for t, s in stato.items() if s["quantita"] <= EPS and s.get("senza_cambio"))
+    totale = float(con_cambio["valore_eur"].sum()) if len(con_cambio) else 0.0
     if totale > 0:
         pos["peso"] = pos["valore_eur"] / totale
-    pos = pos.sort_values("valore_eur", ascending=False).reset_index(drop=True)
-    oggi_noti = pos["oggi_eur"].dropna() if len(pos) else pd.Series(dtype=float)
-    base_oggi = totale - float(oggi_noti.sum())
-    realizzato = sum(s["realizzato_eur"] for s in stato.values())
-    dividendi = sum(s["dividendi_eur"] for s in stato.values())
-    versato = sum(s["versato_eur"] for s in stato.values())
-    incassato = sum(s["incassato_eur"] for s in stato.values())
-    costo_aperte = float(pos["costo_eur"].sum()) if len(pos) else 0.0
+    pos = pos.sort_values("valore_eur", ascending=False, na_position="last").reset_index(drop=True)
+    oggi_noti = con_cambio["oggi_eur"].dropna() if len(con_cambio) else pd.Series(dtype=float)
+    base_oggi = float(con_cambio.loc[con_cambio["oggi_eur"].notna(), "valore_eur"].sum()) - float(oggi_noti.sum()) \
+        if len(oggi_noti) else 0.0
+    validi = {t: s for t, s in stato.items() if t not in esclusi and t not in esclusi_chiusi}
+    dividendi_esclusi = sorted(t for t, s in validi.items() if s.get("dividendi_senza_cambio"))
+    realizzato = sum(s["realizzato_eur"] for s in validi.values())
+    dividendi = sum(s["dividendi_eur"] for s in validi.values())
+    versato = sum(s["versato_eur"] for s in validi.values())
+    incassato = sum(s["incassato_eur"] for s in validi.values())
+    costo_aperte = float(con_cambio["costo_eur"].sum()) if len(con_cambio) else 0.0
     totali = {
         "valore": totale, "costo": costo_aperte, "guadagno_aperto": totale - costo_aperte,
         "guadagno_aperto_pct": totale / costo_aperte - 1 if costo_aperte > EPS else None,
@@ -418,9 +571,62 @@ def valuta(percorso=None) -> Valutazione:
         "stop": int((pos["codice_stop"] == "stop").sum()) if len(pos) else 0,
         "vicino": int((pos["codice_stop"] == "vicino").sum()) if len(pos) else 0,
         "demo": bool(ops["demo"].any()) if len(ops) else False,
+        "parziale": bool(esclusi or esclusi_chiusi or dividendi_esclusi), "esclusi": esclusi + esclusi_chiusi,
+        "dividendi_esclusi": dividendi_esclusi,
+        "cambi_vecchi": cambi.cambi_vecchi(),
     }
     return Valutazione(pos, pd.DataFrame(chiuse, columns=["ticker", "nome", "realizzato_eur", "dividendi_eur", "demo"]),
                        totali, sorted(cambi.mancanti), senza_prezzi)
+
+
+def xirr(flussi: list[tuple[date, float]]) -> float | None:
+    """Tasso annuo che azzera il valore attuale dei flussi (negativi i soldi messi, positivi quelli ricevuti
+    e il valore finale). None se non esiste o se i flussi coprono meno di un anno."""
+    flussi = [(d, float(x)) for d, x in flussi if x == x and abs(x) > EPS]
+    if len(flussi) < 2 or not any(x < 0 for _, x in flussi) or not any(x > 0 for _, x in flussi):
+        return None
+    inizio = min(d for d, _ in flussi)
+    if (max(d for d, _ in flussi) - inizio).days < 365:
+        return None
+    t = [((d - inizio).days / 365.25, x) for d, x in flussi]
+
+    def van(r: float) -> float:
+        return sum(x / (1 + r) ** anni for anni, x in t)
+
+    basso, alto = -0.99, 10.0
+    if van(basso) * van(alto) > 0:
+        return None
+    for _ in range(200):
+        medio = (basso + alto) / 2
+        if van(basso) * van(medio) <= 0:
+            alto = medio
+        else:
+            basso = medio
+    return (basso + alto) / 2
+
+
+def rendimento_personale(v: "Valutazione | None" = None, percorso=None, oggi: date | None = None) -> float | None:
+    """Rendimento annuo «tuo» (XIRR, in euro): tiene conto di quando e quanto hai versato, quindi per un piano
+    di accumulo è il numero più utile. Esclusi i titoli senza cambio."""
+    v = v or valuta(percorso)
+    esclusi = set(v.totali.get("esclusi") or [])
+    cambi = Cambi(percorso)
+    flussi = []
+    for r in elenco(percorso).itertuples():
+        if r.ticker in esclusi:
+            continue
+        fx = cambi.al(r.valuta, r.data)
+        if fx != fx:
+            continue
+        if r.tipo in ("acquisto", "iniziale"):
+            flussi.append((r.data, -(r.quantita * r.prezzo + r.costi) / fx))
+        elif r.tipo == "vendita":
+            flussi.append((r.data, (r.quantita * r.prezzo - r.costi) / fx))
+        else:
+            flussi.append((r.data, (r.importo - r.costi) / fx))
+    if v.totali["valore"] > 0:
+        flussi.append((oggi or v.totali.get("ultimo_giorno") or date.today(), v.totali["valore"]))
+    return xirr(flussi)
 
 
 def serie_valore(percorso=None, fino_a: date | None = None) -> pd.DataFrame:
@@ -444,31 +650,46 @@ def serie_valore(percorso=None, fino_a: date | None = None) -> pd.DataFrame:
     valore = pd.Series(0.0, index=giorni)
     flussi = pd.Series(0.0, index=giorni)
     redditi = pd.Series(0.0, index=giorni)
+    strumenti = {r["ticker"]: r for r in db.carica_strumenti(percorso).to_dict("records")}
+    fx_op: dict[str, pd.Series] = {}
     for t, g in ops.groupby("ticker", sort=False):
-        valuta_t = g["valuta"].iloc[-1]
-        fx = cambi.su_date(valuta_t, giorni)
+        scambi = g[g["tipo"] != "dividendo"]
+        valute_scambi = {db.normalizza_valuta(v) for v in scambi["valuta"]}
+        ultima_valuta = scambi["valuta"].iloc[-1] if len(scambi) else g["valuta"].iloc[-1]
+        valuta_q = valuta_quotazione(t, strumenti.get(t), ultima_valuta) if len(prezzi[t]) else \
+            db.normalizza_valuta(ultima_valuta)
+        if not all(cambi.disponibile(v) for v in valute_scambi | {valuta_q}):
+            continue   # senza cambio il titolo resta fuori dall'andamento (come dai totali), mai contato 1:1
+        fx_q = cambi.su_date(valuta_q, giorni)
         delta = pd.Series(0.0, index=giorni)
         prezzo_op = pd.Series(np.nan, index=giorni)
         for r in g.itertuples():
             d = giorni[giorni.searchsorted(pd.Timestamp(r.data))] if pd.Timestamp(r.data) <= giorni[-1] else None
             if d is None:
                 continue
-            f = fx.loc[d]
+            v_op = db.normalizza_valuta(r.valuta)
+            if v_op not in fx_op:
+                fx_op[v_op] = cambi.su_date(v_op, giorni)
+            f = fx_op[v_op].loc[d]
+            if f != f:   # dividendo in una valuta senza cambio: resta fuori (il titolo no)
+                continue
+            # prezzo dell'operazione portato nella valuta della quotazione (serve prima dell'inizio dello storico)
+            prezzo_q = r.prezzo * fx_q.loc[d] / f if r.tipo != "dividendo" else None
             if r.tipo in ("acquisto", "iniziale"):
                 delta[d] += r.quantita
                 flussi[d] += (r.quantita * r.prezzo + r.costi) / f
-                prezzo_op[d] = r.prezzo
+                prezzo_op[d] = prezzo_q
             elif r.tipo == "vendita":
                 delta[d] -= r.quantita
                 flussi[d] -= (r.quantita * r.prezzo - r.costi) / f
-                prezzo_op[d] = r.prezzo
+                prezzo_op[d] = prezzo_q
             else:
                 redditi[d] += (r.importo - r.costi) / f
         quantita = delta.cumsum().clip(lower=0)
         p = prezzi[t]
         chiusure = p.reindex(p.index.union(giorni)).ffill().reindex(giorni) if len(p) else pd.Series(np.nan, index=giorni)
         chiusure = chiusure.fillna(prezzo_op.ffill()).bfill()
-        valore += (quantita * chiusure / fx).fillna(0.0)
+        valore += (quantita * chiusure / fx_q).fillna(0.0)
     versato = flussi.cumsum()
     incassato = redditi.cumsum()
     prima = valore.shift(1).fillna(0.0)
@@ -539,17 +760,23 @@ class LetturaFile:
     righe: list[dict]
     errori: list[str]
     colonne_riconosciute: list[str]
+    avvisi: list[str] = field(default_factory=list)   # come ho letto numeri e date dubbi, righe uguali
 
 
-def _data(testo) -> date | None:
+def _data(testo, formato: str | None = None) -> date | None:
     if testo is None or (isinstance(testo, float) and math.isnan(testo)):
         return None
     t = str(testo).strip()
     if not t:
         return None
     try:
+        return leggi_data(t, formato, minimo=date(1, 1, 1))
+    except ValueError:
+        pass
+    try:
         primo = t.split("-")[0] if "-" in t else ""
-        return pd.to_datetime(t, dayfirst=not (len(primo) == 4)).date()
+        giorno = pd.to_datetime(t, dayfirst=not (len(primo) == 4))
+        return None if pd.isna(giorno) else giorno.date()
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -557,15 +784,43 @@ def _data(testo) -> date | None:
 def leggi_file(file_o_percorso) -> LetturaFile:
     """Legge un CSV (o Excel) di operazioni: colonne riconosciute anche in inglese, numeri con virgola o punto."""
     nome = str(getattr(file_o_percorso, "name", file_o_percorso)).lower()
+    if isinstance(file_o_percorso, (bytes, bytearray)):
+        vuoto = not bytes(file_o_percorso).strip()
+    else:
+        try:
+            vuoto = isinstance(file_o_percorso, (str, Path)) and Path(file_o_percorso).stat().st_size == 0
+        except OSError:
+            vuoto = False
+    if vuoto:
+        raise ErroreOperazione("Il file è vuoto.")
     try:
         if nome.endswith((".xlsx", ".xlsm", ".xls")):
-            df = pd.read_excel(file_o_percorso, dtype=str)
+            df = pd.read_excel(file_o_percorso, dtype=object)   # i numeri di Excel restano numeri
+            df = df.astype(object).where(df.notna(), None)
         else:
             if isinstance(file_o_percorso, (bytes, bytearray)):
-                file_o_percorso = io.BytesIO(file_o_percorso)
-            df = pd.read_csv(file_o_percorso, sep=None, engine="python", dtype=str, encoding="utf-8-sig")
+                dati = bytes(file_o_percorso)
+            elif hasattr(file_o_percorso, "read"):
+                dati = file_o_percorso.read()
+                dati = dati.encode("utf-8") if isinstance(dati, str) else dati
+            else:
+                dati = Path(file_o_percorso).read_bytes()
+            try:
+                testo = dati.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                testo = dati.decode("cp1252", errors="strict")   # CSV salvato da Excel italiano su Windows
+            df = pd.read_csv(io.StringIO(testo), sep=None, engine="python", dtype=str)
+    except ImportError as e:
+        raise ErroreOperazione("Il vecchio formato Excel .xls non è supportato: aprilo in Excel e salvalo come .xlsx "
+                               "o come CSV.") from e
+    except UnicodeDecodeError as e:
+        raise ErroreOperazione("Il file non è un testo leggibile: se l'hai salvato da Excel, scegli «CSV UTF-8» "
+                               "oppure salvalo come .xlsx.") from e
     except Exception as e:  # noqa: BLE001 - qualunque problema di lettura va spiegato
-        raise ErroreOperazione(f"Non riesco a leggere il file: {e}") from e
+        if nome.endswith(".xls"):
+            raise ErroreOperazione("Il vecchio formato Excel .xls non è supportato: aprilo in Excel e salvalo come "
+                                   ".xlsx o come CSV.") from e
+        raise ErroreOperazione(per_utente(e)) from e
     if len(df) == 0:
         raise ErroreOperazione("Il file è vuoto.")
     rinomina, usate = {}, set()
@@ -580,13 +835,50 @@ def leggi_file(file_o_percorso) -> LetturaFile:
         raise ErroreOperazione("Nel file mancano le colonne: " + ", ".join(mancanti) +
                                ". Usa il modello per vedere i nomi delle colonne.")
     numeriche = [c for c in ("quantita", "prezzo", "importo", "costi", "tasse") if c in df.columns]
-    italiano = {c: stile_italiano(df[c].dropna().tolist()) for c in numeriche}
+    stili = {c: stile_colonna(df[c].dropna().tolist()) for c in numeriche}
+    avvisi = []
+    nomi_colonne = {"quantita": "quantità", "prezzo": "prezzo", "importo": "importo", "costi": "costi",
+                    "tasse": "tasse"}
+    for c, stile in stili.items():
+        if stile == "incerto" and c in ("importo", "costi", "tasse"):
+            stili[c] = "incerto_migliaia"   # importi in euro: «1.500» è millecinquecento, come in tutta l'app
+        elif stile == "incerto":
+            esempio = next((str(v) for v in df[c].dropna() if "." in str(v)), "")
+            letto = esempio.replace(".", ",")
+            avvisi.append(f"Colonna {nomi_colonne[c]}: numeri come «{esempio}» possono voler dire migliaia o "
+                          f"decimali. Li ho letti con il punto come decimale («{esempio}» = {letto}, cioè "
+                          f"{letto.split(',')[0]} virgola {letto.split(',')[-1]}): se non è così, correggi il file e "
+                          "riprova.")
+        elif stile == "incerto_virgola":
+            esempio = next((str(v) for v in df[c].dropna() if "," in str(v)), "")
+            avvisi.append(f"Colonna {nomi_colonne[c]}: numeri come «{esempio}» possono voler dire decimali o migliaia. "
+                          f"Li ho letti all'italiana, con la virgola come decimale («{esempio}» = "
+                          f"{esempio.split(',')[0]} virgola {esempio.split(',')[-1]}): se non è così, correggi il file.")
+        elif stile == "misto":
+            avvisi.append(f"Colonna {nomi_colonne[c]}: numeri scritti in modi diversi (con la virgola e con il "
+                          "punto): li ho letti uno per uno. Controlla l'anteprima.")
+    formato_date, date_incerte = deduci_formato(df["data"].dropna().tolist())
+    if formato_date == "%m/%d/%Y":
+        avvisi.append("Le date sono scritte all'americana (mese/giorno/anno): le ho lette così.")
+    elif formato_date == "%Y/%m/%d":
+        avvisi.append("Le date sono scritte anno/mese/giorno: le ho lette così.")
+    elif date_incerte:
+        avvisi.append("Ho letto le date come giorno/mese/anno (all'italiana).")
     righe, errori = [], []
     for i, r in enumerate(df.to_dict("records"), start=2):
         if not any(str(v).strip() for v in r.values() if v is not None and not (isinstance(v, float) and math.isnan(v))):
             continue
-        valori = {c: (analizza_numero(r.get(c), italiano[c]) if r.get(c) not in (None, "") else None)
+        r = {k: (str(v) if isinstance(v, (int, float)) and k not in numeriche and k != "data" and v == v else v)
+             for k, v in r.items()}
+        valori = {c: (leggi_in_colonna(r.get(c), stili[c]) if r.get(c) not in (None, "") else None)
                   for c in numeriche}
+        non_validi = [nomi_colonne[c] for c, v in valori.items()
+                      if v is not None and isinstance(v, float) and math.isnan(v)
+                      and str(r.get(c)).strip().lower() not in VUOTI]
+        if non_validi:
+            errori.append(f"Riga {i}: " + "; ".join(f"{nome} «{r.get(c)}» non è un numero"
+                                                     for c, nome in nomi_colonne.items() if nome in non_validi) + ".")
+            continue
         valori = {c: (None if v is None or (isinstance(v, float) and math.isnan(v)) else v) for c, v in valori.items()}
         tipo_testo = str(r.get("tipo") or "").strip().lower()
         tipo = _TIPI_TESTO.get(tipo_testo)
@@ -602,17 +894,29 @@ def leggi_file(file_o_percorso) -> LetturaFile:
         importo = valori.get("importo")
         if tipo != "dividendo" and prezzo is None and importo and q:
             prezzo = abs(importo) / q
-        op = {"data": _data(r.get("data")), "ticker": r.get("ticker"), "tipo": tipo, "quantita": q,
+        op = {"data": _data(r.get("data"), formato_date), "ticker": r.get("ticker"), "tipo": tipo, "quantita": q,
               "prezzo": abs(prezzo) if prezzo is not None else None,
               "importo": abs(importo) if importo is not None else None,
               "costi": abs(valori.get("costi") or 0) + abs(valori.get("tasse") or 0),
               "valuta": r.get("valuta") or "EUR", "conto": r.get("conto") or "", "nota": r.get("nota") or "",
               "nome": str(r.get("nome") or "").strip()}
+        testo_data = str(r.get("data") if r.get("data") is not None else "").strip()
+        if op["data"] is None:
+            errori.append(f"Riga {i}: manca la data." if testo_data.lower() in VUOTI else
+                          f"Riga {i}: la data «{testo_data}» non è valida.")
+            continue
         try:
             righe.append({**op, **normalizza(op)})
         except ErroreOperazione as e:
-            errori.append(f"Riga {i}: {e}")
-    return LetturaFile(righe, errori, sorted(usate))
+            testo = str(e)
+            errori.append(f"Riga {i}: {testo[:1].lower() + testo[1:]}")
+    conteggio = Counter(_impronta(r) for r in righe)
+    uguali = sum(n - 1 for n in conteggio.values() if n > 1)
+    if uguali:
+        avvisi.append(("1 riga è uguale a un'altra" if uguali == 1 else f"{uguali} righe sono uguali ad altre") +
+                      " (stesso giorno, titolo, quantità e prezzo): le importo tutte, come ordini separati "
+                      "(per esempio due rate del piano di accumulo).")
+    return LetturaFile(righe, errori, sorted(usate), avvisi)
 
 
 def _impronta(op: dict) -> tuple:
@@ -623,20 +927,37 @@ def _impronta(op: dict) -> tuple:
 
 def importa(righe: list[dict], percorso=None) -> dict:
     """Salva le righe lette dal file saltando quelle già presenti; tutto o niente se i conti non tornano."""
-    esistenti = {_impronta(r) for r in elenco(percorso).to_dict("records")}
-    nuove = []
+    # confronto per numero di copie: due ordini identici nello stesso giorno (piano di accumulo) restano due,
+    # mentre reimportare lo stesso file non duplica nulla
+    esistenti = Counter(_impronta(r) for r in elenco(percorso).to_dict("records"))
+    eliminate = Counter(_impronta(r) for r in _eliminate(percorso).to_dict("records"))
+    nel_file: Counter = Counter()
+    nuove, gia_eliminate = [], 0
     for r in righe:
         k = _impronta(r)
-        if k in esistenti:
+        nel_file[k] += 1
+        if nel_file[k] <= esistenti[k]:
             continue
-        esistenti.add(k)
+        if nel_file[k] <= esistenti[k] + eliminate[k]:   # l'avevi eliminata: non torna da sola
+            gia_eliminate += 1
+            continue
         nuove.append(r)
     with db.connessione(percorso) as c:
         for r in nuove:
             _scrivi(c, {**r, "uuid": None})
         _verifica_in_transazione(c)
     sincronizza(percorso)
-    return {"aggiunte": len(nuove), "gia_presenti": len(righe) - len(nuove)}
+    return {"aggiunte": len(nuove), "gia_presenti": len(righe) - len(nuove) - gia_eliminate,
+            "eliminate": gia_eliminate}
+
+
+def _eliminate(percorso=None) -> pd.DataFrame:
+    with db.connessione(percorso) as c:
+        df = pd.read_sql_query(f"SELECT {', '.join(COLONNE)} FROM operazioni WHERE eliminato IS NOT NULL", c)
+    df["data"] = pd.to_datetime(df["data"]).dt.date
+    for col in ("quantita", "prezzo", "importo", "costi"):
+        df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
+    return df
 
 
 # ------------------------------------------------------------- dati dimostrativi

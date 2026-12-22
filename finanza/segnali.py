@@ -282,6 +282,16 @@ def rendimenti_dopo(chiusure: pd.Series, giorni: pd.DatetimeIndex, orizzonte: in
     return c[pos + orizzonte] / c[pos] - 1
 
 
+def casi_indipendenti(chiusure: pd.Series, giorni: pd.DatetimeIndex, orizzonte: int) -> float:
+    """Quanti casi valgono come indipendenti: un caso a meno di «orizzonte» giorni dal precedente guarda in parte
+    gli stessi giorni e vale solo per la parte nuova (distanza / orizzonte). Calcolato sulle date vere."""
+    pos = chiusure.index.get_indexer(giorni)
+    pos = np.sort(pos[(pos >= 0) & (pos + orizzonte < len(chiusure))])
+    if len(pos) == 0:
+        return 0.0
+    return float(1 + np.minimum(1.0, np.diff(pos) / max(orizzonte, 1)).sum())
+
+
 def base(chiusure: pd.Series, orizzonte: int) -> np.ndarray:
     """Rendimenti di tutti i giorni (un «giorno qualsiasi»)."""
     c = chiusure.to_numpy(float)
@@ -299,7 +309,16 @@ def affidabilita(n: int, incrociati: bool = False) -> str:
     return LIVELLI[livello][1]
 
 
-def statistiche(rend: np.ndarray, rend_base: np.ndarray) -> dict:
+# come leggere il numero di casi, in parole semplici (non dice se il segnale funziona)
+QUANTI_CASI = {"scarsa": "pochissimi", "bassa": "pochi", "media": "abbastanza", "buona": "molti",
+               "molto buona": "moltissimi"}
+Z_OLTRE_IL_CASO = 3.0       # severo: si guardano decine di segnali, qualcuno «funziona» sempre per caso
+VANTAGGIO_UTILE = 0.10      # almeno 10 punti in più (o in meno) di un giorno qualsiasi
+CASI_UTILI = 20             # casi indipendenti
+
+
+def statistiche(rend: np.ndarray, rend_base: np.ndarray, orizzonte: int = ORIZZONTE_PREDEFINITO,
+                distanza: int = DISTANZA_MINIMA, n_effettivo: float | None = None) -> dict:
     n = int(len(rend))
     esito = {"casi": n, "affidabilita": affidabilita(n), "in_rialzo": None, "mediana": None, "peggiore": None,
              "migliore": None, "base_in_rialzo": None, "vantaggio": None, "oltre_il_caso": False}
@@ -310,11 +329,19 @@ def statistiche(rend: np.ndarray, rend_base: np.ndarray) -> dict:
                      peggiore=float(rend.min()), migliore=float(rend.max()))
         if esito["base_in_rialzo"] is not None:
             esito["vantaggio"] = esito["in_rialzo"] - esito["base_in_rialzo"]
-            # con pochi casi anche il puro caso produce scarti di qualche punto: la differenza conta solo
-            # se supera due volte l'errore tipico di una percentuale su n casi
+            # con pochi casi anche il puro caso produce scarti di qualche punto. Due correzioni:
+            # 1) i casi a meno di «orizzonte» giorni l'uno dall'altro guardano in parte gli stessi giorni: valgono
+            #    come meno casi indipendenti (n effettivo);
+            # 2) si guardano decine di segnali per tre orizzonti: con la soglia solita (2 errori) uno su venti
+            #    sembrerebbe funzionare per puro caso, quindi la soglia è 3 errori.
             b = esito["base_in_rialzo"]
-            errore = np.sqrt(max(b * (1 - b), 1e-9) / n)
-            esito["oltre_il_caso"] = bool(abs(esito["vantaggio"]) > 2 * errore)
+            n_eff = max(1.0, n_effettivo if n_effettivo is not None else n * min(1.0, distanza / max(orizzonte, 1)))
+            errore = np.sqrt(max(b * (1 - b), 1e-9) / n_eff)
+            esito["casi_indipendenti"] = round(n_eff, 1)
+            esito["oltre_il_caso"] = bool(n_eff >= CASI_MINIMI and abs(esito["vantaggio"]) > Z_OLTRE_IL_CASO * errore)
+            esito["utile"] = bool(esito["oltre_il_caso"] and abs(esito["vantaggio"]) >= VANTAGGIO_UTILE
+                                  and n_eff >= CASI_UTILI)
+    esito.setdefault("utile", False)
     return esito
 
 
@@ -448,7 +475,8 @@ def analizza(ticker: str, percorso=None, orizzonte_giorni: int | None = None, in
         voce["attivo"] = bool(len(recenti))
         voce["giorni_fa"] = int(len(df) - 1 - df.index.get_loc(recenti[-1])) if len(recenti) else None
         voce["date_casi"] = list(giorni)
-        propri = statistiche(rendimenti_dopo(chiusure, giorni, n_giorni), rend_base_propri)
+        propri = statistiche(rendimenti_dopo(chiusure, giorni, n_giorni), rend_base_propri, n_giorni,
+                             n_effettivo=casi_indipendenti(chiusure, giorni, n_giorni))
         voce["propri"] = propri
         voce["incrociati"] = None
         if incrocia and propri["casi"] < CASI_BUONI:
@@ -456,6 +484,7 @@ def analizza(ticker: str, percorso=None, orizzonte_giorni: int | None = None, in
                 altri = {t: _tabella(t, percorso) for t in gruppo_di(ticker, percorso)}
             rend = [rendimenti_dopo(chiusure, giorni, n_giorni)]
             rend_base = [rend_base_propri]
+            indipendenti = casi_indipendenti(chiusure, giorni, n_giorni)
             usati = []
             for t, d in altri.items():
                 if not disponibile(s, d):
@@ -465,9 +494,11 @@ def analizza(ticker: str, percorso=None, orizzonte_giorni: int | None = None, in
                 if len(r):
                     rend.append(r)
                     usati.append(t)
+                    indipendenti += casi_indipendenti(d["chiusura"], g, n_giorni)
                 rend_base.append(base(d["chiusura"], n_giorni))
             if usati:
-                insieme = statistiche(np.concatenate(rend), np.concatenate(rend_base))
+                insieme = statistiche(np.concatenate(rend), np.concatenate(rend_base), n_giorni,
+                                      n_effettivo=indipendenti)
                 insieme["strumenti"] = usati
                 insieme["casi_altri"] = insieme["casi"] - propri["casi"]
                 insieme["affidabilita"] = affidabilita(insieme["casi"], incrociati=True)
@@ -540,5 +571,5 @@ def frase(voce: dict, orizzonte_giorni: int, ticker: str) -> str:
                   f"{'vantaggio' if punti >= 0 else 'svantaggio'} di {abs(punti)} {'punto' if abs(punti) == 1 else 'punti'}")
         testo += ("." if st["oltre_il_caso"] else
                   ", una differenza troppo piccola per escludere che sia dovuta al caso.")
-    testo += f" Affidabilità: {st['affidabilita']}."
+    testo += f" Casi storici: {QUANTI_CASI.get(st['affidabilita'], st['affidabilita'])}."
     return testo

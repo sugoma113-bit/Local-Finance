@@ -27,7 +27,7 @@ def finestra(qtbot):
 def _prezzi(ticker, valori, inizio="2025-01-01"):
     db.salva_prezzi(ticker, pd.Series(valori, index=pd.bdate_range(inizio, periods=len(valori)), dtype=float),
                     sostituisci=True, fonte="stooq")
-    db.registra_strumento(ticker, nome=f"Titolo {ticker}", fonte="stooq", valuta="EUR")
+    db.registra_strumento(ticker, nome=f"Titolo {ticker}", fonte="csv", valuta="EUR")   # prezzi in euro
 
 
 def test_vuoto_poi_dati_dimostrativi_e_cancellazione(finestra):
@@ -166,6 +166,7 @@ def test_avvisi_in_ordine_e_al_massimo_tre(finestra):
     _prezzi("SU", [100, 101, 102])
     for t in ("GIU", "SU"):
         o.salva({"data": date(2025, 1, 1), "ticker": t, "tipo": "acquisto", "quantita": 1, "prezzo": 100})
+    o.imposta_titolo("GIU", modo_stop="massimo")
     v = o.valuta()
     segnali = {"SU": [{"nome": "Prova", "direzione": 1, "giorni_fa": 0}]}
     a = pano.avvisi(v, oggi=date(2025, 3, 1), segnali=segnali)

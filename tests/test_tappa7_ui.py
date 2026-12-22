@@ -61,7 +61,8 @@ def test_mercati_vuota_poi_con_dati(finestra):
 
 def test_pianifica_senza_dati_spiega_cosa_serve(finestra):
     pp = finestra.pagina_pianifica
-    assert not pp.pulsante_simula.isEnabled() and "60 giorni" in pp.errore_futuro.text()
+    assert not pp.pulsante_simula.isEnabled() and "60 giorni" in pp.info_futuro.text()
+    assert pp.errore_futuro.text() == ""                       # nessun errore rosso appena si apre
 
 
 def test_pianifica_quattro_schede_con_dati_dimostrativi(finestra):

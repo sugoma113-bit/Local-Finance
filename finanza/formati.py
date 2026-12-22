@@ -110,7 +110,7 @@ def analizza_numero(testo, migliaia_con_punto: bool = False) -> float:
     if isinstance(testo, bool):
         return float("nan")
     if isinstance(testo, (int, float)):
-        return float(testo)
+        return float(testo) if math.isfinite(float(testo)) else float("nan")
     t = (
         str(testo).replace("€", "").replace("$", "").replace("£", "").replace("%", "")
         .replace("\xa0", "").replace(" ", "").replace("'", "").strip()
@@ -128,9 +128,10 @@ def analizza_numero(testo, migliaia_con_punto: bool = False) -> float:
     elif migliaia_con_punto and re.fullmatch(r"-?\d{1,3}(\.\d{3})+", t):
         t = t.replace(".", "")
     try:
-        return float(t)
+        v = float(t)
     except ValueError:
         return float("nan")
+    return v if math.isfinite(v) else float("nan")   # «inf» e «infinity» non sono numeri da salvare
 
 
 def stile_italiano(valori) -> bool:

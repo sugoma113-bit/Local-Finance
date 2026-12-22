@@ -33,7 +33,8 @@ def frequenza_stop(
     Per ogni possibile giorno d'acquisto si guarda il periodo successivo
     (`orizzonte_giorni` di borsa). Lo stop scatta se il prezzo scende di `stop_pct`
     dal prezzo d'acquisto (oppure dal massimo raggiunto dopo l'acquisto, se
-    `segue_il_prezzo`). Si ipotizza la vendita esattamente al livello di stop.
+    `segue_il_prezzo`). Si vende alla chiusura del giorno in cui il prezzo tocca lo stop (con un salto di
+    prezzo, sotto il livello: come nella realtà).
     """
     if not 0 < stop_pct < 100:
         raise ValueError("Lo stop deve essere tra 0 e 100%.")
@@ -54,13 +55,12 @@ def frequenza_stop(
     casi = len(scattato)
 
     finale_senza = relativi[:, -1] - 1
-    if segue_il_prezzo:
-        righe = np.nonzero(scattato)[0]
-        livello = np.ones(casi)
-        livello[righe] = riferimento[righe, giorno_stop[righe]] * soglia
-        finale_con = np.where(scattato, livello - 1, finale_senza)
-    else:
-        finale_con = np.where(scattato, -stop_pct / 100, finale_senza)
+    # si esce alla chiusura del giorno in cui il prezzo tocca lo stop, come in regola_stop: con un salto di
+    # prezzo (gap) la chiusura è sotto il livello e la perdita è più grande dello stop, come nella realtà
+    righe = np.nonzero(scattato)[0]
+    uscita = np.ones(casi)
+    uscita[righe] = relativi[righe, giorno_stop[righe]]
+    finale_con = np.where(scattato, uscita - 1, finale_senza)
     del sotto, riferimento
 
     # Che cosa ha fatto il prezzo dopo lo stop

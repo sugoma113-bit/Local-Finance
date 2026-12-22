@@ -27,6 +27,8 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import logging
+import math
 import re
 import unicodedata
 from collections import Counter
@@ -39,6 +41,10 @@ from typing import Protocol
 import pandas as pd
 
 from .fonti.simboli import isin_valido
+from .messaggi import per_utente
+from .numeri import DATA_MINIMA
+
+log = logging.getLogger(__name__)
 
 BANCHE = {"trade_republic": "Trade Republic", "revolut": "Revolut", "paypal": "PayPal", "poste": "Poste Italiane"}
 
@@ -141,9 +147,11 @@ def centesimi(testo, decimale: str | None = None) -> int | None:
     `decimale` forza il separatore dei decimali quando il formato del file è noto."""
     if testo is None:
         return None
-    if isinstance(testo, (int, float)) and not isinstance(testo, bool):
+    if isinstance(testo, (int, float)) and not isinstance(testo, bool):   # celle numeriche di Excel
         if pd.isna(testo):
             return None
+        if not math.isfinite(float(testo)):
+            raise ErroreEstratto(f"Importo non leggibile: «{testo}».")
         return int((Decimal(str(testo)) * 100).quantize(Decimal(1), rounding="ROUND_HALF_UP"))
     t = str(testo).replace(" ", " ").replace("€", "").replace("EUR", "").strip()
     t = t.replace(" ", "").replace("'", "")
@@ -162,6 +170,8 @@ def centesimi(testo, decimale: str | None = None) -> int | None:
     t = t.replace(migliaia, "").replace(decimale, ".")
     try:
         v = Decimal(t)
+        if not v.is_finite():
+            raise InvalidOperation
     except InvalidOperation:
         raise ErroreEstratto(f"Importo non leggibile: «{testo}».") from None
     c = int((v * 100).quantize(Decimal(1), rounding="ROUND_HALF_UP"))
@@ -169,7 +179,20 @@ def centesimi(testo, decimale: str | None = None) -> int | None:
 
 
 def _data(testo, giorno_prima: bool = True) -> date:
+    giorno = _data_grezza(testo)
+    if giorno < DATA_MINIMA or giorno.year > date.today().year + 1:
+        raise ErroreEstratto(f"Data non valida: «{testo}» (controlla l'anno).")
+    return giorno
+
+
+def _data_grezza(testo) -> date:
+    if isinstance(testo, datetime):   # celle data di Excel
+        return testo.date()
+    if isinstance(testo, date):
+        return testo
     t = str(testo).strip()
+    if not t or t.lower() in ("nan", "nat", "none"):
+        raise ErroreEstratto("Manca la data in una riga del file.")
     for formato in ("%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%d-%m-%Y", "%d/%m/%y", "%Y/%m/%d"):
         try:
             return datetime.strptime(t[:10] if formato.startswith("%Y") else t.split()[0], formato).date()
@@ -179,9 +202,12 @@ def _data(testo, giorno_prima: bool = True) -> date:
     if m and m.group(2).lower() in MESI:
         return date(int(m.group(3)), MESI[m.group(2).lower()], int(m.group(1)))
     try:
-        return pd.Timestamp(t).date()
-    except (ValueError, TypeError):
-        raise ErroreEstratto(f"Data non leggibile: «{testo}».") from None
+        ts = pd.Timestamp(t)
+    except (ValueError, TypeError, OverflowError):
+        ts = pd.NaT
+    if pd.isna(ts):
+        raise ErroreEstratto(f"Data non leggibile: «{testo}».")
+    return ts.date()
 
 
 def _testo_file(percorso: Path) -> str:
@@ -373,7 +399,8 @@ def _apri_pdf(percorso: Path):
     try:
         return pdfplumber.open(str(percorso))
     except Exception as e:  # noqa: BLE001
-        raise ErroreEstratto(f"Non riesco ad aprire il PDF: {e}") from e
+        log.info("PDF non leggibile: %s", e)
+        raise ErroreEstratto(per_utente(e, "PDF")) from e
 
 
 def _importi_in(parole: list[dict]) -> list[tuple[float, int]]:
@@ -749,15 +776,37 @@ def _poste_tabella(df: pd.DataFrame, lettura: Lettura) -> None:
     _controlla_totali(lettura)
 
 
+_COLONNE_TIPIZZATE = ("IMPORTO", "ADDEBIT", "ACCREDIT", "USCITE", "ENTRATE", "DARE", "AVERE", "AMOUNT", "SALDO",
+                      "BALANCE", "COSTO", "FEE", "TARIFFA", "LORDO", "NETTO", "DATA", "DATE", "VALUTA")
+
+
+def _come_testo(v) -> str:
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    if isinstance(v, datetime):
+        return v.strftime("%d/%m/%Y")
+    return str(v)
+
+
 def _intestazione_excel(percorso: Path) -> pd.DataFrame:
-    grezzo = pd.read_excel(percorso, header=None, dtype=str)
+    # le celle restano col loro tipo: un importo numerico (-12,3) non deve passare dal testo «-12.3»,
+    # che con la virgola decimale di Poste diventerebbe -123
+    grezzo = pd.read_excel(percorso, header=None, dtype=object)
     for i in range(min(len(grezzo), 30)):
-        valori = {normalizza(v) for v in grezzo.iloc[i].dropna()}
+        valori = {normalizza(str(v)) for v in grezzo.iloc[i].dropna()}
         if any(v.startswith("DATA") for v in valori) and any(v.startswith("DESCRIZIONE") or v == "CAUSALE"
                                                               for v in valori):
             df = grezzo.iloc[i + 1:].copy()
             df.columns = [str(c).strip() for c in grezzo.iloc[i]]
-            return df.fillna("")
+            df = df.fillna("")
+            # numeri e date restano tipizzati solo nelle colonne di importi e date; nelle altre (descrizione,
+            # riferimento…) tutto diventa testo, come in un CSV
+            for c in df.columns:
+                nome = normalizza(c)
+                if any(k in nome for k in _COLONNE_TIPIZZATE):
+                    continue
+                df[c] = df[c].map(_come_testo)
+            return df
     raise ErroreEstratto("Nel file Excel non trovo le intestazioni (Data, Descrizione…).")
 
 
@@ -803,7 +852,8 @@ class FileEstratto:
             try:
                 df = _tabella_csv(_testo_file(p))
             except Exception as e:  # noqa: BLE001
-                raise ErroreEstratto(f"Non riesco a leggere il file CSV: {e}") from e
+                log.info("CSV non leggibile: %s", e)
+                raise ErroreEstratto(per_utente(e, "file CSV")) from e
             banca = _riconosci_tabella(df)
             if banca is None:
                 raise ErroreEstratto("Non riconosco le colonne di questo CSV. Leggo i file di Trade Republic "
@@ -811,13 +861,17 @@ class FileEstratto:
             lettura = Lettura(banca, "CSV", [], file=p.name)
             {"trade_republic": _tr_csv, "revolut": _revolut, "paypal": _paypal, "poste": _poste_tabella}[banca](
                 df, lettura)
-        elif suffisso in {".xlsx", ".xlsm", ".xls"}:
+        elif suffisso == ".xls":
+            raise ErroreEstratto("Il vecchio formato Excel .xls non è supportato: aprilo in Excel e salvalo come "
+                                 ".xlsx, oppure scarica dalla banca il CSV o il PDF.")
+        elif suffisso in {".xlsx", ".xlsm"}:
             try:
                 df = _intestazione_excel(p)
             except ErroreEstratto:
                 raise
             except Exception as e:  # noqa: BLE001
-                raise ErroreEstratto(f"Non riesco a leggere il file Excel: {e}") from e
+                log.info("Excel non leggibile: %s", e)
+                raise ErroreEstratto(per_utente(e, "file Excel")) from e
             banca = _riconosci_tabella(df) or "poste"
             lettura = Lettura(banca, "Excel", [], file=p.name)
             {"trade_republic": _tr_csv, "revolut": _revolut, "paypal": _paypal, "poste": _poste_tabella}[banca](
@@ -834,7 +888,14 @@ class FileEstratto:
 
 
 def leggi(percorso: str | Path) -> Lettura:
-    return FileEstratto(Path(percorso)).leggi()
+    """Legge un estratto. Qualunque problema diventa un ErroreEstratto con un messaggio in italiano."""
+    try:
+        return FileEstratto(Path(percorso)).leggi()
+    except ErroreEstratto:
+        raise
+    except Exception as e:  # noqa: BLE001 - un file strano non deve mai mostrare un errore imprevisto
+        log.warning("Estratto non leggibile: %s", percorso, exc_info=True)
+        raise ErroreEstratto(per_utente(e, "file") + " (Righe con date o importi non validi?)") from e
 
 
 __all__ = ["BANCHE", "ErroreEstratto", "FileEstratto", "Lettura", "Riga", "Sorgente", "assegna_impronte",

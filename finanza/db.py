@@ -30,7 +30,7 @@ from urllib.parse import quote
 
 import pandas as pd
 
-VERSIONE_SCHEMA = 9
+VERSIONE_SCHEMA = 10
 
 COLONNE_POSIZIONI = [
     "ticker",
@@ -431,8 +431,24 @@ def _a_v9(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _a_v10(conn: sqlite3.Connection) -> None:
+    """Stop come sul broker (fisso, che segue il massimo o prezzo dell'ordine scritto a mano) e giorno del
+    rinnovo degli abbonamenti (così un rinnovo al 31 non scivola al 28 per sempre)."""
+    if "modo_stop" not in _colonne(conn, "posizioni"):
+        conn.execute("ALTER TABLE posizioni ADD COLUMN modo_stop TEXT")
+    if "prezzo_stop" not in _colonne(conn, "posizioni"):
+        conn.execute("ALTER TABLE posizioni ADD COLUMN prezzo_stop REAL")
+    if "valuta_stop" not in _colonne(conn, "posizioni"):   # valuta in cui hai scritto il prezzo dell'ordine
+        conn.execute("ALTER TABLE posizioni ADD COLUMN valuta_stop TEXT")
+    if "giorno_rinnovo" not in _colonne(conn, "abbonamenti"):
+        conn.execute("ALTER TABLE abbonamenti ADD COLUMN giorno_rinnovo INTEGER")
+    # anche se un aggiornamento precedente si fosse interrotto dopo aver aggiunto la colonna
+    conn.execute("UPDATE abbonamenti SET giorno_rinnovo = CAST(substr(prossimo_rinnovo, 9, 2) AS INTEGER) "
+                 "WHERE prossimo_rinnovo IS NOT NULL AND giorno_rinnovo IS NULL")
+
+
 # Passaggi di aggiornamento: l'elemento i porta l'archivio dalla versione i alla i+1.
-_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6, _a_v7, _a_v8, _a_v9)
+_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6, _a_v7, _a_v8, _a_v9, _a_v10)
 assert len(_PASSAGGI) == VERSIONE_SCHEMA
 
 
@@ -588,6 +604,17 @@ def normalizza_valuta(valuta, predefinita: str = "EUR") -> str:
 
 
 # --------------------------------------------------------------- posizioni
+
+MODI_STOP = ("fisso", "massimo", "manuale")
+MODO_STOP_PREDEFINITO = "fisso"
+
+
+def impostazioni_stop(percorso=None) -> dict[str, tuple[str, float | None, str | None]]:
+    """Per ogni titolo: (modo dello stop, prezzo dell'ordine se scritto a mano, valuta di quel prezzo)."""
+    with connessione(percorso) as c:
+        righe = c.execute("SELECT ticker, modo_stop, prezzo_stop, valuta_stop FROM posizioni").fetchall()
+    return {t: (m if m in MODI_STOP else MODO_STOP_PREDEFINITO, p, v) for t, m, p, v in righe}
+
 
 def carica_posizioni(percorso=None, con_codice: bool = False) -> pd.DataFrame:
     """Le posizioni salvate; con_codice=True aggiunge la colonna «uuid» (codice unico)."""

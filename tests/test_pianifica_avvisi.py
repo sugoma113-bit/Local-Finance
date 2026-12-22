@@ -15,7 +15,7 @@ from finanza import pianifica as pf
 def _prezzi(ticker, valori, inizio="2020-01-01", valuta="EUR"):
     s = pd.Series(valori, index=pd.bdate_range(inizio, periods=len(valori)), dtype=float)
     db.salva_prezzi(ticker, s, sostituisci=True, fonte="stooq")
-    db.registra_strumento(ticker, fonte="stooq", valuta=valuta)
+    db.registra_strumento(ticker, fonte="csv", valuta=valuta)   # prezzi nella valuta indicata
     return s
 
 
@@ -59,7 +59,11 @@ def test_fonti_e_storico_in_euro():
 def test_simulazione_portafoglio_con_obiettivo_e_inflazione():
     o.crea_demo()
     assert pf.fonti()[0][0] == pf.PORTAFOGLIO
-    r = pf.simula(pf.PORTAFOGLIO, 10_000, 200, 5, obiettivo=30_000, inflazione_pct=2, n_percorsi=500)
+    with pytest.raises(ValueError, match="almeno 3 anni"):   # storia del DEMO troppo breve per «come nel passato»
+        pf.simula(pf.PORTAFOGLIO, 10_000, 200, 5, n_percorsi=100)
+    r = pf.simula(pf.PORTAFOGLIO, 10_000, 200, 5, rendimento_annuo=0.05, obiettivo=30_000, inflazione_pct=2,
+                  n_percorsi=500)
+    assert r["rendimento_usato"] == pytest.approx(0.05) and r["mediana_netta"] < r["statistiche"]["mediana"]
     st = r["statistiche"]
     assert st["versato"] == pytest.approx(10_000 + 200 * 60)
     assert st["p10"] <= st["mediana"] <= st["p90"]
@@ -133,7 +137,7 @@ def test_avviso_ripetuto_si_riarma_solo_dopo_che_la_condizione_torna_falsa():
 def test_avvisi_su_prezzo_medio_variazione_e_stop():
     _prezzi("AAA", [100, 120, 130, 110, 85])
     _op("AAA", 100, giorno=date(2020, 1, 1))
-    o.imposta_titolo("AAA", stop_pct=30)          # stop = 130 × 0,7 = 91
+    o.imposta_titolo("AAA", stop_pct=30, modo_stop="massimo")   # stop = 130 × 0,7 = 91 (segue il massimo)
     av.salva({"ticker": "AAA", "tipo": "perdita_carico", "soglia": 10})
     av.salva({"ticker": "AAA", "tipo": "guadagno_carico", "soglia": 50})
     av.salva({"ticker": "AAA", "tipo": "variazione", "soglia": 20})

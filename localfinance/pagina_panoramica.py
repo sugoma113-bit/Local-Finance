@@ -256,7 +256,10 @@ class PaginaPanoramica(PaginaBase):
     def aggiorna_patrimonio(self, saldi: pd.DataFrame, ha_conti: bool, oggi: date) -> None:
         t = self.valutazione.totali
         conti_tot = float(saldi["saldo"].sum()) if ha_conti else 0.0
-        self.valore_totale.setText(euro(t["valore"] + conti_tot))
+        self.valore_totale.setText(euro(t["valore"] + conti_tot) + (" *" if t.get("parziale") else ""))
+        esclusi = t.get("esclusi") or [f"dividendi di {x}" for x in t.get("dividendi_esclusi") or []]
+        self.valore_totale.setToolTip("* parziale: esclusi " + ", ".join(esclusi) + " perché manca il cambio"
+                                      if t.get("parziale") else "")
         d = pano.variazione_mese(self.patrimonio, oggi)
         if d is None:
             self.variazione.setText("")

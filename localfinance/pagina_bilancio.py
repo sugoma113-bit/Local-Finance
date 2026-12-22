@@ -36,7 +36,7 @@ from finanza import classifica
 from finanza import importa_estratti as ie
 from finanza import ricorrenti
 from finanza.estratti import ErroreEstratto, leggi as leggi_estratto
-from finanza.formati import analizza_numero
+from finanza.numeri import leggi_numero
 
 from .dialogo_estratto import DialogoImportaEstratto
 from .grafici_bilancio import BarreBudget, GraficoFlussi
@@ -45,6 +45,7 @@ from .pagina_dati import _tabella, adatta_altezza
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import Tema, tema_iniziale
 from .widget_comuni import (
+    CasellaImporto,
     SelettorePeriodo,
     Pila,
     colora,
@@ -69,7 +70,7 @@ PERIODI_MOVIMENTI = (("mese", "Mese scelto"), ("3mesi", "Ultimi 3 mesi"), ("anno
 
 
 def _soldi(valore: float = 0.0, minimo: float = 0.0) -> QDoubleSpinBox:
-    c = QDoubleSpinBox()
+    c = CasellaImporto()
     c.setRange(minimo, 100_000_000)
     c.setDecimals(2)
     c.setGroupSeparatorShown(True)
@@ -77,6 +78,13 @@ def _soldi(valore: float = 0.0, minimo: float = 0.0) -> QDoubleSpinBox:
     c.setValue(valore)
     c.setMinimumWidth(130)
     return c
+
+
+def _giorno_breve(giorno) -> str:
+    """«21/01», con l'anno se la data non è di quest'anno («01/01/2020»)."""
+    if giorno is None:
+        return "—"
+    return f"{giorno:%d/%m}" if giorno.year == date.today().year else f"{giorno:%d/%m/%Y}"
 
 
 def _data(giorno: date | None = None) -> QDateEdit:
@@ -353,10 +361,14 @@ class DialogoAbbonamento(QDialog):
                 self.casella_prova.setChecked(True)
                 self.campo_prova.setDate(_qdata(esistente["fine_prova"]))
             self.campo_nota.setText(esistente.get("nota") or "")
-        elif predefinito:
-            self.campo_nome.setText(predefinito.get("nome") or "")
-            i = self.campo_frequenza.findData(predefinito.get("frequenza") or "mensile")
-            self.campo_frequenza.setCurrentIndex(max(0, i))
+        else:
+            if self.campo_conto.count() == 2:   # un solo conto: è quello (niente errore al primo «Pagato»)
+                self.campo_conto.setCurrentIndex(1)
+            if predefinito:
+                self.campo_nome.setText(predefinito.get("nome") or "")
+                i = self.campo_frequenza.findData(predefinito.get("frequenza") or "mensile")
+                self.campo_frequenza.setCurrentIndex(max(0, i))
+        self._avvisato = ""
         # le opzioni in più si vedono subito solo se sono già compilate
         self.mostra_altre(bool(esistente and (esistente.get("conto") or esistente.get("fine_prova")
                                               or esistente.get("nota"))))
@@ -369,8 +381,27 @@ class DialogoAbbonamento(QDialog):
         self.pulsante_altre.setText(("▾ " if si else "▸ ") + "Altre opzioni (conto, prova gratuita, nota)")
         self.adjustSize()
 
+    def _avviso_prima_di_salvare(self) -> str:
+        """Doppioni e rinnovi nel passato: il primo «Salva» avvisa, il secondo salva comunque."""
+        e = self.esistente or {}
+        avvisi = []
+        doppi = bil.abbonamenti_con_nome(self.campo_nome.text(), escluso=e.get("uuid"))
+        if doppi:
+            avvisi.append(f"Hai già un abbonamento «{doppi[0]}».")
+        rinnovo = self.campo_rinnovo.date().toPython()
+        cambiato = not e or e.get("prossimo_rinnovo") != rinnovo
+        if cambiato and rinnovo < date.today():
+            avvisi.append(f"Il prossimo rinnovo ({rinnovo:%d/%m/%Y}) è nel passato: scegli la prossima data in cui "
+                          "pagherai.")
+        return " ".join(avvisi) + " Premi di nuovo Salva per confermare." if avvisi else ""
+
     def conferma(self) -> None:
         e = self.esistente or {}
+        avviso = self._avviso_prima_di_salvare()
+        if avviso and avviso != self._avvisato:
+            self._avvisato = avviso
+            self.errore.setText(avviso)
+            return
         try:
             bil.salva_abbonamento({"uuid": e.get("uuid"), "nome": self.campo_nome.text(), "importo": self.campo_importo.value(),
                                    "frequenza": self.campo_frequenza.currentData(),
@@ -1078,9 +1109,13 @@ class PaginaBilancio(PaginaBase):
         self.pulsante_pagato = QPushButton("✓ Pagato")
         self.pulsante_pagato.setToolTip("Crea l'uscita sul conto e sposta il prossimo rinnovo.")
         self.pulsante_pagato.clicked.connect(self.registra_pagamento)
+        self.pulsante_annulla_pagamento = QPushButton("Annulla pagamento")
+        self.pulsante_annulla_pagamento.setToolTip("Toglie il pagamento appena registrato e rimette il rinnovo.")
+        self.pulsante_annulla_pagamento.clicked.connect(self.annulla_ultimo_pagamento)
+        self.pulsante_annulla_pagamento.setVisible(False)
         self.pulsante_disdici = QPushButton("Disdici")
         self.pulsante_disdici.clicked.connect(self.disattiva_abbonamento)
-        for b in (self.pulsante_pagato,):
+        for b in (self.pulsante_pagato, self.pulsante_annulla_pagamento):
             pulsanti.addWidget(b)
         modifica = QPushButton("Modifica…")
         modifica.clicked.connect(self.modifica_abbonamento)
@@ -1107,6 +1142,8 @@ class PaginaBilancio(PaginaBase):
         self.titolo_scelto.setText(f"<b>{a['nome']}</b>")
         self.pulsante_disdici.setText("Disdici" if a["attivo"] else "Riattiva")
         self.pulsante_pagato.setEnabled(bool(a["attivo"]))
+        ultimo = getattr(self, "_ultimo_pagamento", None)
+        self.pulsante_annulla_pagamento.setVisible(bool(ultimo and ultimo[2] == a["uuid"]))
 
     def _menu_abbonamento(self, pos) -> None:
         riga = self.tabella_abbonamenti.rowAt(pos.y())
@@ -1119,6 +1156,9 @@ class PaginaBilancio(PaginaBase):
         menu = QMenu(self)
         if a["attivo"]:
             menu.addAction("✓ Pagato", self.registra_pagamento)
+        ultimo = getattr(self, "_ultimo_pagamento", None)
+        if ultimo and ultimo[2] == a["uuid"]:
+            menu.addAction("Annulla l'ultimo pagamento", self.annulla_ultimo_pagamento)
         menu.addAction("Modifica…", self.modifica_abbonamento)
         menu.addAction("Disdici" if a["attivo"] else "Riattiva", self.disattiva_abbonamento)
         menu.addSeparator()
@@ -1167,13 +1207,13 @@ class PaginaBilancio(PaginaBase):
         attivi = df[df["attivo"]]
         tot = bil.totale_abbonamenti()
         self.n_ab_mese.setText(euro(tot["al_mese"]))
-        self.s_ab_mese.setText(f"{tot['quanti']} attivi")
+        self.s_ab_mese.setText("1 attivo" if tot["quanti"] == 1 else f"{tot['quanti']} attivi")
         self.n_ab_anno.setText(euro(tot["all_anno"], 0))
         self.s_ab_anno.setText("se restano tutti attivi")
         prossimi = attivi[attivi["prossimo_rinnovo"].notna()].sort_values("prossimo_rinnovo")
         if len(prossimi):
             p = prossimi.iloc[0]
-            self.n_ab_prossimo.setText(f"{p['prossimo_rinnovo']:%d/%m}")
+            self.n_ab_prossimo.setText(_giorno_breve(p["prossimo_rinnovo"]))
             self.s_ab_prossimo.setText(f"{p['nome']} · {euro(p['importo'])}")
         else:
             self.n_ab_prossimo.setText("—")
@@ -1184,10 +1224,10 @@ class PaginaBilancio(PaginaBase):
             if s["tipo"] == "prova":
                 parti.append(f"la prova di {s['nome']} finisce il {s['giorno']:%d/%m}: disdici se non ti serve")
             elif s["tipo"] == "passato":
-                parti.append(f"{s['nome']}: rinnovo del {s['giorno']:%d/%m} da registrare")
+                parti.append(f"{s['nome']}: rinnovo del {_giorno_breve(s['giorno'])} scaduto, da registrare")
             else:
                 parti.append(f"{s['nome']} si rinnova il {s['giorno']:%d/%m} ({euro(s['importo'])})")
-        self.in_arrivo.setText("Prossimi 7 giorni: " + "; ".join(parti) + "." if parti else "")
+        self.in_arrivo.setText("Da ricordare: " + "; ".join(parti) + "." if parti else "")
         self.in_arrivo.setVisible(bool(parti))
         t = self._tema
         self.ab_vuoto.setVisible(len(df) == 0)
@@ -1357,7 +1397,7 @@ class PaginaBilancio(PaginaBase):
             self.avviso.emit("Crea prima i tuoi conti: poi potrai importare gli estratti.")
             return
         percorso = percorso or self.dialoghi.apri_file(
-            self, "Importa estratto conto", "Estratti conto (*.pdf *.csv *.txt *.xlsx *.xls)")
+            self, "Importa estratto conto", "Estratti conto (*.pdf *.csv *.txt *.xlsx)")
         if not percorso:
             return
         try:
@@ -1370,7 +1410,16 @@ class PaginaBilancio(PaginaBase):
             return
         esito = dialogo.esito
         conto = dialogo.conto.currentData()
-        parti = [f"Importati {esito.importati} movimenti"]
+        if esito.importati == 0:
+            parti = ["Nessun movimento nuovo"]
+        else:
+            parti = ["Importato 1 movimento" if esito.importati == 1 else f"Importati {esito.importati} movimenti"]
+        if esito.gia_presenti:
+            parti.append("1 era già importato" if esito.gia_presenti == 1 else
+                         f"{esito.gia_presenti} erano già importati")
+        if esito.eliminate:
+            parti.append("1 l'avevi eliminato tu" if esito.eliminate == 1 else
+                         f"{esito.eliminate} li avevi eliminati tu")
         if esito.trasferimenti:
             parti.append(f"{esito.trasferimenti} trasferimenti tra i tuoi conti")
         if esito.da_controllare:
@@ -1378,10 +1427,13 @@ class PaginaBilancio(PaginaBase):
         abbinati = ricorrenti.abbina_abbonamenti()
         if abbinati:
             parti.append(f"{abbinati} pagamenti collegati agli abbonamenti")
-        nuovi = ricorrenti.trova(ignorati=self._ignorati())
         messaggio = ", ".join(parti) + "."
-        if nuovi:
-            messaggio += (f" Ho trovato {len(nuovi)} pagamenti che si ripetono: li vedi nella scheda Abbonamenti.")
+        if esito.importati:
+            nuovi = ricorrenti.trova(ignorati=self._ignorati())
+            if len(nuovi) == 1:
+                messaggio += " Ho trovato 1 pagamento che si ripete: lo vedi nella scheda Abbonamenti."
+            elif nuovi:
+                messaggio += f" Ho trovato {len(nuovi)} pagamenti che si ripetono: li vedi nella scheda Abbonamenti."
         self._cambiato(messaggio)
         if esito.differenza_saldo:
             if self.dialoghi.conferma(
@@ -1396,11 +1448,15 @@ class PaginaBilancio(PaginaBase):
                 self, "Saldo di oggi", f"Il file di {lettura.nome_banca} non riporta i saldi. Scrivi il saldo che vedi "
                 "oggi nell'app della banca, così il Bilancio parte dal numero giusto:")
             if testo:
-                try:
-                    bil.imposta_saldo(conto, analizza_numero(testo))
-                    self._cambiato("Saldo aggiornato.")
-                except (ValueError, bil.ErroreBilancio) as e:
-                    self.avviso.emit(f"Saldo non salvato: {e}")
+                n = leggi_numero(testo, "importo", minimo=-100_000_000, massimo=100_000_000)
+                if not n.valido:
+                    self.dialoghi.errore(self, "Saldo non salvato", n.errore or "Scrivi un numero, per esempio 1.234,56.")
+                else:
+                    try:
+                        bil.imposta_saldo(conto, n.valore)
+                        self._cambiato(f"Saldo aggiornato a {euro(n.valore)}.")
+                    except (ValueError, OverflowError, bil.ErroreBilancio) as e:
+                        self.avviso.emit(f"Saldo non salvato: {e}")
         self.proponi_preferiti(lettura)
 
     def proponi_preferiti(self, lettura) -> list[str]:
@@ -1513,11 +1569,18 @@ class PaginaBilancio(PaginaBase):
                                            f"{c['saldo']:.2f}".replace(".", ","))
         if testo is None:
             return
-        valore = analizza_numero(testo.replace("€", "").strip(), "," in testo)
-        if valore is None or valore != valore:
-            self.dialoghi.errore(self, "Saldo non valido", "Scrivi un numero, per esempio 1.234,56.")
+        n = leggi_numero(testo, "importo", minimo=-100_000_000, massimo=100_000_000)
+        if not n.valido:
+            self.dialoghi.errore(self, "Saldo non valido", n.errore or "Scrivi un numero, per esempio 1.234,56.")
             return
-        diff = bil.imposta_saldo(c["uuid"], float(valore))
+        valore = float(n.valore)
+        differenza = round(valore - float(c["saldo"]), 2)
+        if differenza and not self.dialoghi.conferma(
+                self, "Correggi il saldo",
+                f"Il saldo di {c['nome']} passa da {euro(c['saldo'])} a {euro(valore)} "
+                f"(correzione {euro(differenza, segno=True)}).", si="Conferma"):
+            return
+        diff = bil.imposta_saldo(c["uuid"], valore)
         self._cambiato("Il saldo era già giusto." if diff == 0 else
                        f"Saldo corretto: registrata una correzione di {euro(diff, segno=True)}.")
 
@@ -1552,12 +1615,52 @@ class PaginaBilancio(PaginaBase):
         a = self.abbonamento_selezionato()
         if not a:
             return
+        conto = a.get("conto") if isinstance(a.get("conto"), str) and a.get("conto") else None
+        if not conto:
+            attivi = bil.conti()
+            if len(attivi) > 1:
+                conto = self._scegli_conto(attivi, a["nome"])
+                if conto is None:
+                    return
+        prima = a.get("prossimo_rinnovo")
         try:
-            bil.registra_pagamento(a["uuid"])
+            try:
+                mov = bil.registra_pagamento(a["uuid"], conto=conto)
+            except bil.GiaPagato as e:
+                if not self.dialoghi.conferma(self, "Già pagato?", f"{e}\n\nRegistro comunque un altro pagamento?",
+                                              si="Registra un altro pagamento"):
+                    return
+                mov = bil.registra_pagamento(a["uuid"], conto=conto, forza=True)
         except bil.ErroreBilancio as e:
             self.dialoghi.errore(self, "Pagamento non registrato", str(e))
             return
-        self._cambiato(f"Pagamento di {a['nome']} registrato.")
+        dopo = bil.abbonamenti(tutti=True).set_index("uuid").loc[a["uuid"]]
+        movimento = bil.movimenti().set_index("uuid").loc[mov] if mov in set(bil.movimenti()["uuid"]) else None
+        quando = f" il {movimento['data']:%d/%m/%Y}" if movimento is not None else ""
+        rinnovo = f"; prossimo rinnovo {dopo['prossimo_rinnovo']:%d/%m/%Y}" if dopo["prossimo_rinnovo"] else ""
+        self._ultimo_pagamento = (mov, prima, a["uuid"], dopo["prossimo_rinnovo"])
+        self._cambiato(f"Pagamento di {a['nome']} registrato{quando}{rinnovo}.")
+        self._selezione_abbonamento()
+
+    def annulla_ultimo_pagamento(self) -> None:
+        ultimo = getattr(self, "_ultimo_pagamento", None)
+        if not ultimo:
+            self.avviso.emit("Nessun pagamento da annullare.")
+            return
+        mov, prima, codice, dopo = ultimo
+        bil.annulla_pagamento(mov, prima, codice, rinnovo_dopo=dopo)
+        self._ultimo_pagamento = None
+        self.pulsante_annulla_pagamento.setVisible(False)
+        self._cambiato("Pagamento annullato: il rinnovo è tornato come prima.")
+
+    def _scegli_conto(self, attivi, nome: str) -> str | None:
+        from PySide6.QtWidgets import QInputDialog
+        nomi = attivi["nome"].tolist()
+        scelto, ok = QInputDialog.getItem(self, "Su quale conto?", f"Da quale conto viene pagato {nome}?", nomi, 0,
+                                          False)
+        if not ok:
+            return None
+        return attivi["uuid"].iloc[nomi.index(scelto)]
 
     def disattiva_abbonamento(self) -> None:
         a = self.abbonamento_selezionato()

@@ -125,8 +125,13 @@ def test_statistiche_e_giorno_qualsiasi():
     assert st["casi"] == 4 and st["in_rialzo"] == 0.75 and st["base_in_rialzo"] == 0.5
     assert st["vantaggio"] == pytest.approx(0.25) and st["affidabilita"] == "scarsa"
     assert not st["oltre_il_caso"]  # con 4 casi 25 punti possono essere fortuna
-    molti = s.statistiche(np.r_[np.full(80, 0.01), np.full(20, -0.01)], np.r_[np.full(50, 0.01), np.full(50, -0.01)])
-    assert molti["affidabilita"] == "molto buona" and molti["oltre_il_caso"]
+    molti = s.statistiche(np.r_[np.full(80, 0.01), np.full(20, -0.01)], np.r_[np.full(50, 0.01), np.full(50, -0.01)],
+                          orizzonte=5)
+    assert molti["affidabilita"] == "molto buona" and molti["oltre_il_caso"] and molti["utile"]
+    # con un orizzonte di 20 giorni e casi a 5 giorni di distanza i casi si sovrappongono: valgono come 25
+    sovrapposti = s.statistiche(np.r_[np.full(80, 0.01), np.full(20, -0.01)],
+                                np.r_[np.full(50, 0.01), np.full(50, -0.01)], orizzonte=20)
+    assert sovrapposti["casi_indipendenti"] == 25 and not sovrapposti["oltre_il_caso"]
     assert [s.affidabilita(n) for n in (0, 9, 10, 19, 20, 39, 40, 79, 80, 500)] == [
         "scarsa", "scarsa", "bassa", "bassa", "media", "media", "buona", "buona", "molto buona", "molto buona"]
     assert s.affidabilita(80, incrociati=True) == "buona" and s.affidabilita(5, incrociati=True) == "scarsa"

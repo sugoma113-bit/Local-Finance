@@ -198,7 +198,9 @@ class DialogoImportaEstratto(QDialog):
         doppioni = sum(p.stato == "doppione" for p in ps)
         forse = sum(p.stato == "forse" for p in ps)
         trasf = sum(p.includi and p.stato == "trasferimento" for p in ps)
-        controllare = sum(p.includi and p.stato == "nuova" and p.categoria is None for p in ps)
+        controllare = sum(p.includi and p.stato in ("nuova", "eliminata") and p.categoria is None and not p.collega_a
+                          and not p.crea_in for p in ps)
+        eliminate = sum(p.stato == "eliminata" and not p.includi for p in ps)
         parti = [f"<b>{inclusi}</b> da importare"]
         if trasf:
             parti.append(f"{trasf} trasferimenti tra i tuoi conti")
@@ -208,6 +210,8 @@ class DialogoImportaEstratto(QDialog):
             parti.append(f"{doppioni} già importate")
         if forse:
             parti.append(f"{forse} forse già presenti")
+        if eliminate:
+            parti.append(f"{eliminate} eliminate da te (spuntale per rimetterle)")
         self.riassunto.setText(" · ".join(parti))
         ok = self.pulsanti.button(QDialogButtonBox.StandardButton.Ok)
         ok.setText(f"Importa {inclusi} movimenti" if inclusi != 1 else "Importa 1 movimento")

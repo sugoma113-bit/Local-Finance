@@ -409,7 +409,7 @@ class PaginaAnalisi(PaginaBase):
         r.addStretch(1)
         l.addLayout(r)
         self.tabella_segnali = _tabella(["Segnale", "Ultima volta", "Casi", "In rialzo dopo",
-                                         "Di solito", "Differenza (punti)", "Affidabilità"])
+                                         "Di solito", "Differenza (punti)", "Casi storici"])
         intestazione = self.tabella_segnali.horizontalHeader()
         intestazione.setStretchLastSection(False)
         intestazione.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)  # il nome si accorcia se manca spazio
@@ -421,10 +421,11 @@ class PaginaAnalisi(PaginaBase):
         self.nota_segnali = _etichetta("«Di solito»: quante volte il prezzo saliva in un giorno qualsiasi. "
                                        "* casi contati anche sugli altri strumenti dello stesso tipo, perché quelli "
                                        "dello strumento erano pochi. «caso?»: differenza troppo piccola per "
-                                       "escludere la fortuna. Affidabilità, secondo i casi: scarsa (meno di 10), "
-                                       "bassa (10-19), media (20-39), buona (40-79), molto buona (80 o più); "
-                                       "con i casi degli altri strumenti scende di un livello. Passa il mouse sull'affidabilità per "
-                                       "la spiegazione.", "testoSecondario")
+                                       "escludere la fortuna (la soglia è severa: con tanti segnali "
+                                       "qualcuno sembra funzionare per puro caso). Casi storici: pochissimi (meno di "
+                                       "10), pochi (10-19), abbastanza (20-39), molti (40-79), moltissimi (80 o più); "
+                                       "dicono quanto fidarti della percentuale, non se il segnale funziona. Passa il "
+                                       "mouse sui casi per la spiegazione.", "testoSecondario")
         self.nota_segnali.setWordWrap(True)
         self.nota_segnali.setVisible(False)
         l.addWidget(self.nota_segnali)
@@ -992,10 +993,10 @@ class PaginaAnalisi(PaginaBase):
             if spiega and st:
                 chiave = f"affidabilita:{k}"
                 self._spiegazioni_schede[chiave] = self.spiegazione_affidabilita(v)
-                aff = st["affidabilita"]
+                aff = motore_segnali.QUANTI_CASI.get(st["affidabilita"], st["affidabilita"])
                 testo = testo.replace(
-                    f"Affidabilità: {aff}.",
-                    f"Affidabilità: <a href='{chiave}' style='color:{self._tema.testo}; "
+                    f"Casi storici: {aff}.",
+                    f"Casi storici: <a href='{chiave}' style='color:{self._tema.testo}; "
                     f"text-decoration:underline'>{aff}</a>.")
             blocchi.append(
                 f"<p style='margin-bottom:10px'><span style='color:{colore}; font-size:15px'>{freccia}</span> "
@@ -1020,7 +1021,7 @@ class PaginaAnalisi(PaginaBase):
                         + ("" if st["oltre_il_caso"] else " (caso?)"))
                 valori = [f"{freccia} {v['nome']}", ultima, casi, _pct(st["in_rialzo"], False),
                           _pct(st["base_in_rialzo"], False), diff,
-                          st["affidabilita"]]
+                          motore_segnali.QUANTI_CASI.get(st["affidabilita"], st["affidabilita"])]
             for j, testo in enumerate(valori):
                 it = QTableWidgetItem(testo)
                 if j == 0:

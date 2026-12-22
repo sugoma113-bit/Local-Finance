@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QMessageBox,
     QPushButton,
     QTableWidgetItem,
     QVBoxLayout,
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (
 from finanza import db, fiscale
 from finanza import grafici as calcoli
 from finanza import operazioni as ops
-from finanza.formati import analizza_numero
+from finanza.numeri import leggi_numero
 
 from .grafici_widget import GraficoSemplice
 from .pagina_dati import _tabella, adatta_altezza
@@ -66,13 +67,34 @@ SPIEGAZIONI_VISTE = {
 RIPARTIZIONI = {"categoria": "Tipo di strumento", "valuta": "Valuta", "titolo": "Titolo"}
 
 
-def _numero(testo: str) -> float | None:
-    t = (testo or "").strip().replace("€", "").replace(" ", "")
-    if not t:
-        return None
-    # con la virgola il punto separa le migliaia (1.234,5); senza virgola il punto è il decimale (2.5)
-    x = analizza_numero(t, "," in t)
-    return None if x is None or x != x else float(x)
+def _numero(testo: str, tipo: str = "numero") -> float | None:
+    """Valore del campo secondo le regole comuni (finanza.numeri); None se vuoto o non valido."""
+    n = leggi_numero(testo, tipo)
+    return float(n.valore) if n.valido else None
+
+
+def _testo_esatto(x: float) -> str:
+    """Il numero scritto senza ambiguità (virgola decimale, niente punti): 1250 → «1250», 1.25 → «1,25»."""
+    return f"{x:.10f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def _scegli_lettura(parent, campo: str, testo: str, migliaia: float, decimale: float) -> float | None:
+    """«1.250» in un prezzo o in una quantità: chiede quale dei due numeri intendevi."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle("Quale numero intendi?")
+    box.setText(f"Nel campo «{campo}» hai scritto «{testo.strip()}».")
+    box.setInformativeText(f"Intendi {quantita(migliaia)} oppure {quantita(decimale)}?")
+    b_migliaia = box.addButton(quantita(migliaia), QMessageBox.ButtonRole.AcceptRole)
+    b_decimale = box.addButton(quantita(decimale), QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("Annulla", QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    premuto = box.clickedButton()
+    if premuto is b_migliaia:
+        return migliaia
+    if premuto is b_decimale:
+        return decimale
+    return None
 
 
 def _cella(testo: str, colore: str | None = None, a_destra: bool = False, suggerimento: str = "") -> QTableWidgetItem:
@@ -95,6 +117,7 @@ class DialogoOperazione(QDialog):
         super().__init__(parent)
         self.percorso = percorso
         self.esistente = esistente
+        self._scegli_lettura = _scegli_lettura   # sostituibile nei test
         self.codice: str | None = None
         self.setWindowTitle("Modifica operazione" if esistente else "Nuova operazione")
         self.setMinimumWidth(520)
@@ -199,10 +222,22 @@ class DialogoOperazione(QDialog):
         return db.normalizza_ticker(testo.split("·")[0])
 
     def _titolo_scelto(self, *_):
-        r = self._strumenti.get(self.ticker())
+        t = self.ticker()
+        r = self._strumenti.get(t)
         if r:
-            self.campo_valuta.setCurrentText(r.get("valuta") or "EUR")
-            self.campo_nome.setText(r.get("nome") or "")
+            nome = r.get("nome")
+            self.campo_nome.setText(nome if isinstance(nome, str) else "")
+            # la valuta in cui hai già comprato questo titolo (Trade Republic: euro anche per AAPL), altrimenti
+            # quella salvata per lo strumento
+            valuta = r.get("valuta") if isinstance(r.get("valuta"), str) else "EUR"
+            try:
+                fatte = ops.elenco(self.percorso)
+                fatte = fatte[(fatte["ticker"] == t) & (fatte["tipo"] != "dividendo")]
+                if len(fatte):
+                    valuta = fatte["valuta"].iloc[-1]
+            except Exception:  # noqa: BLE001 - solo un suggerimento
+                pass
+            self.campo_valuta.setCurrentText(valuta or "EUR")
 
     def _tipo_cambiato(self, *_):
         tipo = self.campo_tipo.currentData()
@@ -218,8 +253,10 @@ class DialogoOperazione(QDialog):
         return {"uuid": (self.esistente or {}).get("uuid"), "tipo": self.campo_tipo.currentData(),
                 "data": self.campo_data.date().toPython(), "ticker": self.ticker(),
                 "nome": self.campo_nome.text().strip(),
-                "quantita": _numero(self.campo_quantita.text()), "prezzo": _numero(self.campo_prezzo.text()),
-                "importo": _numero(self.campo_importo.text()), "costi": _numero(self.campo_costi.text()) or 0.0,
+                "quantita": _numero(self.campo_quantita.text(), "quantita"),
+                "prezzo": _numero(self.campo_prezzo.text(), "prezzo"),
+                "importo": _numero(self.campo_importo.text(), "importo"),
+                "costi": _numero(self.campo_costi.text(), "importo") or 0.0,
                 "valuta": self.campo_valuta.currentText(), "conto": self.campo_conto.currentText().strip(),
                 "nota": self.campo_nota.text().strip(), "demo": bool((self.esistente or {}).get("demo"))}
 
@@ -240,8 +277,36 @@ class DialogoOperazione(QDialog):
                                    if d["costi"] else ")"))
         else:
             self.totale.setText("")
+        t = d["ticker"]
+        if t and self._strumenti.get(t) and d["tipo"] != "dividendo":
+            valuta_q = ops.valuta_quotazione(t, self._strumenti.get(t), v)
+            if valuta_q != db.normalizza_valuta(v) and self.totale.text():
+                self.totale.setText(self.totale.text() + f"\n{t} è quotato in {valuta_q}: il valore lo converto con il "
+                                    f"cambio BCE, quello che hai pagato resta in {v}.")
+
+    def _controlla_numeri(self) -> bool:
+        """Numeri non validi → messaggio; numeri ambigui («1.250») → chiede quale intendevi."""
+        dividendo = self.campo_tipo.currentData() == "dividendo"
+        campi = [("Importo", self.campo_importo, "importo")] if dividendo else \
+            [("Quantità", self.campo_quantita, "quantita"), ("Prezzo", self.campo_prezzo, "prezzo")]
+        campi.append((self.etichetta_costi.text(), self.campo_costi, "importo"))
+        for nome, campo, tipo in campi:
+            n = leggi_numero(campo.text(), tipo)
+            if n.errore:
+                self.errore.setText(f"{nome}: {n.errore}")
+                campo.setFocus()
+                return False
+            if n.ambiguo and n.alternativa is not None:
+                scelto = self._scegli_lettura(self, nome, campo.text(), n.valore, n.alternativa)
+                if scelto is None:
+                    campo.setFocus()
+                    return False
+                campo.setText(_testo_esatto(scelto))
+        return True
 
     def conferma(self) -> None:
+        if not self._controlla_numeri():
+            return
         try:
             self.codice = ops.salva(self.dati(), self.percorso)
         except ops.ErroreOperazione as e:
@@ -262,9 +327,15 @@ class DialogoImportaOperazioni(QDialog):
         self.setMinimumWidth(760)
         lay = QVBoxLayout(self)
         n = len(lettura.righe)
-        lay.addWidget(_etichetta(f"«{file.name}»: {n} operazioni pronte"
-                                 + (f", {len(lettura.errori)} righe scartate." if lettura.errori else "."),
+        scartate = len(lettura.errori)
+        lay.addWidget(_etichetta(f"«{file.name}»: " + ("1 operazione pronta" if n == 1 else f"{n} operazioni pronte")
+                                 + ((", 1 riga scartata." if scartate == 1 else f", {scartate} righe scartate.")
+                                    if scartate else "."),
                                  "sottotitolo"))
+        if getattr(lettura, "avvisi", None):
+            self.avvisi = _etichetta("\n".join("• " + a for a in lettura.avvisi), "testoSecondario")
+            self.avvisi.setWordWrap(True)
+            lay.addWidget(self.avvisi)
         self.anteprima = _tabella(["Data", "Tipo", "Titolo", "Quantità", "Prezzo", "Importo", "Costi", "Valuta",
                                    "Conto"])
         self.anteprima.setRowCount(min(n, 200))
@@ -324,14 +395,38 @@ class DialogoTitolo(QDialog):
         self.campo_stop.setDecimals(1)
         self.campo_stop.setSuffix(" %")
         self.campo_stop.setValue(float(riga.get("stop_pct") or db.STOP_PREDEFINITO))
+        self.campo_modo = QComboBox()
+        for codice, testo in (("fisso", "Fisso, sotto il mio prezzo medio"),
+                              ("massimo", "Sale col massimo raggiunto"),
+                              ("manuale", "Il prezzo del mio ordine sul broker")):
+            self.campo_modo.addItem(testo, codice)
+        modo = riga.get("modo_stop") or db.MODO_STOP_PREDEFINITO
+        self.campo_modo.setCurrentIndex(max(0, self.campo_modo.findData(modo)))
+        self.campo_prezzo_stop = QLineEdit()
+        self.campo_prezzo_stop.setPlaceholderText("es. 85,50")
+        prezzo_stop = riga.get("prezzo_stop")
+        if prezzo_stop is not None and prezzo_stop == prezzo_stop:
+            self.campo_prezzo_stop.setText(_testo_esatto(float(prezzo_stop)))
+        # il prezzo dell'ordine si scrive nella valuta in cui compri (Trade Republic: euro anche per AAPL)
+        valuta_op = str(riga.get("valuta_operazioni") or riga.get("valuta") or "EUR").split("/")[0]
+        valuta_salvata = riga.get("valuta_stop") if isinstance(riga.get("valuta_stop"), str) else None
+        self.valuta_stop = valuta_salvata or valuta_op
+        self.etichetta_prezzo_stop = QLabel(f"Prezzo dell'ordine ({self.valuta_stop})")
+        self._riga = riga
+        self._avvisato_stop = False
+        self.etichetta_percentuale = QLabel("Distanza dello stop")
         form.addRow("Nome", self.campo_nome)
         form.addRow("", self.casella_piano)
-        form.addRow("Stop sotto il massimo", self.campo_stop)
+        form.addRow("Stop", self.campo_modo)
+        form.addRow(self.etichetta_percentuale, self.campo_stop)
+        form.addRow(self.etichetta_prezzo_stop, self.campo_prezzo_stop)
         lay.addLayout(form)
-        lay.addWidget(_etichetta(
-            "Lo stop si calcola dal prezzo più alto tra il tuo prezzo medio e il massimo raggiunto dopo il primo "
-            "acquisto: se il titolo sale, lo stop sale con lui. In un piano di accumulo non c'è uno stop: la "
-            "stessa soglia serve solo come avviso. L'app non esegue ordini.", "testoSecondario"))
+        self.spiegazione = _etichetta("", "testoSecondario")
+        lay.addWidget(self.spiegazione)
+        self.errore = _etichetta("", "notaErrore")
+        lay.addWidget(self.errore)
+        self.campo_modo.currentIndexChanged.connect(self._modo_cambiato)
+        self._modo_cambiato()
         pulsanti = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         pulsanti.button(QDialogButtonBox.StandardButton.Ok).setText("Salva")
         pulsanti.button(QDialogButtonBox.StandardButton.Cancel).setText("Annulla")
@@ -339,9 +434,66 @@ class DialogoTitolo(QDialog):
         pulsanti.rejected.connect(self.reject)
         lay.addWidget(pulsanti)
 
+    def _prezzo_attuale_in(self, valuta: str) -> float | None:
+        """Il prezzo di oggi del titolo nella valuta dello stop (per accorgersi di uno stop sopra il prezzo)."""
+        r = self._riga
+        try:
+            if valuta == r.get("valuta") and r.get("prezzo"):
+                return float(r["prezzo"])
+            if valuta == "EUR" and r.get("valore_eur") and r.get("quantita"):
+                return float(r["valore_eur"]) / float(r["quantita"])
+        except (TypeError, ValueError):
+            return None
+        return None
+
+    def _modo_cambiato(self, *_) -> None:
+        modo = self.campo_modo.currentData()
+        manuale = modo == "manuale"
+        for w in (self.etichetta_prezzo_stop, self.campo_prezzo_stop):
+            w.setVisible(manuale)
+        for w in (self.etichetta_percentuale, self.campo_stop):
+            w.setVisible(not manuale)
+        self.spiegazione.setText({
+            "fisso": "Lo stop resta fermo sotto il tuo prezzo medio (es. −15%), come un normale ordine di stop "
+                     "sul broker.",
+            "massimo": "Lo stop sale quando il titolo sale: si calcola dal prezzo più alto tra il tuo prezzo medio e "
+                       "il massimo raggiunto dopo il primo acquisto (stop «a inseguimento»).",
+            "manuale": "Scrivi il prezzo esatto dell'ordine di stop che hai sul broker: l'app ti avvisa quando il "
+                       "prezzo ci si avvicina.",
+        }[modo] + " In un piano di accumulo la soglia serve solo come avviso. L'app non esegue ordini.")
+
     def conferma(self) -> None:
-        ops.imposta_titolo(self.ticker, stop_pct=self.campo_stop.value(), piano=self.casella_piano.isChecked(),
-                           nome=self.campo_nome.text(), percorso=self.percorso)
+        modo = self.campo_modo.currentData()
+        prezzo_stop = None
+        if modo == "manuale":
+            testo = self.campo_prezzo_stop.text()
+            n = leggi_numero(testo, "prezzo")
+            if not n.valido or n.valore <= 0:
+                self.errore.setText(n.errore or "Scrivi il prezzo dell'ordine di stop, per esempio 85,50.")
+                return
+            prezzo_stop = float(n.valore)
+            if n.ambiguo and n.alternativa is not None:
+                scelto = _scegli_lettura(self, "Prezzo dell'ordine", testo, n.valore, n.alternativa) \
+                    if not hasattr(self, "_scegli_lettura") else self._scegli_lettura(
+                        self, "Prezzo dell'ordine", testo, n.valore, n.alternativa)
+                if scelto is None:
+                    return
+                prezzo_stop = float(scelto)
+                self.campo_prezzo_stop.setText(_testo_esatto(prezzo_stop))
+            attuale = self._prezzo_attuale_in(self.valuta_stop)
+            if attuale and prezzo_stop >= attuale and not self._avvisato_stop:
+                self._avvisato_stop = True
+                self.errore.setText(f"Lo stop ({_testo_esatto(prezzo_stop)} {self.valuta_stop}) è sopra il prezzo di "
+                                    f"oggi ({_testo_esatto(round(attuale, 2))} {self.valuta_stop}): scatterebbe subito. "
+                                    "Premi di nuovo Salva per confermare.")
+                return
+        try:
+            ops.imposta_titolo(self.ticker, stop_pct=self.campo_stop.value(), piano=self.casella_piano.isChecked(),
+                               nome=self.campo_nome.text(), percorso=self.percorso, modo_stop=modo,
+                               prezzo_stop=prezzo_stop, valuta_stop=self.valuta_stop)
+        except ops.ErroreOperazione as e:
+            self.errore.setText(str(e))
+            return
         self.accept()
 
 
@@ -427,7 +579,9 @@ class PaginaPortafoglio(PaginaBase):
         f1, self.valore_totale, self.sotto_totale = riquadro_numero("Valore attuale")
         f2, self.valore_guadagno, self.sotto_guadagno = riquadro_numero("Guadagno totale")
         f3, self.valore_oggi, self.sotto_oggi = riquadro_numero("Oggi")
-        f4, self.valore_periodo, self.sotto_periodo = riquadro_numero("Rendimento nel periodo")
+        f4, self.valore_periodo, self.sotto_periodo = riquadro_numero("Rendimento dei titoli nel periodo")
+        f4.setToolTip("Quanto sono andati i titoli che hai scelto nel periodo, senza contare quando e quanto hai "
+                      "versato (rendimento «ponderato per il tempo»): serve a confrontarli con un indice.")
         f2.setToolTip("Valore attuale + vendite e dividendi incassati − soldi versati negli acquisti.")
         self.netto_guadagno = _etichetta("", "testoSecondario")
         self.netto_guadagno.setTextFormat(Qt.TextFormat.RichText)
@@ -613,13 +767,28 @@ class PaginaPortafoglio(PaginaBase):
     def aggiorna_numeri(self) -> None:
         v = self.valutazione
         t = v.totali
-        self.valore_totale.setText(euro(t["valore"]))
+        parziale = t.get("parziale")
+        self.valore_totale.setText(euro(t["valore"]) + (" *" if parziale else ""))
         quando = f" · prezzi al {t['ultimo_giorno']:%d/%m/%Y}" if t["ultimo_giorno"] else ""
-        self.sotto_totale.setText(f"{t['posizioni']} titoli{quando}")
+        if t.get("esclusi"):
+            nota = f"* parziale: esclusi {', '.join(t['esclusi'])} (manca il cambio)"
+        elif t.get("dividendi_esclusi"):
+            nota = f"* parziale: dividendi di {', '.join(t['dividendi_esclusi'])} esclusi (manca il cambio)"
+        else:
+            nota = f"{t['posizioni']} titoli{quando}"
+        self.sotto_totale.setText(nota)
         self.valore_guadagno.setText(euro(t["guadagno_totale"], segno=True))
         colora(self.valore_guadagno, t["guadagno_totale"], self._tema)
-        self.sotto_guadagno.setText(f"{pct(t['guadagno_totale_pct'])} su {euro(t['versato'], 0)} versati · "
-                                    f"dividendi {euro(t['dividendi'], 0)}")
+        if parziale:
+            self.valore_guadagno.setText(self.valore_guadagno.text() + " *")
+        personale = ops.rendimento_personale(v)
+        tuo = (f"il tuo rendimento: {pct(personale)} l'anno" if personale is not None
+               else f"{pct(t['guadagno_totale_pct'])} su {euro(t['versato'], 0)} acquistati")
+        self.sotto_guadagno.setText(f"{tuo} · dividendi {euro(t['dividendi'], 0)}")
+        self.sotto_guadagno.setToolTip(
+            "Il tuo rendimento annuo tiene conto di quando e quanto hai versato (tasso interno di rendimento): "
+            "è il numero da guardare per un piano di accumulo. Compare dopo almeno un anno di operazioni. "
+            f"In totale hai acquistato titoli per {euro(t['versato'], 0)}.")
         self.aggiorna_netto()
         self.valore_oggi.setText(euro(t["oggi"], segno=True) if t["oggi"] is not None else "—")
         colora(self.valore_oggi, t["oggi"], self._tema)
@@ -631,7 +800,11 @@ class PaginaPortafoglio(PaginaBase):
                         + ". Aggiungili nella pagina Dati per avere valori aggiornati.")
         if v.senza_cambio:
             note.append("Manca il cambio BCE per " + ", ".join(v.senza_cambio)
-                        + ": contati 1:1 in euro finché non premi «Aggiorna dati».")
+                        + ": quei titoli restano fuori dai totali finché non premi «Aggiorna dati» (mai contati 1:1).")
+        vecchi = t.get("cambi_vecchi") or {}
+        if vecchi:
+            note.append("Cambi non aggiornati: " + ", ".join(f"{k} del {d:%d/%m/%Y}" for k, d in sorted(vecchi.items()))
+                        + " (uso l'ultimo disponibile).")
         self.note.setText(" ".join(note))
         self.note.setVisible(bool(note))
 
@@ -643,6 +816,8 @@ class PaginaPortafoglio(PaginaBase):
         commissioni = tasse = 0.0
         for r in pos.itertuples():
             stato = bool(self.preferenze.valore(f"fiscale/stato/{r.ticker}", ""))
+            if not (r.valore_eur == r.valore_eur and r.costo_eur == r.costo_eur):   # senza cambio: fuori dal calcolo
+                continue
             x = fiscale.netto_se_vendessi(float(r.valore_eur), float(r.costo_eur), regole, titoli_stato=stato)
             commissioni += x["commissione"]
             tasse += x["tassa"]
@@ -704,7 +879,12 @@ class PaginaPortafoglio(PaginaBase):
             g = float(s["guadagno"].iloc[-1]) - base
             self.valore_periodo.setText(pct(r))
             colora(self.valore_periodo, r, self._tema)
-            self.sotto_periodo.setText(f"{euro(g, 0, segno=True)} dal {s.index[0]:%d/%m/%Y} al {s.index[-1]:%d/%m/%Y}")
+            anni = (s.index[-1] - s.index[0]).days / 365.25
+            annuo = f" ({pct((1 + r) ** (1 / anni) - 1)} l'anno)" if r is not None and anni >= 1 and r > -1 else ""
+            # niente euro qui: l'andamento dei titoli e i tuoi guadagni in euro sono due cose diverse (con un piano
+            # di accumulo i titoli possono salire mentre i tuoi soldi perdono, se hai comprato di più in alto)
+            self.sotto_periodo.setText(f"come sono andati i titoli{annuo}, dal {s.index[0]:%d/%m/%Y} al "
+                                       f"{s.index[-1]:%d/%m/%Y} · i tuoi soldi nel periodo: {euro(g, 0, segno=True)}")
         else:
             self.valore_periodo.setText("—")
             self.sotto_periodo.setText("periodo troppo breve")
@@ -920,9 +1100,14 @@ class PaginaPortafoglio(PaginaBase):
             return
         d = DialogoImportaOperazioni(self, Path(file), lettura)
         if self._esegui(d) and d.esito:
-            gia = d.esito["gia_presenti"]
-            self._cambiato(f"Importate {d.esito['aggiunte']} operazioni"
-                           + (f" ({gia} già presenti, saltate)." if gia else "."))
+            gia, tolte = d.esito["gia_presenti"], d.esito.get("eliminate", 0)
+            n = d.esito["aggiunte"]
+            parti = ["Importata 1 operazione" if n == 1 else f"Importate {n} operazioni"]
+            if gia:
+                parti.append(f"{gia} già presenti, saltate")
+            if tolte:
+                parti.append(f"{tolte} le avevi eliminate tu, non le rimetto")
+            self._cambiato(parti[0] + (f" ({'; '.join(parti[1:])})." if len(parti) > 1 else "."))
 
     def salva_modello(self) -> None:
         file = self.dialoghi.salva_con_nome(self, "Salva il modello", "modello-operazioni.csv", "File CSV (*.csv)")

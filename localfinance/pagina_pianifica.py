@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -26,6 +28,7 @@ from .pagina_dati import _tabella, adatta_altezza
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
 from .widget_comuni import (
+    CasellaImporto,
     Pila,
     colora,
     euro,
@@ -41,7 +44,7 @@ CASUALITA = ((0.5, "metà del passato"), (1.0, "come nel passato"), (1.5, "una v
 
 
 def _soldi(massimo: float = 10_000_000, passo: float = 100, valore: float = 0) -> QDoubleSpinBox:
-    c = QDoubleSpinBox()
+    c = CasellaImporto()
     c.setRange(0, massimo)
     c.setDecimals(2)
     c.setSingleStep(passo)
@@ -161,18 +164,22 @@ class PaginaPianifica(PaginaBase):
         self.casualita.setCurrentIndex(1)
         self.casualita.setToolTip("Quanto ampie sono le oscillazioni rispetto alla storia scelta.")
         self.modo_rendimento = QComboBox()
-        self.modo_rendimento.addItem("Rendimento come nel passato", None)
-        self.modo_rendimento.addItem("Rendimento scelto da me", "scelto")
+        self.modo_rendimento.addItem("Rendimento ipotetico (consigliato: prudente)", "scelto")
+        self.modo_rendimento.addItem("Rendimento come nel passato (almeno 3 anni di prezzi)", None)
         self.rendimento_scelto = _percento(-20, 30, 5.0)
-        self.rendimento_scelto.setEnabled(False)
+        self.rendimento_scelto.setToolTip("Ipotesi prudenti di lungo periodo: azioni ed ETF azionari 5%, "
+                                          "obbligazioni 2,5%, oro e materie prime 3,5%. Puoi cambiarla.")
+        self._rendimento_toccato = False
+        self.rendimento_scelto.valueChanged.connect(lambda *_: setattr(self, "_rendimento_toccato", True))
         self.modo_rendimento.currentIndexChanged.connect(
             lambda *_: self.rendimento_scelto.setEnabled(self.modo_rendimento.currentData() == "scelto"))
+        self.fonte_futuro.currentIndexChanged.connect(self._proponi_rendimento)
         self.obiettivo = _soldi(100_000_000, 1000)
         self.obiettivo.setSpecialValueText("nessuno")
         r.addLayout(_griglia([("Su cosa", self.fonte_futuro), ("Capitale di partenza", self.capitale),
                               ("Versamento al mese", self.versamento), ("Per quanto tempo", self.anni),
                               ("Oscillazioni", self.casualita), ("Rendimento", self.modo_rendimento),
-                              ("Rendimento annuo (se scelto)", self.rendimento_scelto),
+                              ("Rendimento annuo", self.rendimento_scelto),
                               ("Obiettivo (facoltativo)", self.obiettivo)], colonne=4))
         b = QHBoxLayout()
         self.pulsante_simula = QPushButton("Calcola gli scenari")
@@ -181,6 +188,8 @@ class PaginaPianifica(PaginaBase):
         b.addWidget(self.pulsante_simula)
         b.addStretch(1)
         r.addLayout(b)
+        self.info_futuro = _etichetta("", "testoSecondario")
+        r.addWidget(self.info_futuro)
         self.errore_futuro = _etichetta("", "notaErrore")
         r.addWidget(self.errore_futuro)
         lay.addWidget(riquadro)
@@ -234,14 +243,29 @@ class PaginaPianifica(PaginaBase):
             self.fonte_futuro.setCurrentIndex(0)
         vuoto = len(elenco) == 0
         self.pulsante_simula.setEnabled(not vuoto)
-        self.errore_futuro.setText("Servono almeno 60 giorni di prezzi: aggiungi uno strumento nella pagina Dati "
-                                   "o prova i dati dimostrativi dal Portafoglio." if vuoto else "")
+        self.errore_futuro.setText("")
+        self.info_futuro.setText("Qui vedrai come potrebbe andare un investimento negli anni. Per iniziare serve uno "
+                                 "strumento con almeno 60 giorni di prezzi: aggiungilo nella pagina Dati o prova i "
+                                 "dati dimostrativi dal Portafoglio." if vuoto else "")
+        self._proponi_rendimento()
         self.pulsante_stop.setEnabled(bool(strumenti))
         self.pulsante_rate.setEnabled(not vuoto)
         if self.capitale.value() == 0:
             s = pf.suggerimenti_acquisto(None)
             self.capitale.setValue(s["capitale"])
             self.capitale_azioni.setValue(s["capitale"] or 10_000)
+            self._capitale_titoli, self._liquidita = s["capitale"], s["liquidita"]
+            self.con_liquidita.setVisible(s["liquidita"] > 0)
+            self.con_liquidita.setText(f"Conta anche la liquidità sul conto del broker ({euro(s['liquidita'], 0)})")
+
+    def _proponi_rendimento(self, *_) -> None:
+        """Propone l'ipotesi prudente adatta allo strumento scelto, se non l'hai cambiata tu."""
+        if self._rendimento_toccato:
+            return
+        valore, _ = pf.rendimento_prudente(self.fonte_futuro.currentData())
+        self.rendimento_scelto.blockSignals(True)
+        self.rendimento_scelto.setValue(valore)
+        self.rendimento_scelto.blockSignals(False)
 
     def simula(self) -> None:
         chiave = self.fonte_futuro.currentData()
@@ -259,8 +283,20 @@ class PaginaPianifica(PaginaBase):
         self.ultimo_scenario = r
         st = r["statistiche"]
         self.n_mediana.setText(euro(st["mediana"], 0))
-        self.s_mediana.setText(f"tra {st['anni']:.0f} anni · circa {euro(st['mediana'] / r['fattore_inflazione'], 0)} "
-                               "di oggi")
+        if self.modo_rendimento.currentData() == "scelto":
+            proposto, _ = pf.rendimento_prudente(self.fonte_futuro.currentData())
+            if abs(self.rendimento_scelto.value() - proposto) < 0.05:
+                ipotesi = f"con un rendimento del {pct(r['rendimento_usato'], segno=False)} l'anno (ipotesi prudente)"
+            else:
+                prudente = f"{proposto:.1f}".replace(".", ",")
+                ipotesi = (f"con un rendimento del {pct(r['rendimento_usato'], segno=False)} l'anno (scelto da te; "
+                           f"l'ipotesi prudente è {prudente}%)")
+        else:
+            ipotesi = f"con il rendimento del passato ({pct(r['rendimento_usato'], segno=False)} l'anno" + \
+                (", limitato)" if r.get("limitato") else ")")
+        self.s_mediana.setText(f"tra {st['anni']:.0f} anni {ipotesi} · netto di tasse e bollo circa "
+                               f"{euro(r['mediana_netta'], 0)} · circa {euro(st['mediana'] / r['fattore_inflazione'], 0)}"
+                               " di oggi")
         self.n_fascia.setText(f"{euro(st['p10'], 0)} – {euro(st['p90'], 0)}")
         self.s_fascia.setText("il 10% va peggio, il 10% meglio")
         self.n_versato.setText(euro(st["versato"], 0))
@@ -372,46 +408,69 @@ class PaginaPianifica(PaginaBase):
             c.setEnabled(k != nascosto)
         self.calcola_piano()
 
+    def _svuota_piano(self, risposta: str, spiegazione: str) -> None:
+        """Nessuna risposta possibile: anche gli altri riquadri e il grafico si svuotano (niente numeri vecchi)."""
+        self.n_piano.setText(risposta)
+        self.s_piano.setText(spiegazione)
+        for n, sotto in ((self.n_piano_versato, self.s_piano_versato), (self.n_piano_guadagno, self.s_piano_guadagno)):
+            n.setText("—")
+            n.setStyleSheet("")
+            sotto.setText("")
+        self.grafico_piano.pulisci()
+
     def calcola_piano(self) -> None:
         d = self.domanda.currentData()
         cap, ver, obi = self.p_capitale.value(), self.p_versamento.value(), self.p_obiettivo.value()
         anni, rend = float(self.p_anni.value()), self.p_rendimento.value()
         r_str = f"{rend:.1f}%".replace(".", ",")
+        mesi = int(round(anni * 12))
         if d == "finale":
             valore = pf.valore_finale(cap, ver, anni, rend)
             self.n_piano.setText(euro(valore, 0))
             self.s_piano.setText(f"dopo {anni:.0f} anni al {r_str} annuo")
         elif d == "versamento":
             if obi <= 0:
-                self.n_piano.setText("—")
-                self.s_piano.setText("indica l'obiettivo")
+                self._svuota_piano("—", "indica l'obiettivo")
                 return
             ver = pf.versamento_per_obiettivo(cap, obi, anni, rend)
-            self.n_piano.setText(euro(ver, 0) + " al mese")
-            self.s_piano.setText(f"per {euro(obi, 0)} in {anni:.0f} anni al {r_str}")
-            valore = obi
+            if ver <= 0:   # il capitale basta già
+                valore = pf.valore_finale(cap, 0, anni, rend)
+                self.n_piano.setText("Niente da versare")
+                self.s_piano.setText(f"hai già l'obiettivo: con {euro(cap, 0)} al {r_str} arrivi a circa "
+                                     f"{euro(valore, 0)} in {anni:.0f} anni senza versare nulla")
+            else:
+                self.n_piano.setText(euro(ver, 0) + " al mese")
+                self.s_piano.setText(f"per {euro(obi, 0)} in {anni:.0f} anni al {r_str}")
+                valore = obi
         else:
             if obi <= 0 or (ver <= 0 and cap <= 0):
-                self.n_piano.setText("—")
-                self.s_piano.setText("indica obiettivo e versamento")
+                self._svuota_piano("—", "indica obiettivo e versamento")
                 return
             t = pf.anni_per_obiettivo(cap, ver, obi, rend)
             if t is None:
-                self.n_piano.setText("oltre 80 anni")
-                self.s_piano.setText("con questi numeri l'obiettivo è troppo lontano")
+                self._svuota_piano("oltre 80 anni", "con questi numeri l'obiettivo è troppo lontano")
                 return
-            a, m = int(t), round((t - int(t)) * 12)
-            self.n_piano.setText(f"{a} anni" + (f" e {m} mesi" if m else ""))
-            self.s_piano.setText(f"per {euro(obi, 0)} con {euro(ver, 0)} al mese al {r_str}")
-            anni = max(1.0, round(t + 0.49))
-            valore = obi
-        tab = pf.tabella_piano(cap, ver, int(round(anni)), rend)
-        versato = cap + ver * 12 * anni
+            mesi = int(round(t * 12))
+            a, m = divmod(mesi, 12)
+            if mesi == 0:
+                self.n_piano.setText("Già raggiunto")
+                self.s_piano.setText(f"il capitale di {euro(cap, 0)} supera già l'obiettivo")
+            else:
+                mesi_testo = "1 mese" if m == 1 else f"{m} mesi"
+                anni_testo = "1 anno" if a == 1 else f"{a} anni"
+                self.n_piano.setText(anni_testo + (f" e {mesi_testo}" if m else "") if a else mesi_testo)
+                self.s_piano.setText(f"per {euro(obi, 0)} con {euro(ver, 0)} al mese al {r_str}")
+            anni = mesi / 12
+            valore = pf.valore_finale(cap, ver, anni, rend)
+        tab = pf.tabella_piano(cap, ver, max(1, int(math.ceil(anni))), rend)
+        versato = cap + ver * mesi
         self.n_piano_versato.setText(euro(versato, 0))
-        self.s_piano_versato.setText(f"{euro(cap, 0)} subito + {euro(ver, 0)} × {int(anni * 12)} mesi")
+        self.s_piano_versato.setText(f"{euro(cap, 0)} subito + {euro(ver, 0)} × {mesi} "
+                                     f"{'mese' if mesi == 1 else 'mesi'}")
         self.n_piano_guadagno.setText(euro(valore - versato, 0, segno=True))
         colora(self.n_piano_guadagno, valore - versato, self._tema)
-        self.s_piano_guadagno.setText("rendimento composto, senza tasse e costi")
+        netto = pf.netto_stimato(valore, versato, anni, iniziale=cap)
+        self.s_piano_guadagno.setText(f"senza tasse e costi · netto di tasse (26%) e bollo circa {euro(netto, 0)}")
         oggi = pd.Timestamp.today().normalize()
         date = [oggi + pd.DateOffset(years=int(a)) for a in tab["anno"]]
         self.grafico_piano.linee([{"nome": "Valore", "date": pd.DatetimeIndex(date), "valori": tab["valore"]},
@@ -458,14 +517,21 @@ class PaginaPianifica(PaginaBase):
         self.stop_azioni = _percento(0.5, 90, 15.0)
         self.commissione = _soldi(100, 0.5, 1.0)
         self.frazioni = QCheckBox("Si possono comprare frazioni")
+        self.con_liquidita = QCheckBox("Conta anche la liquidità sul conto del broker")
+        self.con_liquidita.setToolTip("Aggiunge al capitale il saldo dei conti del broker nel Bilancio (per esempio "
+                                      "Trade Republic). Lascialo spento se lì tieni anche il fondo per le emergenze.")
+        self.con_liquidita.setVisible(False)
+        self._capitale_titoli, self._liquidita = 0.0, 0.0
+        self.con_liquidita.toggled.connect(self._liquidita_cambiata)
         self.obiettivo_azioni = QDoubleSpinBox()
         self.obiettivo_azioni.setRange(0, 1_000_000)
         self.obiettivo_azioni.setDecimals(2)
         self.obiettivo_azioni.setSpecialValueText("nessuno")
         r.addLayout(_griglia([("Titolo (facoltativo)", self.titolo_azioni), ("Capitale", self.capitale_azioni),
-                              ("Perdita massima accettata", self.rischio), ("Prezzo d'acquisto", self.prezzo_azioni),
+                              ("Perdita massima accettata", self.rischio), ("Prezzo d'acquisto (€)", self.prezzo_azioni),
                               ("Stop sotto il prezzo", self.stop_azioni), ("Commissione per ordine", self.commissione),
-                              ("Prezzo obiettivo (facoltativo)", self.obiettivo_azioni), ("", self.frazioni)],
+                              ("Prezzo obiettivo (facoltativo)", self.obiettivo_azioni), ("", self.frazioni),
+                              ("", self.con_liquidita)],
                              colonne=4))
         for c in (self.capitale_azioni, self.rischio, self.prezzo_azioni, self.stop_azioni, self.commissione,
                   self.obiettivo_azioni):
@@ -489,10 +555,16 @@ class PaginaPianifica(PaginaBase):
 
     def _titolo_azioni_scelto(self, *_):
         t = self.titolo_azioni.currentData()
+        self._nota_valuta = ""
         if t:
             s = pf.suggerimenti_acquisto(t)
             if s["prezzo"]:
                 self.prezzo_azioni.setValue(s["prezzo"])
+            if s["valuta"] != "EUR" and s["prezzo_originale"]:
+                self._nota_valuta = (f"{t} è quotato in {s['valuta']} ({prezzo(s['prezzo_originale'])} "
+                                     f"{s['valuta']}): prezzo e spesa sono in euro, al cambio BCE di oggi."
+                                     if s["prezzo"] else f"{t} è quotato in {s['valuta']} e manca il cambio: "
+                                     "scrivi il prezzo in euro o premi «Aggiorna dati».")
             self.stop_azioni.setValue(s["stop_pct"])
         self.calcola_azioni()
 
@@ -520,6 +592,8 @@ class PaginaPianifica(PaginaBase):
                          .replace(".", ",") + f". Per andare in pari basta avere ragione {pct(rr['successi_per_pareggio'], segno=False, decimali=0)} delle volte.")
         frasi.append("Con un salto di prezzo (per esempio all'apertura) la vendita può avvenire sotto lo stop e la "
                      "perdita essere più grande.")
+        if getattr(self, "_nota_valuta", ""):
+            frasi.insert(0, self._nota_valuta)
         _frasi(self.frasi_azioni, frasi)
 
     # -------------------------------------------------------------------- stop
@@ -535,8 +609,8 @@ class PaginaPianifica(PaginaBase):
         self.fonte_stop = QComboBox()
         self.fonte_stop.setMinimumWidth(260)
         self.stop_scelto = _percento(1, 50, 15.0, 0)
-        self.segue = QCheckBox("Lo stop sale con il massimo (come nel Portafoglio)")
-        self.segue.setChecked(True)
+        self.segue = QCheckBox("Lo stop sale con il massimo (stop «a inseguimento»)")
+        self.segue.setChecked(False)   # come lo stop predefinito del Portafoglio: fisso sotto il prezzo d'acquisto
         self.orizzonte = QComboBox()
         for g, testo in ((126, "6 mesi"), (252, "1 anno"), (504, "2 anni")):
             self.orizzonte.addItem(testo, g)
@@ -576,6 +650,10 @@ class PaginaPianifica(PaginaBase):
         lay.addWidget(self.risultato_stop)
         lay.addStretch(1)
         return w
+
+    def _liquidita_cambiata(self, attiva: bool) -> None:
+        base = self._capitale_titoli or 0.0
+        self.capitale_azioni.setValue((base + self._liquidita) if attiva else (base or 10_000))
 
     def scegli_titolo_stop(self, ticker: str) -> None:
         i = self.fonte_stop.findData(ticker)

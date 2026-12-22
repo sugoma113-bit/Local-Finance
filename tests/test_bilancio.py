@@ -167,7 +167,7 @@ def test_serie_saldi_e_patrimonio_con_investimenti():
     assert s["totale"].iloc[0] == 1000 and s["totale"].iloc[-1] == 900
     db.salva_prezzi("AAA", pd.Series([10.0, 12.0], index=pd.bdate_range(end=date.today(), periods=2)),
                     sostituisci=True, fonte="stooq")
-    db.registra_strumento("AAA", fonte="stooq")
+    db.registra_strumento("AAA", fonte="csv")   # prezzi in euro (AAA senza suffisso sarebbe un titolo USA)
     o.salva({"data": pd.bdate_range(end=date.today(), periods=2)[0].date(), "ticker": "AAA", "tipo": "acquisto",
              "quantita": 10, "prezzo": 10})
     p = b.serie_patrimonio()

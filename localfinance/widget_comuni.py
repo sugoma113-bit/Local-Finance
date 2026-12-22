@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QButtonGroup,
     QDateEdit,
+    QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -259,3 +260,42 @@ class BarreRipartizione(QWidget):
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                        f"{pct(peso, segno=False)}  ·  {euro(valore, 0)}")
         p.end()
+
+
+class CasellaImporto(QDoubleSpinBox):
+    """Casella degli importi in euro che legge i numeri come l'app intera (finanza.numeri):
+    «1.500» è millecinquecento, «12.5» (punto del tastierino numerico) è dodici e cinquanta, «inf» non vale."""
+
+    def valueFromText(self, testo: str) -> float:  # noqa: N802 - nome di Qt
+        from finanza.numeri import leggi_numero
+        n = leggi_numero(self._senza_affissi(testo), "importo")
+        return float(n.valore) if n.valido else self.value()
+
+    def validate(self, testo: str, posizione: int):  # noqa: N802 - nome di Qt
+        from PySide6.QtGui import QValidator
+
+        from finanza.numeri import leggi_numero
+        pulito = self._senza_affissi(testo).strip()
+        if not pulito or pulito in {"-", "+", ",", "."}:
+            return QValidator.State.Intermediate, testo, posizione
+        if any(ch not in "0123456789.,-+ \u00a0€" for ch in pulito):
+            return QValidator.State.Invalid, testo, posizione
+        if "-" in pulito and self.minimum() >= 0:   # niente importi negativi dove non hanno senso
+            return QValidator.State.Invalid, testo, posizione
+        n = leggi_numero(pulito, "importo")
+        if not n.valido:
+            return QValidator.State.Intermediate, testo, posizione
+        if not (self.minimum() <= n.valore <= self.maximum()):
+            return QValidator.State.Intermediate, testo, posizione
+        return QValidator.State.Acceptable, testo, posizione
+
+    def fixup(self, testo: str) -> str:
+        return testo
+
+    def _senza_affissi(self, testo: str) -> str:
+        t = testo
+        if self.prefix() and t.startswith(self.prefix()):
+            t = t[len(self.prefix()):]
+        if self.suffix() and t.endswith(self.suffix()):
+            t = t[: -len(self.suffix())]
+        return t

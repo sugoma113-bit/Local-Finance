@@ -363,9 +363,12 @@ def test_stop_livello_e_stati():
 
 
 def test_stop_dal_massimo_raggiunto():
-    r = valuta_posizione(riga(prezzo_attuale=125, massimo=160))
+    r = valuta_posizione(riga(prezzo_attuale=125, massimo=160, modo_stop="massimo"))
     assert r["livello_stop"] == pytest.approx(136.0) and r["codice"] == "stop"
-    assert valuta_posizione(riga(prezzo_attuale=125, massimo=90))["livello_stop"] == pytest.approx(85.0)
+    assert valuta_posizione(riga(prezzo_attuale=125, massimo=90, modo_stop="massimo"))["livello_stop"] == \
+        pytest.approx(85.0)
+    # predefinito: fisso sotto il prezzo di carico, come un normale ordine di stop
+    assert valuta_posizione(riga(prezzo_attuale=125, massimo=160))["livello_stop"] == pytest.approx(85.0)
 
 
 def test_pac_solo_avviso():
@@ -462,10 +465,10 @@ def test_analisi_portafoglio_senza_cambio_e_vuoto(percorso):
         ap.serie_portafoglio(percorso)
     _prepara_portafoglio(percorso)
     an = ap.analizza(percorso)
-    assert an["valute_senza_cambio"] == ["USD"] and an["totale"] == pytest.approx(6250)  # dollari contati 1:1
+    assert an["valute_senza_cambio"] == ["USD"] and an["totale"] == pytest.approx(5000)  # dollari esclusi, mai 1:1
     testo = " ".join(an["osservazioni"])
-    assert "Manca il cambio per: USD" in testo and "valuta locale" in testo
-    assert an["rischio"]["non_convertiti"] == ["USA"]
+    assert "Manca il cambio per: USD" in testo and "esclusi" in testo
+    assert an["rischio"]["non_convertiti"] == []        # il titolo senza cambio non entra nemmeno nel rischio
 
 
 def test_conversione_in_euro_cambia_il_rischio(percorso):
@@ -474,6 +477,8 @@ def test_conversione_in_euro_cambia_il_rischio(percorso):
     db.salva_prezzi("USA", a, percorso)
     db.registra_strumento("USA", valuta="USD", percorso=percorso)
     db.salva_posizioni(pd.DataFrame([riga(ticker="USA", valuta="USD", quantita=10, prezzo_attuale=100)]), percorso)
+    assert ap.analizza(percorso)["rischio"] is None          # senza cambio il titolo in dollari resta fuori
+    db.salva_serie_macro("FX_USD", pd.Series(1.1, index=a.index), percorso)   # cambio fisso
     senza = ap.analizza(percorso)["rischio"]["volatilita"]
     rng = np.random.default_rng(0)
     cambio = pd.Series(1.1 * np.exp(np.cumsum(rng.normal(0, 0.006, len(a)))), index=a.index)

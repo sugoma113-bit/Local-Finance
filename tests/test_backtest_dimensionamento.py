@@ -33,7 +33,7 @@ def _forza_bruta(v, stop, h, segue):
             if segue:
                 riferimento = max(riferimento, v[i + k])
             if v[i + k] <= riferimento * soglia:
-                esito = riferimento * soglia / v[i] - 1
+                esito = v[i + k] / v[i] - 1        # si esce alla chiusura del giorno dello stop
                 break
         scattati.append(esito is not None)
         finali_senza.append(v[i + h] / v[i] - 1)
@@ -62,7 +62,8 @@ def test_frequenza_stop_casi_limite():
     assert r["rendimento_mediano_con_stop"] == pytest.approx(r["rendimento_mediano_senza_stop"])
     scende = serie(100 * 0.99 ** np.arange(400))
     r = bt.frequenza_stop(scende, 15, 100)
-    assert r["probabilita_stop"] == 1.0 and r["peggiore_con_stop"] == pytest.approx(-0.15)
+    assert r["probabilita_stop"] == 1.0
+    assert -0.16 < r["peggiore_con_stop"] <= -0.15           # chiusura del giorno dello stop, un po' sotto il 15%
     assert r["risalito_dopo"] == 0.0 and r["rendimento_mediano_dopo"] < 0
     # lo stop che segue il prezzo scatta almeno quanto quello fisso
     s = dati.serie_demo("DEMO · Volatile")

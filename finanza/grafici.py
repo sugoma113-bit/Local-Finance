@@ -87,6 +87,15 @@ def _pct(x: float, segno: bool = True) -> str:
     return testo.replace(".", ",")
 
 
+def base_periodo(serie: pd.Series, inizio: date, periodo: str | None, finestra: pd.Series) -> float:
+    """Il prezzo da cui si misura il rendimento del periodo, come in indicatori.rendimenti_periodi:
+    per «da inizio anno» l'ultima chiusura dell'anno prima (non la prima di gennaio, che perderebbe la prima
+    seduta); per gli altri periodi l'ultima chiusura nel giorno d'inizio o prima."""
+    giorno = pd.Timestamp(inizio) - (pd.Timedelta(days=1) if periodo == "YTD" else pd.Timedelta(0))
+    prima = serie[serie.index <= giorno]
+    return float(prima.iloc[-1]) if len(prima) else float(finestra.iloc[0])
+
+
 def numeri_chiave(serie: pd.Series, inizio: date, fine: date, periodo: str | None = None) -> dict:
     """Prezzo e variazione del giorno, rendimento del periodo, rischio (volatilità annua),
     perdita massima nel periodo, con una frase che li riassume."""
@@ -106,10 +115,10 @@ def numeri_chiave(serie: pd.Series, inizio: date, fine: date, periodo: str | Non
     if periodo == "1G":
         esito["rendimento"] = esito["variazione_giorno"]
     elif len(finestra) >= 2:
-        esito["rendimento"] = float(finestra.iloc[-1] / finestra.iloc[0] - 1)
+        esito["rendimento"] = float(finestra.iloc[-1] / base_periodo(s, inizio, periodo, finestra) - 1)
     rend = np.log(finestra).diff().dropna()
     if len(rend) >= 20:
-        esito["volatilita"] = float(rend.std(ddof=1) * math.sqrt(GIORNI_ANNO))
+        esito["volatilita"] = float(rend.std(ddof=1) * math.sqrt(indicatori.osservazioni_per_anno(finestra)))
         esito["rischio"] = livello_rischio(esito["volatilita"])
     mdd = indicatori.massimo_drawdown(finestra) if len(finestra) >= 2 else None
     if mdd:

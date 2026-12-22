@@ -38,7 +38,10 @@ def raccogli(percorso=None) -> dict[str, pd.DataFrame]:
         fogli["Posizioni"] = _leggi(c, """
             SELECT ticker AS Simbolo, nome AS Nome, tipo AS Tipo, valuta AS Valuta, quantita AS Quantità,
                    prezzo_carico AS 'Prezzo di carico', prezzo_attuale AS 'Prezzo attuale',
-                   stop_pct AS 'Stop %', massimo AS 'Massimo raggiunto', modificato AS 'Ultima modifica'
+                   stop_pct AS 'Stop %', CASE COALESCE(modo_stop, 'fisso') WHEN 'fisso' THEN 'Fisso'
+                   WHEN 'massimo' THEN 'Sale col massimo' ELSE 'Prezzo del mio ordine' END AS 'Tipo di stop',
+                   prezzo_stop AS 'Prezzo dell''ordine', valuta_stop AS 'Valuta dell''ordine',
+                   massimo AS 'Massimo raggiunto', modificato AS 'Ultima modifica'
             FROM posizioni ORDER BY id""")
         operazioni = _leggi(c, """
             SELECT data AS Data, CASE tipo WHEN 'acquisto' THEN 'Acquisto' WHEN 'vendita' THEN 'Vendita'

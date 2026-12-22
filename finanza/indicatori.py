@@ -67,19 +67,32 @@ def annualizza(rendimento: float | None, mesi: int) -> float | None:
     return (1 + rendimento) ** (12 / mesi) - 1
 
 
+def _anni_di_calendario(s: pd.Series) -> float:
+    return max((s.index[-1] - s.index[0]).days, 1) / 365.25
+
+
+def osservazioni_per_anno(s: pd.Series) -> float:
+    """Quante quotazioni in un anno ha davvero la serie: 252 per una borsa, 365 per le cripto, 52 per i dati
+    settimanali. Contare sempre 252 sbaglierebbe rendimento e oscillazione delle serie diverse."""
+    if len(s) < 3:
+        return float(GIORNI_ANNO)
+    stima = (len(s) - 1) / _anni_di_calendario(s)
+    return float(GIORNI_ANNO) if 240 <= stima <= 262 else float(stima)
+
+
 def rendimento_annuo(serie: pd.Series) -> float | None:
-    """Rendimento annuo composto medio (anno di 252 giorni di borsa)."""
+    """Rendimento annuo composto medio, sugli anni di calendario coperti dalla serie."""
     s = pulisci(serie)
     if len(s) < 2:
         return None
-    return float(math.exp(_log_rend(s).mean() * GIORNI_ANNO) - 1)
+    return float(math.exp(_log_rend(s).mean() * osservazioni_per_anno(s)) - 1)
 
 
 def volatilita_annua(serie: pd.Series) -> float | None:
     s = pulisci(serie)
     if len(s) < 3:
         return None
-    return float(_log_rend(s).std(ddof=1) * math.sqrt(GIORNI_ANNO))
+    return float(_log_rend(s).std(ddof=1) * math.sqrt(osservazioni_per_anno(s)))
 
 
 def sharpe(serie: pd.Series, privo_rischio: float = 0.0) -> float | None:
@@ -391,7 +404,7 @@ def scheda(serie: pd.Series, privo_rischio: float = 0.0) -> dict:
         "data": s.index[-1].date(),
         "primo_giorno": s.index[0].date(),
         "osservazioni": int(len(s)),
-        "anni": len(s) / GIORNI_ANNO,
+        "anni": _anni_di_calendario(s),
         "periodi": rendimenti_periodi(s),
         "rendimento_annuo": rendimento_annuo(s),
         "volatilita": volatilita_annua(s),

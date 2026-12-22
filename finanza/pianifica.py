@@ -17,6 +17,23 @@ from .formati import importo
 
 PORTAFOGLIO = "__portafoglio__"
 GIORNI_MINIMI = 60
+ANNI_MINIMI_PASSATO = 3          # sotto, il rendimento «come nel passato» non è credibile
+RENDIMENTO_MASSIMO_PASSATO = 0.12  # tetto (±12% annuo) al rendimento preso dal passato
+# ipotesi prudenti di rendimento annuo nominale per tipo di strumento (% annuo)
+RENDIMENTI_PRUDENTI = {"Azioni": 5.0, "ETF e fondi": 5.0, "Obbligazioni": 2.5, "Materie prime": 3.5,
+                       "Cripto": 0.0, "Altro": 4.0}   # cripto: nessuna ipotesi credibile, la sceglie l'utente
+# oscillazioni annue tipiche, usate solo quando lo strumento ha meno di un anno di prezzi
+OSCILLAZIONI_TIPICHE = {"Azioni": 0.30, "ETF e fondi": 0.16, "Obbligazioni": 0.06, "Materie prime": 0.18,
+                        "Cripto": 0.70, "Altro": 0.20}
+
+
+def _categoria(chiave: str | None, percorso=None) -> str:
+    if not chiave or chiave == PORTAFOGLIO:
+        return "ETF e fondi"
+    info = db.strumento(chiave, percorso) or {}
+    return operazioni.categoria(info.get("tipo"), info.get("nome"))
+ALIQUOTA = 0.26
+BOLLO = 0.002
 INFLAZIONE_PREDEFINITA = 2.0  # % annuo se manca il dato BCE
 
 
@@ -71,6 +88,33 @@ def inflazione_attuale(percorso=None) -> tuple[float, str]:
     return INFLAZIONE_PREDEFINITA, "2% (obiettivo BCE: manca il dato aggiornato)"
 
 
+def rendimento_prudente(chiave: str | None, percorso=None) -> tuple[float, str]:
+    """Rendimento annuo prudente (%) da proporre per lo strumento o per il portafoglio, con la spiegazione."""
+    if not chiave:
+        return 5.0, "ipotesi prudente per un ETF azionario mondiale"
+    if chiave == PORTAFOGLIO:
+        pos = operazioni.valuta(percorso).posizioni
+        pos = pos[pos["valore_eur"].notna()] if len(pos) else pos
+        if len(pos) == 0 or pos["valore_eur"].sum() <= 0:
+            return 5.0, "ipotesi prudente per un ETF azionario mondiale"
+        pesi = pos["valore_eur"] / pos["valore_eur"].sum()
+        r = float(sum(w * RENDIMENTI_PRUDENTI.get(c, 4.0) for w, c in zip(pesi, pos["categoria"])))
+        return round(r, 1), "ipotesi prudente pesata sui tipi di titoli che hai"
+    info = db.strumento(chiave, percorso) or {}
+    cat = operazioni.categoria(info.get("tipo"), info.get("nome"))
+    return RENDIMENTI_PRUDENTI.get(cat, 4.0), f"ipotesi prudente per {cat.lower()}" if cat != "Altro" else \
+        "ipotesi prudente"
+
+
+def netto_stimato(valore: float, versato: float, anni: float, iniziale: float | None = None) -> float:
+    """Valore dopo le tasse (26% sul guadagno, aliquota di azioni ed ETF) e il bollo (0,2% l'anno sul valore
+    medio, che va dal capitale iniziale al valore finale): una stima semplice."""
+    guadagno = max(valore - versato, 0.0)
+    partenza = versato if iniziale is None else iniziale
+    bollo = BOLLO * anni * (valore + partenza) / 2
+    return valore - ALIQUOTA * guadagno - bollo
+
+
 def simula(chiave: str, capitale: float, versamento: float, anni: int, casualita: float = 1.0,
            rendimento_annuo: float | None = None, obiettivo: float | None = None,
            inflazione_pct: float | None = None, n_percorsi: int = 5000, percorso=None, seme: int = 42) -> dict:
@@ -80,9 +124,29 @@ def simula(chiave: str, capitale: float, versamento: float, anni: int, casualita
     if capitale == 0 and versamento == 0:
         raise ValueError("Indica un capitale iniziale o un versamento mensile.")
     st = storico(chiave, percorso)
+    limitato = False
+    if rendimento_annuo is None:   # «come nel passato»: solo con abbastanza storia, e con un tetto
+        anni_storia = (st.al - st.dal).days / 365.25
+        if anni_storia < ANNI_MINIMI_PASSATO:
+            raise ValueError(f"Per usare il rendimento del passato servono almeno {ANNI_MINIMI_PASSATO} anni di "
+                             f"prezzi ({st.nome} ne ha " + f"{anni_storia:.1f}".replace(".", ",") +
+                             "): usa il rendimento prudente.")
+        passato = sim.statistiche_storiche(st.rendimenti)["rendimento_annuo"]
+        if abs(passato) > RENDIMENTO_MASSIMO_PASSATO:
+            rendimento_annuo = math.copysign(RENDIMENTO_MASSIMO_PASSATO, passato)
+            limitato = True
+    anni_storia = (st.al - st.dal).days / 365.25
+    rendimenti, metodo, oscillazioni_tipiche = st.rendimenti, "blocchi", None
+    if anni_storia < 1:
+        # con meno di un anno di prezzi i «blocchi» del passato non sono rappresentativi (e spostano il risultato
+        # lontano dal rendimento scelto): si usano le oscillazioni tipiche del tipo di strumento, centrate
+        oscillazioni_tipiche = OSCILLAZIONI_TIPICHE.get(_categoria(chiave, percorso), 0.20)
+        rng = np.random.default_rng(seme)
+        rendimenti = rng.standard_normal(252 * 10) * oscillazioni_tipiche / math.sqrt(252)
+        metodo = "gaussiano"
     parametri = sim.Parametri(anni=anni, n_percorsi=n_percorsi, casualita=casualita,
-                              rendimento_annuo=rendimento_annuo, seed=seme)
-    ris = sim.simula(st.rendimenti, parametri)
+                              rendimento_annuo=rendimento_annuo, seed=seme, metodo=metodo)
+    ris = sim.simula(rendimenti, parametri)
     stat = ris.statistiche(capitale, versamento, obiettivo)
     ventaglio = ris.ventaglio(capitale, versamento)
     inizio = pd.Timestamp.today().normalize() + pd.offsets.MonthBegin(1)
@@ -97,9 +161,22 @@ def simula(chiave: str, capitale: float, versamento: float, anni: int, casualita
         for p in (0.5, 0.75, 0.9):
             necessari[p] = ris.versamento_necessario(capitale, obiettivo, p)
     storico_stat = sim.statistiche_storiche(st.rendimenti)
+    if oscillazioni_tipiche is not None:
+        frasi.insert(0, f"{st.nome} ha meno di un anno di prezzi: per le oscillazioni uso quelle tipiche di "
+                        f"{_categoria(chiave, percorso).lower()} (circa {oscillazioni_tipiche * 100:.0f}% l'anno).")
+    if limitato:
+        passato_pct = f"{storico_stat['rendimento_annuo'] * 100:.1f}".replace(".", ",")
+        if storico_stat["rendimento_annuo"] > 0:
+            frasi.append(f"Il rendimento del passato ({passato_pct}% l'anno) è troppo alto per durare: negli "
+                         "scenari l'ho limitato al 12% l'anno.")
+        else:
+            frasi.append(f"Il rendimento del passato ({passato_pct}% l'anno) è molto negativo: negli scenari l'ho "
+                         "limitato a −12% l'anno.")
+    netto = netto_stimato(stat["mediana"], stat["versato"], anni, iniziale=capitale)
     return {"statistiche": stat, "ventaglio": ventaglio, "frasi": frasi, "necessari": necessari,
             "storico": storico_stat, "fonte": st, "inflazione": inflazione, "fattore_inflazione": fattore,
-            "rendimento_usato": ris.rendimento_annuo_usato, "volatilita_usata": ris.volatilita_annua_usata}
+            "rendimento_usato": ris.rendimento_annuo_usato, "volatilita_usata": ris.volatilita_annua_usata,
+            "limitato": limitato, "mediana_netta": netto}
 
 
 # ----------------------------------------------------------- piano di accumulo
@@ -162,20 +239,46 @@ def subito_o_a_rate(chiave: str, mesi: int = 12, percorso=None) -> dict:
 
 # ------------------------------------------------------------- quante azioni
 
+# conti del Bilancio che sono conti di un broker: la loro liquidità è capitale destinato a investire
+BROKER = ("TRADE REPUBLIC", "SCALABLE", "DEGIRO", "DIRECTA", "INTERACTIVE BROKERS", "XTB", "TRADING 212", "BUX")
+
+
 def suggerimenti_acquisto(ticker: str | None, percorso=None) -> dict:
-    """Valori di partenza: capitale = portafoglio, prezzo = ultima chiusura, stop = quello del titolo."""
+    """Valori di partenza, tutti in euro: capitale = valore dei titoli (la liquidità sui conti del broker è a parte:
+    si aggiunge solo se lo scegli, perché lì spesso c'è anche il fondo per le emergenze),
+    prezzo = ultima chiusura convertita in euro col cambio BCE, stop = quello del titolo."""
     v = operazioni.valuta(percorso)
     capitale = v.totali["valore"] or 0.0
-    prezzo, stop, valuta = None, db.STOP_PREDEFINITO, "EUR"
+    liquidita = 0.0
+    try:
+        import re
+
+        from . import bilancio
+        saldi = bilancio.saldi(percorso)
+        if len(saldi):
+            testo = (saldi["nome"].fillna("") + " " + saldi["istituto"].fillna("")).str.upper()
+            schema = re.compile(r"\b(" + "|".join(re.escape(b) for b in BROKER) + r")\b")
+            broker = testo.apply(lambda t: bool(schema.search(t)))
+            liquidita = float(saldi.loc[broker & ~saldi["demo"].astype(bool), "saldo"].sum())
+    except Exception:  # noqa: BLE001 - senza Bilancio si usa solo il valore dei titoli
+        liquidita = 0.0
+    prezzo, prezzo_originale, stop, valuta = None, None, db.STOP_PREDEFINITO, "EUR"
     if ticker:
         p = db.carica_prezzi(ticker, percorso)
         p = p[p > 0]
-        prezzo = float(p.iloc[-1]) if len(p) else None
-        valuta = (db.strumento(ticker, percorso) or {}).get("valuta") or "EUR"
+        prezzo_originale = float(p.iloc[-1]) if len(p) else None
         pos = v.posizioni.set_index("ticker")
-        if ticker in pos.index and pos.loc[ticker, "stop_pct"]:
-            stop = float(pos.loc[ticker, "stop_pct"])
-    return {"capitale": round(capitale, 2), "prezzo": prezzo, "stop_pct": stop, "valuta": valuta}
+        valuta = operazioni.valuta_quotazione(ticker, db.strumento(ticker, percorso), "EUR")
+        if ticker in pos.index:
+            valuta = pos.loc[ticker, "valuta"]
+            if pos.loc[ticker, "stop_pct"]:
+                stop = float(pos.loc[ticker, "stop_pct"])
+        prezzo = prezzo_originale
+        if prezzo_originale is not None and valuta != "EUR":
+            fx = operazioni.Cambi(percorso).al(valuta)
+            prezzo = prezzo_originale / fx if fx == fx else None
+    return {"capitale": round(capitale, 2), "liquidita": round(max(liquidita, 0.0), 2), "prezzo": prezzo,
+            "prezzo_originale": prezzo_originale, "stop_pct": stop, "valuta": valuta}
 
 
 def quante_azioni(**k) -> dict:

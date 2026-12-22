@@ -30,7 +30,7 @@ from .estratti import Lettura, Riga, normalizza
 
 GIORNI_ABBINAMENTO = 4
 STATI = {"nuova": "Nuova", "doppione": "Già importata", "forse": "Forse già presente",
-         "trasferimento": "Trasferimento"}
+         "trasferimento": "Trasferimento", "eliminata": "Eliminata da te"}
 
 # Parole che identificano un conto proprio nelle descrizioni delle altre banche.
 _PAROLE_ISTITUTO = {
@@ -58,6 +58,8 @@ class Proposta:
 class Esito:
     importati: int = 0
     saltati: int = 0
+    gia_presenti: int = 0                   # saltate perché già importate
+    eliminate: int = 0                      # saltate perché le avevi eliminate
     trasferimenti: int = 0
     collegati: int = 0
     regole: list[str] = field(default_factory=list)
@@ -108,9 +110,14 @@ def prepara(lettura: Lettura, conto: str, percorso=None) -> list[Proposta]:
 
     dal = lettura.dal - timedelta(days=GIORNI_ABBINAMENTO + 1)
     al = lettura.al + timedelta(days=GIORNI_ABBINAMENTO + 1)
+    impronte, eliminate = set(), {}
     with db.connessione(percorso) as c:
-        impronte = {r[0] for r in c.execute("SELECT impronta FROM movimenti WHERE conto = ? AND impronta IS NOT NULL "
-                                            "AND eliminato IS NULL", (conto,))}
+        for impronta, eliminato in c.execute("SELECT impronta, eliminato FROM movimenti WHERE conto = ? "
+                                             "AND impronta IS NOT NULL", (conto,)):
+            if eliminato:
+                eliminate[impronta] = eliminato
+            else:
+                impronte.add(impronta)
     esistenti = bil.movimenti(percorso, dal=dal, al=al)
     stesso = esistenti[(esistenti["conto"] == conto) & (esistenti["tipo"] != "correzione")]
     altri = esistenti[(esistenti["conto"] != conto) & (esistenti["tipo"] == "normale")
@@ -173,6 +180,16 @@ def prepara(lettura: Lettura, conto: str, percorso=None) -> list[Proposta]:
         elif r.verso == "paypal":
             p.spiegazione = ("Pagamento con PayPal: se importi anche l'estratto PayPal diventa un trasferimento "
                              "e la spesa resta quella con il nome del negozio.")
+    # righe che avevi eliminato: la proposta resta completa (trasferimento, prelievo…) ma non spuntata
+    for p in proposte:
+        if p.riga.impronta in eliminate and p.stato != "doppione":
+            quando = str(eliminate[p.riga.impronta])[:10]
+            try:
+                quando = f" il {date.fromisoformat(quando):%d/%m/%Y}"
+            except ValueError:
+                quando = ""
+            p.stato, p.includi = "eliminata", False
+            p.spiegazione = f"L'avevi eliminata{quando}: spuntala se vuoi rimetterla."
     return proposte
 
 
@@ -191,8 +208,17 @@ def importa(lettura: Lettura, conto: str, proposte: list[Proposta], percorso=Non
         for p in proposte:
             if not p.includi:
                 esito.saltati += 1
+                if p.stato == "doppione":
+                    esito.gia_presenti += 1
+                elif p.stato == "eliminata":
+                    esito.eliminate += 1
                 continue
             r = p.riga
+            if r.impronta:
+                # una riga che avevi eliminato e ora rimetti: quella vecchia resta eliminata nello storico ma
+                # libera la sua impronta (che deve essere unica per conto)
+                c.execute("UPDATE movimenti SET impronta = NULL, modificato = ? WHERE conto = ? AND impronta = ? "
+                          "AND eliminato IS NOT NULL", (ora, conto, r.impronta))
             uuid = db.nuovo_uuid()
             # in elenco si vede il nome pulito; il testo originale della banca resta nella nota
             nome = r.nome.strip()

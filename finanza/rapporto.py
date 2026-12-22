@@ -88,7 +88,9 @@ def costruisci(nome: str, percorso=None, oggi: date | None = None, con_scenari: 
         posizioni = db.carica_posizioni(percorso)
         mie = posizioni[posizioni["ticker"] == db.normalizza_ticker(nome)]
         cambi = {valuta: macro.cambio(valuta, percorso)} if valuta != "EUR" else {}
-        r["posizioni"] = [valuta_posizione(p, cambi) for p in mie.to_dict("records")]
+        from .analisi_portafoglio import allinea_stop
+        valutate = pd.DataFrame([valuta_posizione(p, cambi) for p in mie.to_dict("records")])
+        r["posizioni"] = allinea_stop(valutate, percorso).to_dict("records") if len(valutate) else []
         azioni = [p for p in mie.to_dict("records") if p.get("tipo") != "PAC"]
         if azioni and azioni[0].get("stop_pct") == azioni[0].get("stop_pct"):
             r["stop_pct"] = float(azioni[0]["stop_pct"])

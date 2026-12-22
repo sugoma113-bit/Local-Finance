@@ -203,6 +203,12 @@ def simula(rendimenti: np.ndarray, p: Parametri) -> Risultato:
     L = p.lunghezza_blocco
     n_blocchi = math.ceil(H / L)
     offset = np.arange(L)
+    # media «vista» dai blocchi: i giorni ai bordi dello storico entrano in meno blocchi, quindi la media dei
+    # giorni estratti non è la media semplice. Centrare su questa evita che il risultato si allontani dal
+    # rendimento scelto (molto, con storici brevi).
+    partenze_possibili = len(r) - L + 1
+    pesi = np.convolve(np.ones(partenze_possibili), np.ones(L))[: len(r)]
+    mu_blocchi = float(np.dot(pesi, r) / pesi.sum())
 
     parti_B: list[np.ndarray] = []
     parti_dd: list[np.ndarray] = []
@@ -214,7 +220,7 @@ def simula(rendimenti: np.ndarray, p: Parametri) -> Risultato:
         else:
             partenze = rng.integers(0, len(r) - L + 1, size=(c, n_blocchi))
             idx = (partenze[:, :, None] + offset[None, None, :]).reshape(c, n_blocchi * L)[:, :H]
-            sim = mu_t + p.casualita * (r[idx] - mu_h)
+            sim = mu_t + p.casualita * (r[idx] - mu_blocchi)
 
         P = np.exp(np.cumsum(sim, axis=1))  # (c, H)
         B = np.empty((c, M + 1))

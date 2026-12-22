@@ -538,6 +538,8 @@ def abbonamenti(percorso=None, tutti: bool = False) -> pd.DataFrame:
         df[col] = pd.to_datetime(df[col]).dt.date
         df[col] = df[col].astype(object).where(df[col].notna(), None)
     df["nota"] = df["nota"].fillna("")
+    for col in ("conto", "nome_conto", "categoria", "nome_categoria"):   # NaN di pandas → None (mai «nan»)
+        df[col] = df[col].astype(object).where(df[col].notna(), None)
     return df
 
 
@@ -562,14 +564,28 @@ def salva_abbonamento(a: dict, percorso=None) -> str:
               int(a.get("attivo", True)), int(bool(a.get("demo"))))
     with db.connessione(percorso) as c:
         if codice:
+            precedente = c.execute("SELECT prossimo_rinnovo, frequenza FROM abbonamenti WHERE uuid = ?",
+                                   (codice,)).fetchone()
             c.execute("UPDATE abbonamenti SET nome=?, importo_cent=?, frequenza=?, prossimo_rinnovo=?, conto=?, categoria=?, "
                       "fine_prova=?, nota=?, attivo=?, demo=?, modificato=? WHERE uuid=?", (*valori, ora, codice))
+            # rinnovo o frequenza cambiati da te: il giorno del mese si riprende dalla data del prossimo rinnovo
+            if rinnovo and (precedente is None or precedente[0] != rinnovo or precedente[1] != valori[2]):
+                c.execute("UPDATE abbonamenti SET giorno_rinnovo = ? WHERE uuid = ?", (int(rinnovo[8:10]), codice))
         else:
             codice = db.nuovo_uuid()
             c.execute("INSERT INTO abbonamenti (uuid, nome, importo_cent, frequenza, prossimo_rinnovo, conto, categoria, "
-                      "fine_prova, nota, attivo, demo, creato, modificato) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                      (codice, *valori, ora, ora))
+                      "fine_prova, nota, attivo, demo, creato, modificato, giorno_rinnovo) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (codice, *valori, ora, ora, int(rinnovo[8:10]) if rinnovo else None))
     return codice
+
+
+def abbonamenti_con_nome(nome: str, escluso: str | None = None, percorso=None) -> list[str]:
+    """Abbonamenti attivi con lo stesso nome (maiuscole e spazi a parte): per avvisare dei doppioni."""
+    chiave = " ".join(str(nome or "").lower().split())
+    df = abbonamenti(percorso)
+    return [r["nome"] for r in df.to_dict("records")
+            if " ".join(r["nome"].lower().split()) == chiave and r["uuid"] != escluso]
 
 
 def elimina_abbonamento(codice: str, percorso=None) -> None:
@@ -577,28 +593,87 @@ def elimina_abbonamento(codice: str, percorso=None) -> None:
         c.execute("UPDATE abbonamenti SET eliminato = ?, modificato = ? WHERE uuid = ?", (db.adesso(), db.adesso(), codice))
 
 
-def _avanza(giorno: date, frequenza: str) -> date:
-    t = pd.Timestamp(giorno)
-    passo = {"settimanale": pd.DateOffset(weeks=1), "mensile": pd.DateOffset(months=1),
-             "trimestrale": pd.DateOffset(months=3), "semestrale": pd.DateOffset(months=6),
-             "annuale": pd.DateOffset(years=1)}[frequenza]
-    return (t + passo).date()
+_PASSI = {"settimanale": pd.DateOffset(weeks=1), "mensile": pd.DateOffset(months=1),
+          "trimestrale": pd.DateOffset(months=3), "semestrale": pd.DateOffset(months=6),
+          "annuale": pd.DateOffset(years=1)}
+_GIORNI_PERIODO = {"settimanale": 7, "mensile": 30, "trimestrale": 91, "semestrale": 182, "annuale": 365}
 
 
-def registra_pagamento(codice: str, giorno=None, percorso=None) -> str:
-    """Registra il pagamento del rinnovo come uscita sul conto dell'abbonamento e sposta il prossimo rinnovo."""
+def _avanza(giorno: date, frequenza: str, giorno_mese: int | None = None) -> date:
+    """La scadenza successiva. Con «giorno_mese» (il giorno del primo rinnovo) un rinnovo al 31 torna al 31
+    nei mesi che lo hanno invece di scivolare per sempre al 28."""
+    prossimo = (pd.Timestamp(giorno) + _PASSI[frequenza]).date()
+    if giorno_mese and frequenza != "settimanale":
+        ultimo = calendar.monthrange(prossimo.year, prossimo.month)[1]
+        prossimo = prossimo.replace(day=min(int(giorno_mese), ultimo))
+    return prossimo
+
+
+class GiaPagato(ErroreBilancio):
+    """C'è già un pagamento recente di questo abbonamento: serve una conferma per registrarne un altro."""
+
+    def __init__(self, messaggio: str, giorno: date):
+        super().__init__(messaggio)
+        self.giorno = giorno
+
+
+def giorno_pagamento_proposto(previsto: date | None, oggi: date | None = None) -> date:
+    """Il rinnovo previsto se cade entro una settimana da oggi (prima o dopo), altrimenti oggi."""
+    oggi = oggi or date.today()
+    if previsto and abs((previsto - oggi).days) <= 7:
+        return min(previsto, oggi)   # mai nel futuro
+    return oggi
+
+
+def registra_pagamento(codice: str, giorno=None, percorso=None, conto: str | None = None,
+                       forza: bool = False) -> str:
+    """Registra il pagamento del rinnovo come uscita sul conto dell'abbonamento e sposta il prossimo rinnovo.
+
+    Senza conto: se c'è un solo conto si usa quello (e lo si ricorda), altrimenti serve sceglierlo. Se lo stesso
+    abbonamento risulta già pagato da poco (metà del periodo) solleva GiaPagato, a meno di forza=True: così un
+    doppio clic non registra due pagamenti e non sposta il rinnovo di due periodi."""
     a = abbonamenti(percorso, tutti=True).set_index("uuid").loc[codice]
-    if not a["conto"]:
-        raise ErroreBilancio("Indica su quale conto viene addebitato l'abbonamento.")
+    conto = conto or a["conto"]
+    if not conto:
+        attivi = conti(percorso)
+        if len(attivi) == 1:
+            conto = attivi["uuid"].iloc[0]
+        else:
+            raise ErroreBilancio("Indica su quale conto viene addebitato l'abbonamento.")
     previsto = a["prossimo_rinnovo"]
-    giorno = _giorno(giorno) if giorno else min(previsto or date.today(), date.today())
-    mov = salva_movimento({"conto": a["conto"], "data": giorno, "importo": -a["importo"], "descrizione": a["nome"],
+    giorno = _giorno(giorno) if giorno else giorno_pagamento_proposto(previsto)
+    if not forza:
+        finestra = max(3, _GIORNI_PERIODO.get(a["frequenza"], 30) // 2)
+        with db.connessione(percorso) as c:
+            ultimo = c.execute("SELECT MAX(data) FROM movimenti WHERE abbonamento = ? AND eliminato IS NULL",
+                               (codice,)).fetchone()[0]
+        if ultimo and abs((date.fromisoformat(ultimo) - giorno).days) < finestra:
+            quando = date.fromisoformat(ultimo)
+            raise GiaPagato(f"Hai già registrato un pagamento di {a['nome']} il {quando:%d/%m/%Y}.", quando)
+    mov = salva_movimento({"conto": conto, "data": giorno, "importo": -a["importo"], "descrizione": a["nome"],
                            "controparte": a["nome"], "categoria": a["categoria"], "abbonamento": codice}, percorso)
-    prossimo = _avanza(previsto or giorno, a["frequenza"])  # il calendario dei rinnovi resta quello
     with db.connessione(percorso) as c:
-        c.execute("UPDATE abbonamenti SET prossimo_rinnovo = ?, modificato = ? WHERE uuid = ?",
-                  (prossimo.isoformat(), db.adesso(), codice))
+        giorno_mese = c.execute("SELECT giorno_rinnovo FROM abbonamenti WHERE uuid = ?", (codice,)).fetchone()[0]
+    prossimo = _avanza(previsto or giorno, a["frequenza"], giorno_mese)  # il calendario dei rinnovi resta quello
+    while prossimo <= giorno and previsto and previsto < giorno - timedelta(days=_GIORNI_PERIODO[a["frequenza"]]):
+        # rinnovo rimasto molto indietro: il prossimo è la prima data del calendario dopo il pagamento
+        prossimo = _avanza(prossimo, a["frequenza"], giorno_mese)
+    with db.connessione(percorso) as c:
+        c.execute("UPDATE abbonamenti SET prossimo_rinnovo = ?, conto = COALESCE(conto, ?), modificato = ? "
+                  "WHERE uuid = ?", (prossimo.isoformat(), conto, db.adesso(), codice))
     return mov
+
+
+def annulla_pagamento(movimento: str, rinnovo_prima: date | None, codice: str, percorso=None,
+                      rinnovo_dopo: date | None = None) -> None:
+    """Annulla un pagamento appena registrato: elimina il movimento e rimette il rinnovo di prima (solo se nel
+    frattempo non l'hai cambiato tu)."""
+    elimina_movimento(movimento, percorso)
+    with db.connessione(percorso) as c:
+        attuale = c.execute("SELECT prossimo_rinnovo FROM abbonamenti WHERE uuid = ?", (codice,)).fetchone()
+        if rinnovo_dopo is None or (attuale and attuale[0] == rinnovo_dopo.isoformat()):
+            c.execute("UPDATE abbonamenti SET prossimo_rinnovo = ?, modificato = ? WHERE uuid = ?",
+                      (rinnovo_prima.isoformat() if rinnovo_prima else None, db.adesso(), codice))
 
 
 def totale_abbonamenti(percorso=None) -> dict:

@@ -44,7 +44,8 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         [
             "Aggiungi acquisti, vendite e dividendi a mano o importali da un file CSV o Excel (c'è un modello).",
             "Il rendimento è «ponderato per il tempo»: i versamenti non lo gonfiano.",
-            "Lo stop può essere fisso sul prezzo di carico o «che sale col massimo».",
+            "Lo stop può essere fisso sotto il prezzo medio (predefinito), «che sale col massimo» oppure il prezzo "
+            "esatto del tuo ordine sul broker: si sceglie per ogni titolo.",
             "«Netto se vendessi oggi» toglie al guadagno le commissioni di vendita e le tasse, titolo per titolo.",
             "Gli avvisi personalizzati (prezzo, stop, segnali) arrivano come notifiche di Windows.",
             "I dati dimostrativi DEMO servono a provare l'app e si cancellano con un clic.",
@@ -128,6 +129,23 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.15.0", [
+        "Numeri letti sempre allo stesso modo: «1.500» negli importi è millecinquecento, «12.5» è 12,50; per "
+        "prezzi e quantità come «1.250» l'app chiede quale intendi. «inf» e date impossibili non sono accettati.",
+        "Estratti più robusti: Excel di Poste con importi numerici letti bene, righe eliminate da te che non "
+        "tornano reimportando (puoi rimetterle spuntandole), due ordini uguali dello stesso giorno restano due, "
+        "messaggi d'errore solo in italiano.",
+        "Valute: un'azione in dollari comprata in euro è valutata col cambio BCE; senza cambio i titoli restano "
+        "fuori dal totale (segnato «parziale»), mai contati 1 a 1.",
+        "Stop come sul broker: fisso sotto il prezzo medio (predefinito), che sale col massimo, oppure il prezzo "
+        "del tuo ordine.",
+        "Abbonamenti: «Pagato» non registra due volte lo stesso pagamento, si può annullare, propone la data del "
+        "rinnovo; i rinnovi al 31 non scivolano più al 28.",
+        "Pianifica prudente: rendimento ipotetico per tipo di titolo, «come nel passato» solo con almeno 3 anni "
+        "di prezzi e con un tetto del 12%, valori netti di tasse e bollo; calcolatore del piano corretto.",
+        "Il tuo rendimento annuo personale nel Portafoglio; «da inizio anno» calcolato dal 31 dicembre; segnali "
+        "più severi e nella pagina iniziale solo quelli con un vantaggio storico chiaro.",
+    ]),
     ("0.14.2", [
         "«Cambia cartella» sposta solo i file di Local Finance: gli altri file della cartella non vengono più "
         "toccati. Se scegli una cartella che contiene già altri file, i dati vanno nella sottocartella "

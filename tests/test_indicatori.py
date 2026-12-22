@@ -171,7 +171,8 @@ def test_scheda_completa():
     for chiave in ("ultimo", "periodi", "rendimento_annuo", "volatilita", "sharpe", "sortino",
                    "massimo_drawdown", "drawdown_corrente", "intervallo_52s", "mensili", "perdita_a_rischio_mensile"):
         assert sc[chiave] is not None, chiave
-    assert sc["anni"] == pytest.approx(12, abs=0.01)
+    serie = dati.serie_demo("DEMO · Crescita")
+    assert sc["anni"] == pytest.approx((serie.index[-1] - serie.index[0]).days / 365.25)   # anni di calendario
     with pytest.raises(ValueError):
         ind.scheda(pd.Series([1.0], index=pd.to_datetime(["2025-01-01"])))
 
@@ -202,3 +203,12 @@ def test_tabella_confronto():
     riga = t.set_index("strumento").loc["DEMO · Volatile"]
     assert riga["volatilita"] == pytest.approx(0.32, abs=1e-6) and riga["massimo_drawdown"] < -0.3
     assert not math.isnan(riga["rsi"])
+
+
+def test_annualizzazione_su_giorni_di_calendario():
+    """Cripto (7 giorni su 7) e dati settimanali: prima si contavano sempre 252 osservazioni l'anno."""
+    giorni = pd.date_range("2020-01-01", periods=3 * 365 + 1, freq="D")
+    cripto = pd.Series(100 * 1.10 ** (np.arange(len(giorni)) / 365), index=giorni)
+    assert ind.rendimento_annuo(cripto) == pytest.approx(0.10, abs=0.002)
+    settimane = cripto.iloc[::7]
+    assert ind.rendimento_annuo(settimane) == pytest.approx(0.10, abs=0.002)
