@@ -340,3 +340,21 @@ def test_messaggio_vuoto_senza_mirino_e_senza_tracce(qtbot):
     assert not getattr(g, "_vuoto", False)
     g.linee([{"nome": "T", "date": pd.date_range("2025-01-01", periods=1), "valori": [1.0]}])
     assert g._vuoto and g._voce_mouse(0) is None
+
+
+@pytest.mark.parametrize("pence, atteso", [(225.0, 2.25), (1125.0, 11.25), (450.0, 4.5)])
+def test_pence_anche_dopo_grandi_movimenti_e_nel_grafico(pence, atteso):
+    o.salva({"data": date(2025, 1, 2), "ticker": "BP.L", "tipo": "acquisto", "quantita": 100, "prezzo": 4.5,
+             "valuta": "GBP"})
+    db.registra_strumento("BP.L", valuta="GBP", fonte="stooq")
+    db.salva_prezzi("BP.L", pd.DataFrame({"chiusura": [450.0, pence]},
+                                         index=pd.DatetimeIndex(["2025-01-03", "2025-01-06"], name="data")), fonte="stooq")
+    r = o.valuta().posizioni.set_index("ticker").loc["BP.L"]
+    assert r["prezzo"] == pytest.approx(atteso)
+    serie = o.serie_valore(fino_a=date(2025, 1, 6))
+    assert serie["valore"].max() < 2000
+
+
+def test_avviso_stop_con_prezzi_minuscoli():
+    from finanza.panoramica import _e
+    assert _e(0.0000643) == "0,0000643" and _e(1234.5) == "1.234,50"

@@ -24,7 +24,9 @@ def _nome(r) -> str:
 
 
 def _e(x: float) -> str:
-    return f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    from .formati import decimali_prezzo
+    d = decimali_prezzo(x)
+    return f"{x:,.{d}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 _CACHE_SEGNALI: dict[tuple, list] = {}

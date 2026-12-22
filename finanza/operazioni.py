@@ -457,7 +457,14 @@ def categoria(tipo: str | None, nome: str | None = "") -> str:
 
 def _prezzi(ticker: str, percorso=None) -> pd.Series:
     s = db.carica_prezzi(ticker, percorso)
-    return s[s > 0]
+    s = s[s > 0]
+    info = db.strumento(ticker, percorso) or {}
+    if len(s) and not info.get("valuta_fonte") and info.get("fonte") not in ("csv", FONTE_DEMO) \
+            and db.sembra_in_pence(ticker, float(s.iloc[-1]), percorso):
+        # prezzi di Londra ancora salvati in pence: corretti qui (totali e grafici) fino al prossimo aggiornamento
+        s = s / 100
+        s.attrs["in_pence"] = True
+    return s
 
 
 @dataclass
@@ -522,11 +529,7 @@ def valuta(percorso=None) -> Valutazione:
             pmc = s["costo"] / s["quantita"]
         else:   # prezzo medio espresso nella valuta della quotazione, per confrontarlo con il prezzo e lo stop
             pmc = s["costo_eur"] * fx / s["quantita"] if fx == fx else float("nan")
-        if not da_operazione and t.upper().endswith(".L") and pmc > 0 and 60 <= prezzo / pmc <= 160:
-            # prezzi di Londra ancora salvati in pence (fonte che non lo dice): fino al prossimo aggiornamento
-            prezzo /= 100
-            precedente = precedente / 100 if precedente else precedente
-            massimo = massimo / 100 if massimo else massimo
+        if not da_operazione and prezzi.attrs.get("in_pence"):
             in_pence.append(t)
         valore = s["quantita"] * prezzo
         piano = (imp.get("tipo") or "Azione") == "PAC"

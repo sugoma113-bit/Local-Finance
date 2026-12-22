@@ -322,17 +322,7 @@ def _scarica(fonte: str, ticker: str, inizio: date | None, oggi: date, percorso)
 
 
 def _in_pence(ticker: str, ultimo: float, percorso=None) -> bool:
-    """Titolo di Londra con prezzi che sembrano in pence: circa 100 volte il prezzo delle tue operazioni.
-    (Yahoo lo dice da sé; le altre fonti no.) Un titolo salito davvero di 60–160 volte è praticamente impossibile."""
-    if not str(ticker).upper().endswith(".L") or not (ultimo > 0):
-        return False
-    with db.connessione(percorso) as c:
-        prezzi = [r[0] for r in c.execute("SELECT prezzo FROM operazioni WHERE ticker = ? AND tipo != 'dividendo' "
-                                          "AND prezzo > 0", (db.normalizza_ticker(ticker),))]
-    if not prezzi:
-        return False
-    rapporto = ultimo / float(np.median(prezzi))
-    return 60 <= rapporto <= 160
+    return db.sembra_in_pence(ticker, ultimo, percorso)
 
 
 def _scarto_max(a: pd.Series, b: pd.Series) -> float | None:

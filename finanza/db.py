@@ -721,6 +721,26 @@ def salva_posizioni(df: pd.DataFrame, percorso=None, stop_predefinito: float = S
 
 # ---------------------------------------------------------------- strumenti
 
+def sembra_in_pence(ticker: str, ultimo: float, percorso=None) -> bool:
+    """Titolo di Londra con prezzi che sembrano in pence (le fonti diverse da Yahoo non lo dicono): il prezzo è
+    fra 30 e 300 volte quello delle tue operazioni. In sterline vorrebbe dire un titolo salito di 30–300 volte,
+    praticamente impossibile; in pence copre un titolo sceso fino al −70% o salito fino al +200%."""
+    try:
+        ultimo = float(ultimo)
+    except (TypeError, ValueError):
+        return False
+    if not str(ticker).upper().endswith(".L") or not (ultimo > 0):
+        return False
+    with connessione(percorso) as c:
+        prezzi = [r[0] for r in c.execute("SELECT prezzo FROM operazioni WHERE ticker = ? AND tipo != 'dividendo' "
+                                          "AND prezzo > 0", (normalizza_ticker(ticker),))]
+    if not prezzi:
+        return False
+    prezzi.sort()
+    mediano = prezzi[len(prezzi) // 2] if len(prezzi) % 2 else (prezzi[len(prezzi) // 2 - 1] + prezzi[len(prezzi) // 2]) / 2
+    return 30 <= ultimo / mediano <= 300
+
+
 def registra_strumento(
     ticker: str,
     nome: str | None = None,
