@@ -34,6 +34,7 @@ from finanza import db, fiscale, fondamentali
 from finanza import grafici as calcoli
 from finanza import segnali as motore_segnali
 from finanza.indicatori import pulisci
+from finanza.formati import decimali_prezzo
 
 from .crea_grafico import DialogoCreaGrafico
 from .grafici_widget import GraficoPrezzi, GraficoSemplice, TabellaMensile, numero, periodo_rapido_per
@@ -741,13 +742,22 @@ class PaginaAnalisi(PaginaBase):
         self.aggiorna_numeri()
 
     # ============================================================== numeri
+    def _valuta(self) -> str:
+        """Valuta dei prezzi del simbolo scelto (la stessa del Portafoglio); vuota per serie dimostrative."""
+        if not self.ticker or db.strumento(self.ticker) is None:
+            return ""
+        try:
+            from finanza.operazioni import valuta_titolo
+            return valuta_titolo(self.ticker)
+        except Exception:  # noqa: BLE001
+            return (db.strumento(self.ticker) or {}).get("valuta") or ""
+
     def aggiorna_numeri(self) -> None:
         if self.inizio is None or len(self._chiusure) == 0:
             return
         n = calcoli.numeri_chiave(self._chiusure, self.inizio, self.fine, self.periodo_rapido)
-        info = db.strumento(self.ticker) or {}
-        valuta = info.get("valuta") or ""
-        d = 4 if (n["prezzo"] or 0) < 1 else 2
+        valuta = self._valuta()
+        d = decimali_prezzo(n["prezzo"] or 0)
         self.valore_prezzo.setText(f"{numero(n['prezzo'], d)} {valuta}".strip())
         self.sotto_prezzo.setText(f"{_pct(n['variazione_giorno'])} rispetto al giorno prima · "
                                   f"{n['data']:%d/%m/%Y}" if n["data"] else "")
@@ -849,10 +859,10 @@ class PaginaAnalisi(PaginaBase):
         massimo = float(calcoli.taglia(self._chiusure, self.inizio, self.fine).max())
         livello = massimo * (1 - stop / 100)
         distanza = ultimo / livello - 1
-        info = db.strumento(self.ticker) or {}
-        valuta = info.get("valuta") or ""
+        valuta = self._valuta()
         testo = (f"Con uno stop del {numero(stop, 1)}% che segue il prezzo, partendo dal massimo del periodo "
-                 f"({numero(massimo)} {valuta}) lo stop sarebbe a <b>{numero(livello)} {valuta}</b>: ")
+                 f"({numero(massimo, decimali_prezzo(massimo))} {valuta}) lo stop sarebbe a "
+                 f"<b>{numero(livello, decimali_prezzo(livello))} {valuta}</b>: ")
         if distanza >= 0:
             testo += f"il prezzo attuale è {_pct(distanza, False)} sopra."
         else:

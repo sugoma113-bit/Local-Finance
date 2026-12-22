@@ -290,7 +290,8 @@ class PaginaPanoramica(PaginaBase):
         inizio, fine = calcoli.intervallo(self.periodo, p.index[0].date(), p.index[-1].date())
         p = calcoli.taglia(p, max(inizio, p.index[0].date()), fine)
         if len(p):
-            self.grafico.linee([{"nome": "Patrimonio netto", "date": p.index, "valori": p["totale"].to_numpy()}])
+            self.grafico.linee([{"nome": "Patrimonio netto", "date": p.index, "valori": p["totale"].to_numpy()}],
+                              scala_minima=True)
 
     def aggiorna_mese(self, ha_conti: bool, oggi: date) -> None:
         nome = MESI[oggi.month - 1]

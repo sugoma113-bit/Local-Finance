@@ -318,6 +318,7 @@ def valuta_quotazione(ticker: str, strumento: dict | None, valuta_operazioni: st
     """La valuta dei prezzi salvati del titolo.
 
     - prezzi importati da un file (o dimostrativi): la valuta indicata all'importazione;
+    - la valuta indicata dalla fonte dei prezzi, se l'ha detta (Yahoo: sterline, dollari, pence già convertiti);
     - simboli con la valuta nel nome («BTC-EUR», «ETH-USD»): quella;
     - simboli con il suffisso di una borsa («VWCE.DE» → EUR, «ENI.MI» → EUR, «.SW» → CHF): quella della borsa;
     - simboli americani senza suffisso («AAPL», «BRK.B»): USD, anche se pagati in euro su Trade Republic;
@@ -331,6 +332,9 @@ def valuta_quotazione(ticker: str, strumento: dict | None, valuta_operazioni: st
     salvata = info.get("valuta") if isinstance(info.get("valuta"), str) and info.get("valuta").strip() else None
     if fonte in ("csv", FONTE_DEMO):
         return db.normalizza_valuta(salvata or valuta_operazioni)
+    detta = info.get("valuta_fonte")
+    if fonte and isinstance(detta, str) and detta.strip():   # la fonte dei prezzi ha detto la valuta
+        return db.normalizza_valuta(detta)
     t = (ticker or "").strip().upper()
     m = re.fullmatch(r"[A-Z0-9]{2,10}-([A-Z]{3,4})", t)
     if m and m.group(1) in _CODICI_VALUTA:
@@ -344,6 +348,17 @@ def valuta_quotazione(ticker: str, strumento: dict | None, valuta_operazioni: st
     if salvata and db.normalizza_valuta(salvata) != "EUR":
         return db.normalizza_valuta(salvata)
     return db.normalizza_valuta(valuta_operazioni)
+
+
+def valuta_titolo(ticker: str, percorso=None) -> str:
+    """La valuta dei prezzi salvati di un titolo, decisa in un solo posto (valuta_quotazione): la usano
+    Portafoglio, Analisi, Pianifica e Rapporto, così un titolo americano comprato in euro resta in dollari."""
+    t = db.normalizza_ticker(ticker)
+    info = db.strumento(t, percorso)
+    with db.connessione(percorso) as c:
+        r = c.execute("SELECT valuta FROM operazioni WHERE ticker = ? AND tipo != 'dividendo' "
+                      "ORDER BY data DESC, creato DESC LIMIT 1", (t,)).fetchone()
+    return valuta_quotazione(t, info, (r[0] if r and r[0] else None) or (info or {}).get("valuta") or "EUR")
 
 
 # ------------------------------------------------------------------------ calcoli
@@ -471,6 +486,7 @@ def valuta(percorso=None) -> Valutazione:
     strumenti = {r["ticker"]: r for r in db.carica_strumenti(percorso).to_dict("records")}
     modi_stop = db.impostazioni_stop(percorso)
     righe, chiuse, senza_prezzi = [], [], []
+    in_pence: list[str] = []
     ultimo_op_prezzo = {}
     for r in ops.itertuples():
         if r.tipo != "dividendo":
@@ -501,12 +517,18 @@ def valuta(percorso=None) -> Valutazione:
         # senza storico il prezzo è quello dell'ultima operazione, nella sua valuta
         valuta_q = valuta_ultima if da_operazione else valuta_quotazione(t, st, s["valuta"])
         fx = cambi.al(valuta_q)
-        valore = s["quantita"] * prezzo
         stessa_valuta = s["valute"] == {valuta_q}
         if stessa_valuta:
             pmc = s["costo"] / s["quantita"]
         else:   # prezzo medio espresso nella valuta della quotazione, per confrontarlo con il prezzo e lo stop
             pmc = s["costo_eur"] * fx / s["quantita"] if fx == fx else float("nan")
+        if not da_operazione and t.upper().endswith(".L") and pmc > 0 and 60 <= prezzo / pmc <= 160:
+            # prezzi di Londra ancora salvati in pence (fonte che non lo dice): fino al prossimo aggiornamento
+            prezzo /= 100
+            precedente = precedente / 100 if precedente else precedente
+            massimo = massimo / 100 if massimo else massimo
+            in_pence.append(t)
+        valore = s["quantita"] * prezzo
         piano = (imp.get("tipo") or "Azione") == "PAC"
         modo, prezzo_stop, valuta_stop = modi_stop.get(t, (db.MODO_STOP_PREDEFINITO, None, None))
         stop_in_quotazione = prezzo_stop
@@ -574,6 +596,7 @@ def valuta(percorso=None) -> Valutazione:
         "parziale": bool(esclusi or esclusi_chiusi or dividendi_esclusi), "esclusi": esclusi + esclusi_chiusi,
         "dividendi_esclusi": dividendi_esclusi,
         "cambi_vecchi": cambi.cambi_vecchi(),
+        "in_pence": in_pence,
     }
     return Valutazione(pos, pd.DataFrame(chiuse, columns=["ticker", "nome", "realizzato_eur", "dividendi_eur", "demo"]),
                        totali, sorted(cambi.mancanti), senza_prezzi)
@@ -761,6 +784,8 @@ class LetturaFile:
     errori: list[str]
     colonne_riconosciute: list[str]
     avvisi: list[str] = field(default_factory=list)   # come ho letto numeri e date dubbi, righe uguali
+    # colonne di quantità o prezzi con numeri come «1.250»: da chiedere (colonna, nome, esempio, decimale, migliaia)
+    domande: list[dict] = field(default_factory=list)
 
 
 def _data(testo, formato: str | None = None) -> date | None:
@@ -781,8 +806,17 @@ def _data(testo, formato: str | None = None) -> date | None:
         return None
 
 
-def leggi_file(file_o_percorso) -> LetturaFile:
-    """Legge un CSV (o Excel) di operazioni: colonne riconosciute anche in inglese, numeri con virgola o punto."""
+def leggi_file(file_o_percorso, scelte: dict[str, str] | None = None) -> LetturaFile:
+    """Legge un CSV (o Excel) di operazioni: colonne riconosciute anche in inglese, numeri con virgola o punto.
+
+    Quantità e prezzi come «1.250» (mille o uno virgola 25?) finiscono in `domande`; `scelte` dà la risposta per
+    colonna: «decimale» o «migliaia». Senza risposta si leggono col separatore come decimale e si avvisa."""
+    scelte = scelte or {}
+    if hasattr(file_o_percorso, "seek"):
+        try:
+            file_o_percorso.seek(0)
+        except (OSError, ValueError):
+            pass
     nome = str(getattr(file_o_percorso, "name", file_o_percorso)).lower()
     if isinstance(file_o_percorso, (bytes, bytearray)):
         vuoto = not bytes(file_o_percorso).strip()
@@ -839,21 +873,28 @@ def leggi_file(file_o_percorso) -> LetturaFile:
     avvisi = []
     nomi_colonne = {"quantita": "quantità", "prezzo": "prezzo", "importo": "importo", "costi": "costi",
                     "tasse": "tasse"}
+    domande = []
     for c, stile in stili.items():
         if stile == "incerto" and c in ("importo", "costi", "tasse"):
             stili[c] = "incerto_migliaia"   # importi in euro: «1.500» è millecinquecento, come in tutta l'app
-        elif stile == "incerto":
-            esempio = next((str(v) for v in df[c].dropna() if "." in str(v)), "")
-            letto = esempio.replace(".", ",")
-            avvisi.append(f"Colonna {nomi_colonne[c]}: numeri come «{esempio}» possono voler dire migliaia o "
-                          f"decimali. Li ho letti con il punto come decimale («{esempio}» = {letto}, cioè "
-                          f"{letto.split(',')[0]} virgola {letto.split(',')[-1]}): se non è così, correggi il file e "
-                          "riprova.")
-        elif stile == "incerto_virgola":
-            esempio = next((str(v) for v in df[c].dropna() if "," in str(v)), "")
-            avvisi.append(f"Colonna {nomi_colonne[c]}: numeri come «{esempio}» possono voler dire decimali o migliaia. "
-                          f"Li ho letti all'italiana, con la virgola come decimale («{esempio}» = "
-                          f"{esempio.split(',')[0]} virgola {esempio.split(',')[-1]}): se non è così, correggi il file.")
+        elif stile in ("incerto", "incerto_virgola"):
+            sep = "." if stile == "incerto" else ","
+            esempio = next((str(v).strip() for v in df[c].dropna() if sep in str(v)), "")
+            intero, parte = (esempio.lstrip("-").split(sep) + [""])[:2]
+            decimale = float(f"{intero}.{parte}") if intero.isdigit() and parte.isdigit() else None
+            migliaia = float(f"{intero}{parte}") if intero.isdigit() and parte.isdigit() else None
+            scelta = scelte.get(c)
+            if scelta == "migliaia":
+                stili[c] = "incerto_migliaia" if stile == "incerto" else "inglese"
+                avvisi.append(f"Colonna {nomi_colonne[c]}: «{esempio}» letto come {_testo_numero(migliaia)}, come hai scelto.")
+            elif scelta == "decimale":
+                avvisi.append(f"Colonna {nomi_colonne[c]}: «{esempio}» letto come {_testo_numero(decimale)}, come hai scelto.")
+            else:
+                domande.append({"colonna": c, "nome": nomi_colonne[c], "esempio": esempio,
+                                "decimale": decimale, "migliaia": migliaia})
+                avvisi.append(f"Colonna {nomi_colonne[c]}: numeri come «{esempio}» possono voler dire migliaia o "
+                              f"decimali. Li ho letti come {_testo_numero(decimale)}: se non è così, correggi il file e "
+                              "riprova.")
         elif stile == "misto":
             avvisi.append(f"Colonna {nomi_colonne[c]}: numeri scritti in modi diversi (con la virgola e con il "
                           "punto): li ho letti uno per uno. Controlla l'anteprima.")
@@ -916,7 +957,15 @@ def leggi_file(file_o_percorso) -> LetturaFile:
         avvisi.append(("1 riga è uguale a un'altra" if uguali == 1 else f"{uguali} righe sono uguali ad altre") +
                       " (stesso giorno, titolo, quantità e prezzo): le importo tutte, come ordini separati "
                       "(per esempio due rate del piano di accumulo).")
-    return LetturaFile(righe, errori, sorted(usate), avvisi)
+    return LetturaFile(righe, errori, sorted(usate), avvisi, domande)
+
+
+def _testo_numero(x) -> str:
+    """1250.0 → «1.250», 1.25 → «1,25» (per spiegare come è stato letto un numero)."""
+    if x is None:
+        return "—"
+    testo = f"{x:,.6f}".rstrip("0").rstrip(".")
+    return testo.replace(",", "§").replace(".", ",").replace("§", ".")
 
 
 def _impronta(op: dict) -> tuple:

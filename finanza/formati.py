@@ -22,6 +22,21 @@ def _separatori(testo: str) -> str:
     return testo.replace(",", "§").replace(".", ",").replace("§", ".")
 
 
+def decimali_prezzo(valore) -> int:
+    """Decimali per un prezzo: 2 da 1 in su, 4 fino a 0,01, sotto almeno tre cifre significative
+    (0,0000643 e non «0,0000»), al massimo 10."""
+    import math
+    try:
+        x = abs(float(valore))
+    except (TypeError, ValueError):
+        return 2
+    if not math.isfinite(x) or x == 0 or x >= 1:
+        return 2
+    if x >= 0.01:
+        return 4
+    return min(10, -math.floor(math.log10(x)) + 2)
+
+
 def euro(valore, decimali: int = 0) -> str:
     if _manca(valore):
         return "—"

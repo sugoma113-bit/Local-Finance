@@ -11,11 +11,12 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from . import backtest, db, dimensionamento, macro, operazioni
+from . import backtest, db, dimensionamento, indicatori, macro, operazioni
 from . import simulazione as sim
 from .formati import importo
 
 PORTAFOGLIO = "__portafoglio__"
+GIORNI_ANNO_BORSA = 252
 GIORNI_MINIMI = 60
 ANNI_MINIMI_PASSATO = 3          # sotto, il rendimento «come nel passato» non è credibile
 RENDIMENTO_MASSIMO_PASSATO = 0.12  # tetto (±12% annuo) al rendimento preso dal passato
@@ -45,6 +46,7 @@ class Storico:
     dal: pd.Timestamp
     al: pd.Timestamp
     in_euro: bool           # False se mancava il cambio per convertire
+    gaussiano: bool = False  # dati settimanali o mensili: rendimenti giornalieri ricostruiti (media e oscillazione)
 
 
 def fonti(percorso=None) -> list[tuple[str, str]]:
@@ -69,15 +71,36 @@ def storico(chiave: str, percorso=None) -> Storico:
     else:
         prezzi = db.carica_prezzi(chiave, percorso)
         prezzi = prezzi[prezzi > 0]
-        valuta = (db.strumento(chiave, percorso) or {}).get("valuta") or "EUR"
+        valuta = operazioni.valuta_titolo(chiave, percorso)
         s, in_euro = macro.in_euro(prezzi, valuta, percorso) if valuta != "EUR" else (prezzi, True)
         nome = chiave
     s = s.dropna()
-    r = np.log(s / s.shift(1)).dropna().to_numpy()
-    r = r[np.isfinite(r)]
+    s = s[s > 0]
+    # la simulazione ragiona in giorni di borsa (252 l'anno): le serie con un'altra frequenza si riportano lì
+    f = indicatori.osservazioni_per_anno(s) if len(s) >= 3 else float(GIORNI_ANNO_BORSA)
+    gaussiano = False
+    if f > 262:
+        # cripto, 7 giorni su 7: si tengono i giorni feriali; il movimento del fine settimana finisce nel lunedì
+        s = s.reindex(pd.bdate_range(s.index[0], s.index[-1])).ffill().dropna()
+    if f < 200:
+        # dati settimanali o mensili: rendimenti giornalieri con la stessa media e la stessa oscillazione annua
+        # (allargare a giorni con valori ripetuti creerebbe giorni fermi e salti finti)
+        rp = np.log(s / s.shift(1)).dropna().to_numpy()
+        rp = rp[np.isfinite(rp)]
+        if len(rp) < 24:
+            raise ValueError(f"Servono più prezzi per simulare {nome}: ci sono solo {len(rp) + 1} quotazioni.")
+        mu, sigma = float(rp.mean() * f), float(rp.std(ddof=1) * math.sqrt(f))
+        n = max(GIORNI_MINIMI + 1, round(indicatori._anni_di_calendario(s) * GIORNI_ANNO_BORSA))
+        z = np.random.default_rng(7).standard_normal(n)
+        z = (z - z.mean()) / z.std(ddof=1)
+        r = mu / GIORNI_ANNO_BORSA + z * sigma / math.sqrt(GIORNI_ANNO_BORSA)
+        gaussiano = True
+    else:
+        r = np.log(s / s.shift(1)).dropna().to_numpy()
+        r = r[np.isfinite(r)]
     if len(r) < GIORNI_MINIMI:
         raise ValueError(f"Servono almeno {GIORNI_MINIMI} giorni di prezzi per simulare {nome}.")
-    return Storico(chiave, nome, r, s.index[0], s.index[-1], in_euro)
+    return Storico(chiave, nome, r, s.index[0], s.index[-1], in_euro, gaussiano)
 
 
 def inflazione_attuale(percorso=None) -> tuple[float, str]:
@@ -136,7 +159,7 @@ def simula(chiave: str, capitale: float, versamento: float, anni: int, casualita
             rendimento_annuo = math.copysign(RENDIMENTO_MASSIMO_PASSATO, passato)
             limitato = True
     anni_storia = (st.al - st.dal).days / 365.25
-    rendimenti, metodo, oscillazioni_tipiche = st.rendimenti, "blocchi", None
+    rendimenti, metodo, oscillazioni_tipiche = st.rendimenti, ("gaussiano" if st.gaussiano else "blocchi"), None
     if anni_storia < 1:
         # con meno di un anno di prezzi i «blocchi» del passato non sono rappresentativi (e spostano il risultato
         # lontano dal rendimento scelto): si usano le oscillazioni tipiche del tipo di strumento, centrate
@@ -164,6 +187,9 @@ def simula(chiave: str, capitale: float, versamento: float, anni: int, casualita
     if oscillazioni_tipiche is not None:
         frasi.insert(0, f"{st.nome} ha meno di un anno di prezzi: per le oscillazioni uso quelle tipiche di "
                         f"{_categoria(chiave, percorso).lower()} (circa {oscillazioni_tipiche * 100:.0f}% l'anno).")
+    if st.gaussiano and oscillazioni_tipiche is None:
+        frasi.insert(0, f"{st.nome} ha prezzi settimanali o mensili: gli scenari usano la sua oscillazione annua "
+                        "con una distribuzione normale.")
     if limitato:
         passato_pct = f"{storico_stat['rendimento_annuo'] * 100:.1f}".replace(".", ",")
         if storico_stat["rendimento_annuo"] > 0:

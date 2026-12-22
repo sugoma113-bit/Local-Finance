@@ -36,6 +36,11 @@ def cambi_correnti(valute, percorso=None) -> dict:
     return esito
 
 
+def _valuta_titolo(simbolo: str, percorso=None) -> str:
+    from . import operazioni
+    return operazioni.valuta_titolo(simbolo, percorso)
+
+
 def allinea_stop(valutato: pd.DataFrame, percorso=None) -> pd.DataFrame:
     """Livello e stato dello stop presi dal Portafoglio (operazioni.valuta), l'unico posto che conosce il modo
     dello stop (fisso, col massimo, prezzo dell'ordine) e i massimi: così Analisi, Assistente e Portafoglio
@@ -46,9 +51,26 @@ def allinea_stop(valutato: pd.DataFrame, percorso=None) -> pd.DataFrame:
     except Exception:  # noqa: BLE001 - senza operazioni resta il calcolo semplice
         return valutato
     v = valutato.copy()
+    if len(v) == 0:
+        return v
+    conteggio = v["ticker"].value_counts()
     for i, t in v["ticker"].items():
         if t in pos.index:
             r = pos.loc[t]
+            if conteggio.get(t, 0) == 1:
+                # anche valuta, prezzi e valori: quelli del Portafoglio (titolo in dollari pagato in euro → dollari)
+                for col, sorgente in (("valuta", "valuta"), ("quantita", "quantita"), ("prezzo_carico", "prezzo_medio"),
+                                      ("prezzo_attuale", "prezzo"), ("controvalore", "valore"),
+                                      ("controvalore_eur", "valore_eur"), ("utile_perdita_eur", "guadagno_eur")):
+                    if col in v.columns:
+                        v[col] = v[col].astype(object)
+                        v.at[i, col] = r[sorgente]
+                if "variazione" in v.columns and r["prezzo_medio"] and r["prezzo_medio"] == r["prezzo_medio"]:
+                    v["variazione"] = v["variazione"].astype(object)
+                    v.at[i, "variazione"] = r["prezzo"] / r["prezzo_medio"] - 1
+                if "utile_perdita" in v.columns and r["prezzo_medio"] == r["prezzo_medio"]:
+                    v["utile_perdita"] = v["utile_perdita"].astype(object)
+                    v.at[i, "utile_perdita"] = (r["prezzo"] - r["prezzo_medio"]) * r["quantita"]
             v.at[i, "livello_stop"] = r["livello_stop"]
             v.at[i, "scarto_dallo_stop"] = r["scarto_stop"]
             v.at[i, "stato"] = r["stato_stop"]
@@ -87,7 +109,7 @@ def _storici(simboli: list[str], valute: dict[str, str], percorso=None) -> tuple
         s = db.carica_prezzi(simbolo, percorso)
         if len(s) < 60:
             continue
-        valuta = (db.strumento(simbolo, percorso) or {}).get("valuta") or valute.get(simbolo, "EUR")
+        valuta = valute.get(simbolo) or _valuta_titolo(simbolo, percorso)
         convertita, ok = macro.in_euro(s, valuta, percorso)
         if not ok:
             non_convertiti.append(simbolo)

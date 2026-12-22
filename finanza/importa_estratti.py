@@ -190,6 +190,12 @@ def prepara(lettura: Lettura, conto: str, percorso=None) -> list[Proposta]:
                 quando = ""
             p.stato, p.includi = "eliminata", False
             p.spiegazione = f"L'avevi eliminata{quando}: spuntala se vuoi rimetterla."
+    if lettura.da_controllare:   # saldi del file che non tornano: decidi tu riga per riga
+        for p in proposte:
+            if p.includi:
+                p.includi = False
+                p.spiegazione = (p.spiegazione + " " if p.spiegazione else "") + \
+                    "Controlla l'importo: i saldi del file non tornano."
     return proposte
 
 

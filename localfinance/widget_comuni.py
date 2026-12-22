@@ -47,7 +47,8 @@ def quantita(x) -> str:
 def prezzo(x) -> str:
     if x is None or x != x:
         return "—"
-    decimali = 2 if abs(x) >= 1 else 4
+    from finanza.formati import decimali_prezzo
+    decimali = decimali_prezzo(x)
     return f"{x:,.{decimali}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 

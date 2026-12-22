@@ -83,7 +83,10 @@ def _scegli_lettura(parent, campo: str, testo: str, migliaia: float, decimale: f
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle("Quale numero intendi?")
-    box.setText(f"Nel campo «{campo}» hai scritto «{testo.strip()}».")
+    if campo.startswith("file:"):
+        box.setText(f"Nella colonna «{campo[5:]}» del file ci sono numeri come «{testo.strip()}».")
+    else:
+        box.setText(f"Nel campo «{campo}» hai scritto «{testo.strip()}».")
     box.setInformativeText(f"Intendi {quantita(migliaia)} oppure {quantita(decimale)}?")
     b_migliaia = box.addButton(quantita(migliaia), QMessageBox.ButtonRole.AcceptRole)
     b_decimale = box.addButton(quantita(decimale), QMessageBox.ButtonRole.AcceptRole)
@@ -484,7 +487,7 @@ class DialogoTitolo(QDialog):
             if attuale and prezzo_stop >= attuale and not self._avvisato_stop:
                 self._avvisato_stop = True
                 self.errore.setText(f"Lo stop ({_testo_esatto(prezzo_stop)} {self.valuta_stop}) è sopra il prezzo di "
-                                    f"oggi ({_testo_esatto(round(attuale, 2))} {self.valuta_stop}): scatterebbe subito. "
+                                    f"oggi ({prezzo(attuale)} {self.valuta_stop}): scatterebbe subito. "
                                     "Premi di nuovo Salva per confermare.")
                 return
         try:
@@ -801,6 +804,9 @@ class PaginaPortafoglio(PaginaBase):
         if v.senza_cambio:
             note.append("Manca il cambio BCE per " + ", ".join(v.senza_cambio)
                         + ": quei titoli restano fuori dai totali finché non premi «Aggiorna dati» (mai contati 1:1).")
+        if t.get("in_pence"):
+            note.append("Prezzi di " + ", ".join(t["in_pence"]) + " salvati in pence: li ho divisi per 100. "
+                        "Premi «Aggiorna dati» per riscaricarli in sterline.")
         vecchi = t.get("cambi_vecchi") or {}
         if vecchi:
             note.append("Cambi non aggiornati: " + ", ".join(f"{k} del {d:%d/%m/%Y}" for k, d in sorted(vecchi.items()))
@@ -821,8 +827,9 @@ class PaginaPortafoglio(PaginaBase):
             x = fiscale.netto_se_vendessi(float(r.valore_eur), float(r.costo_eur), regole, titoli_stato=stato)
             commissioni += x["commissione"]
             tasse += x["tassa"]
-        lordo = self.valutazione.totali["guadagno_totale"]
-        return {"commissioni": commissioni, "tasse": tasse, "netto": lordo - commissioni - tasse}
+        # solo le posizioni aperte: su vendite e dividendi già incassati il broker ha già trattenuto le tasse
+        lordo = self.valutazione.totali["guadagno_aperto"]
+        return {"commissioni": commissioni, "tasse": tasse, "netto": lordo - commissioni - tasse, "lordo": lordo}
 
     def aggiorna_netto(self) -> None:
         if not len(self.valutazione.posizioni):
@@ -830,11 +837,13 @@ class PaginaPortafoglio(PaginaBase):
             return
         n = self.calcola_netto()
         colore = self._tema.verde if n["netto"] > 0.005 else self._tema.rosso if n["netto"] < -0.005 else self._tema.testo
-        self.netto_guadagno.setText(f"Netto se vendessi oggi: <b style='color:{colore}'>{euro(n['netto'], segno=True)}"
-                                    "</b>")
+        self.netto_guadagno.setText(f"Netto delle posizioni aperte se vendessi oggi: <b style='color:{colore}'>"
+                                    f"{euro(n['netto'], segno=True)}</b>")
         self.netto_guadagno.setToolTip(
-            f"Commissioni di vendita {euro(n['commissioni'])} e tasse sui guadagni {euro(n['tasse'])}, titolo per "
-            "titolo, senza compensare le perdite.\nLe commissioni già pagate sono comprese nei costi; il bollo, "
+            f"Guadagno delle posizioni aperte {euro(n['lordo'], segno=True)}, meno commissioni di vendita "
+            f"{euro(n['commissioni'])} e tasse sui guadagni {euro(n['tasse'])}, titolo per titolo, senza compensare "
+            "le perdite.\nVendite e dividendi già incassati non sono compresi: su quelli il broker ha già trattenuto "
+            "le tasse.\nLe commissioni già pagate sono comprese nei costi; il bollo, "
             "addebitato ogni anno dalla banca, non è incluso.\nRegole in Impostazioni → Tasse e commissioni.")
 
     def _periodo_cambiato(self, *_):
@@ -893,7 +902,8 @@ class PaginaPortafoglio(PaginaBase):
             return
         if vista == "valore":
             self.grafico.linee([{"nome": "Valore", "date": s.index, "valori": s["valore"].to_numpy()},
-                                {"nome": "Soldi versati (netti)", "date": s.index, "valori": s["versato"].to_numpy()}])
+                                {"nome": "Soldi versati (netti)", "date": s.index, "valori": s["versato"].to_numpy()}],
+                               scala_minima=True)
             self.grafico.getPlotItem().setLabel("left", "euro")
         elif vista == "guadagno":
             self.grafico.linee([{"nome": "Guadagno totale", "date": s.index, "valori": s["guadagno"].to_numpy()}],
@@ -1095,6 +1105,18 @@ class PaginaPortafoglio(PaginaBase):
             return
         try:
             lettura = ops.leggi_file(file)
+            if lettura.domande:   # quantità o prezzi come «1.250»: chiedi quale numero intendevi
+                scegli = getattr(self.dialoghi, "scegli_lettura", None) or _scegli_lettura
+                scelte = {}
+                for q in lettura.domande:
+                    if q["decimale"] is None or q["migliaia"] is None:
+                        continue
+                    scelto = scegli(self, f"file:{q['nome']}", q["esempio"], q["migliaia"], q["decimale"])
+                    if scelto is None:
+                        return
+                    scelte[q["colonna"]] = "migliaia" if scelto == q["migliaia"] else "decimale"
+                if scelte:
+                    lettura = ops.leggi_file(file, scelte)
         except ops.ErroreOperazione as e:
             self.dialoghi.errore(self, "File non letto", str(e))
             return

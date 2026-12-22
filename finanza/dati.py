@@ -17,6 +17,7 @@ l'app senza usare dati reali.
 
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 
 import numpy as np
@@ -32,6 +33,8 @@ from .fonti import stooq as _stooq
 from .fonti import tiingo as _tiingo
 from .fonti import yahoo as _yahoo
 from .fonti.http import ErroreFonte
+
+log = logging.getLogger(__name__)
 
 GIORNI_ANNO = 252
 PORTAFOGLIO = "Il mio portafoglio"
@@ -294,6 +297,7 @@ def _scarica(fonte: str, ticker: str, inizio: date | None, oggi: date, percorso)
     except ErroreDati as e:
         db.segna_errore_fonte(fonte, str(e), percorso)
         raise
+    valuta_fonte = getattr(grezzo, "attrs", {}).get("valuta") if isinstance(grezzo, (pd.DataFrame, pd.Series)) else None
     df = grezzo.copy() if isinstance(grezzo, pd.DataFrame) else _ohlc.da_serie(pd.Series(grezzo).dropna())
     for col in _ohlc.COLONNE:
         if col not in df:
@@ -307,7 +311,28 @@ def _scarica(fonte: str, ticker: str, inizio: date | None, oggi: date, percorso)
     df = df[df.index < pd.Timestamp(oggi)]
     df = df[~df.index.duplicated(keep="last")].sort_index()
     df.index.name = "data"
-    return _ohlc.sistema(df)
+    df = _ohlc.sistema(df)
+    if valuta_fonte is None and len(df) and _in_pence(ticker, float(df["chiusura"].iloc[-1]), percorso):
+        for col in ("apertura", "massimo", "minimo", "chiusura"):
+            df[col] = df[col] / 100
+        valuta_fonte = "GBP"
+        log.info("%s: prezzi di %s in pence, divisi per 100", ticker, fonte)
+    df.attrs["valuta"] = valuta_fonte
+    return df
+
+
+def _in_pence(ticker: str, ultimo: float, percorso=None) -> bool:
+    """Titolo di Londra con prezzi che sembrano in pence: circa 100 volte il prezzo delle tue operazioni.
+    (Yahoo lo dice da sé; le altre fonti no.) Un titolo salito davvero di 60–160 volte è praticamente impossibile."""
+    if not str(ticker).upper().endswith(".L") or not (ultimo > 0):
+        return False
+    with db.connessione(percorso) as c:
+        prezzi = [r[0] for r in c.execute("SELECT prezzo FROM operazioni WHERE ticker = ? AND tipo != 'dividendo' "
+                                          "AND prezzo > 0", (db.normalizza_ticker(ticker),))]
+    if not prezzi:
+        return False
+    rapporto = ultimo / float(np.median(prezzi))
+    return 60 <= rapporto <= 160
 
 
 def _scarto_max(a: pd.Series, b: pd.Series) -> float | None:
@@ -327,7 +352,7 @@ def _aggiorna_da(fonte: str, t: str, info: dict | None, oggi: date, completo: bo
         if len(tab) == 0:
             raise ErroreDati(f"Nessun dato ricevuto per {t}.")
         nuovi = db.salva_prezzi(t, tab, percorso, sostituisci=True, fonte=fonte)
-        registra(fonte)
+        registra(fonte, tab.attrs.get("valuta"))
         db.segna_ohlc(t, True, percorso)
         return {"stato": "aggiornato", "nuovi": nuovi}
 
@@ -347,7 +372,7 @@ def _aggiorna_da(fonte: str, t: str, info: dict | None, oggi: date, completo: bo
             if len(completa) == 0:
                 raise ErroreDati(f"Nessun dato ricevuto per {t}.")
             nuovi = db.salva_prezzi(t, completa, percorso, sostituisci=True, fonte=fonte)
-            registra(fonte)
+            registra(fonte, completa.attrs.get("valuta"))
             db.segna_ohlc(t, True, percorso)
             return {"stato": "storico ricalcolato" if stessa_fonte else "storico sostituito", "nuovi": nuovi}
         raise ErroreDati(f"{nome_fonte(fonte)} dà prezzi diversi da quelli salvati per {t} "
@@ -355,7 +380,7 @@ def _aggiorna_da(fonte: str, t: str, info: dict | None, oggi: date, completo: bo
     if scarto is None and not stessa_fonte:
         raise ErroreDati(f"{nome_fonte(fonte)} non ha giorni in comune con i dati salvati di {t}.")
     nuova = tab[tab.index > pd.Timestamp(ultimo)]
-    registra(fonte if stessa_fonte else None)
+    registra(fonte if stessa_fonte else None, tab.attrs.get("valuta") if stessa_fonte else None)
     if len(nuova) == 0:
         return {"stato": "nessun nuovo dato", "nuovi": 0}
     nuovi = db.salva_prezzi(t, nuova, percorso, fonte=fonte)
@@ -413,12 +438,12 @@ def aggiorna_cache(
                 f"Nessuna fonte disponibile per {t}: imposta una chiave in Impostazioni → Fonti e chiavi "
                 "oppure importa lo storico da un file.")
 
-    def registra(fonte_usata: str | None):
+    def registra(fonte_usata: str | None, valuta_fonte: str | None = None):
         db.registra_strumento(
             t, nome=nome,
             valuta=valuta if valuta is not None else (None if info and info.get("valuta") else
                                                       _valuta_predefinita(t, fonte_usata)),
-            fonte=fonte_usata, tipo=tipo, aggiornato=db.adesso(), percorso=percorso)
+            fonte=fonte_usata, tipo=tipo, aggiornato=db.adesso(), percorso=percorso, valuta_fonte=valuta_fonte)
 
     tentativi: list[tuple[str, str]] = []
     ultimo_errore = None

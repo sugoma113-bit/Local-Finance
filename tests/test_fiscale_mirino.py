@@ -168,10 +168,10 @@ def test_portafoglio_netto_con_demo(qtbot, tmp_path):
     pp = f.pagina_portafoglio
     pp.aggiorna()
     n = pp.calcola_netto()
-    lordo = pp.valutazione.totali["guadagno_totale"]
+    lordo = pp.valutazione.totali["guadagno_aperto"]
     assert n["commissioni"] == pytest.approx(len(pp.valutazione.posizioni))  # 1 € per titolo venduto
     assert n["netto"] == pytest.approx(lordo - n["commissioni"] - n["tasse"])
-    assert "Netto se vendessi oggi" in pp.netto_guadagno.text()
+    assert "Netto delle posizioni aperte se vendessi oggi" in pp.netto_guadagno.text()
 
 
 def test_mirino_grafico_prezzi(qtbot):

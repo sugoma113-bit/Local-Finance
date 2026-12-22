@@ -105,6 +105,7 @@ class Lettura:
     avvisi: list[str] = field(default_factory=list)
     scartate: int = 0                 # righe lette ma non importabili (in sospeso, altre valute…)
     file: str = ""
+    da_controllare: bool = False      # i saldi del file non tornano: nessuna riga va spuntata da sola
 
     @property
     def nome_banca(self) -> str:
@@ -338,14 +339,34 @@ _TR_COLONNE = {"datetime", "date", "account_type", "category", "type", "asset_cl
                "price", "amount", "fee", "tax", "currency", "description", "transaction_id"}
 
 
+def _decimale_colonna(valori) -> tuple[str, bool]:
+    """Separatore dei decimali di una colonna di importi scritti col punto dalla banca ma forse risalvati con
+    Excel in italiano. Restituisce (separatore, dubbio): dubbio se nella colonna ci sono entrambi i modi."""
+    testi = [str(v).strip() for v in valori if isinstance(v, str)]
+    virgola = sum(bool(re.search(r",\d{1,2}$", t)) for t in testi)
+    punto = sum(bool(re.search(r"\.\d{1,2}$", t)) for t in testi)
+    if virgola and punto:
+        return ("," if virgola > punto else "."), True
+    return ("," if virgola else "."), False
+
+
 def _tr_csv(df: pd.DataFrame, lettura: Lettura) -> None:
     righe = []
+    decimale, dubbio = _decimale_colonna(df["amount"]) if "amount" in df else (".", False)
+    if decimale == ",":
+        lettura.avvisi.append("Il file ha i decimali con la virgola (forse è stato aperto e salvato con Excel): "
+                              "l'ho letto così.")
+    if dubbio:
+        lettura.da_controllare = True
+        lettura.avvisi.append("Nella colonna degli importi ci sono decimali sia col punto sia con la virgola: "
+                              "nessuna riga è spuntata. Scarica di nuovo il file da Trade Republic senza aprirlo "
+                              "con Excel, oppure controlla gli importi e spunta tu le righe giuste.")
     for r in df.to_dict("records"):
-        importo = centesimi(r.get("amount"), ".")
+        importo = centesimi(r.get("amount"), decimale)
         if importo is None:            # azioni societarie senza movimento di denaro
             continue
-        commissione = centesimi(r.get("fee"), ".") or 0
-        tassa = centesimi(r.get("tax"), ".") or 0
+        commissione = centesimi(r.get("fee"), decimale) or 0
+        tassa = centesimi(r.get("tax"), decimale) or 0
         valuta = (r.get("currency") or "EUR").upper()
         if valuta != "EUR":
             lettura.scartate += 1
@@ -543,7 +564,7 @@ _REVOLUT_PRODOTTI = {"CURRENT", "ATTUALE", "CORRENTE", "CONTO CORRENTE", ""}
 _REVOLUT_COMPLETATE = {"COMPLETED", "COMPLETATO", "COMPLETATA", "COMPLETATE"}
 
 
-def _revolut(df: pd.DataFrame, lettura: Lettura) -> None:
+def _revolut_con(df: pd.DataFrame, lettura: Lettura, decimale: str) -> None:
     col = _colonne(df, _REVOLUT)
     valute = Counter((r.get(col["valuta"]) or "").upper() for r in df.to_dict("records"))
     valuta = "EUR" if "EUR" in valute else (valute.most_common(1)[0][0] if valute else "EUR")
@@ -555,12 +576,12 @@ def _revolut(df: pd.DataFrame, lettura: Lettura) -> None:
                 (r.get(col["valuta"]) or "").upper() != valuta:
             lettura.scartate += 1
             continue
-        importo = centesimi(r.get(col["importo"]), ".") or 0
-        commissione = centesimi(r.get(col.get("commissione", ""), ""), ".") or 0
+        importo = centesimi(r.get(col["importo"]), decimale) or 0
+        commissione = centesimi(r.get(col.get("commissione", ""), ""), decimale) or 0
         tipo = normalizza(r.get(col.get("tipo", ""), ""))
         riga = Riga(giorno=_data(r.get(col["inizio"]) or r.get(col.get("fine", ""))),
                     importo=importo - commissione, descrizione=(r.get(col["descrizione"]) or "").strip(),
-                    tipo=tipo, valuta=valuta, saldo=centesimi(r.get(col.get("saldo", ""), ""), "."))
+                    tipo=tipo, valuta=valuta, saldo=centesimi(r.get(col.get("saldo", ""), ""), decimale))
         descr = normalizza(riga.descrizione)
         if tipo == "ATM":
             riga.verso = "contanti"
@@ -577,6 +598,48 @@ def _revolut(df: pd.DataFrame, lettura: Lettura) -> None:
     if valuta != "EUR":
         lettura.avvisi.append(f"Il file è in {valuta}: importalo in un conto nella stessa valuta.")
     _controllo_morbido(lettura, righe_ordinate, sorted(righe_ordinate, key=lambda x: x.giorno))
+
+
+def _verificata(lettura: Lettura) -> bool:
+    return not any(a.startswith("Saldi non verificati") for a in lettura.avvisi)
+
+
+def _revolut(df: pd.DataFrame, lettura: Lettura) -> None:
+    """Revolut scrive i decimali col punto («-1.50»), ma un file aperto e risalvato con Excel in italiano li ha
+    con la virgola («-1,5»). Il saldo riga per riga dice quale lettura è giusta: si prova col punto e con la
+    virgola e si tiene quella in cui i saldi tornano. Se non torna nessuna, nessuna riga viene spuntata da sola."""
+    letture = []
+    for decimale in (".", ","):
+        prova = Lettura(lettura.banca, lettura.formato, [], file=lettura.file)
+        try:
+            _revolut_con(df, prova, decimale)
+        except ErroreEstratto:
+            continue
+        letture.append((decimale, prova))
+    if not letture:
+        _revolut_con(df, lettura, ".")       # fa comparire il messaggio di errore della lettura normale
+        return
+    buone = [x for x in letture if _verificata(x[1]) and any(r.saldo is not None for r in x[1].righe)]
+    if buone:
+        decimale, scelta = buone[0]
+    else:
+        col = _colonne(df, _REVOLUT)
+        virgola = sum(bool(re.search(r",\d{1,2}$", str(v).strip())) for v in df[col["importo"]])
+        punto = sum(bool(re.search(r"\.\d{1,2}$", str(v).strip())) for v in df[col["importo"]])
+        preferito = "," if virgola > punto else "."
+        decimale, scelta = next((x for x in letture if x[0] == preferito), letture[0])
+        if any(r.saldo is not None for r in scelta.righe):
+            scelta.da_controllare = True
+    lettura.righe, lettura.saldo_iniziale, lettura.saldo_finale = scelta.righe, scelta.saldo_iniziale, scelta.saldo_finale
+    lettura.controllo, lettura.avvisi, lettura.scartate = scelta.controllo, scelta.avvisi, scelta.scartate
+    lettura.da_controllare = scelta.da_controllare
+    if decimale == ",":
+        lettura.avvisi.insert(0, "Il file ha i decimali con la virgola (forse è stato aperto e salvato con Excel): "
+                                 "l'ho letto così perché in questo modo i saldi tornano.")
+    if lettura.da_controllare:
+        lettura.avvisi.append("Nessuna riga è spuntata: i saldi del file non tornano, quindi gli importi potrebbero "
+                              "essere letti male. Scarica di nuovo il CSV da Revolut senza aprirlo con Excel, "
+                              "oppure controlla gli importi e spunta tu le righe giuste.")
 
 
 # ================================================================================= PayPal

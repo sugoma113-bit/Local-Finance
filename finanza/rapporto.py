@@ -58,7 +58,11 @@ def costruisci(nome: str, percorso=None, oggi: date | None = None, con_scenari: 
     e_portafoglio = nome == dati.PORTAFOGLIO
     demo = dati.e_demo(nome)
     info = None if (demo or e_portafoglio) else db.strumento(nome, percorso)
-    valuta = "EUR" if (demo or e_portafoglio) else ((info or {}).get("valuta") or "EUR")
+    if demo or e_portafoglio:
+        valuta = "EUR"
+    else:
+        from .operazioni import valuta_titolo
+        valuta = valuta_titolo(nome, percorso)
     tasso, origine_tasso = macro.tasso_privo_rischio(percorso)
     stop_predefinito = db.leggi_numero("stop_predefinito", db.STOP_PREDEFINITO, percorso)
 

@@ -46,7 +46,7 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
             "Il rendimento è «ponderato per il tempo»: i versamenti non lo gonfiano.",
             "Lo stop può essere fisso sotto il prezzo medio (predefinito), «che sale col massimo» oppure il prezzo "
             "esatto del tuo ordine sul broker: si sceglie per ogni titolo.",
-            "«Netto se vendessi oggi» toglie al guadagno le commissioni di vendita e le tasse, titolo per titolo.",
+            "«Netto delle posizioni aperte se vendessi oggi» toglie al guadagno dei titoli che hai ancora le commissioni di vendita e le tasse, titolo per titolo; vendite e dividendi già incassati non sono compresi (il broker ha già trattenuto le tasse).",
             "Gli avvisi personalizzati (prezzo, stop, segnali) arrivano come notifiche di Windows.",
             "I dati dimostrativi DEMO servono a provare l'app e si cancellano con un clic.",
         ],
@@ -129,6 +129,20 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.15.2", [
+        "Estratti Revolut aperti e risalvati con Excel: l'app prova i decimali col punto e con la virgola e tiene la "
+        "lettura in cui i saldi tornano. Se non torna nessuna, nessuna riga è spuntata da sola.",
+        "Prezzi molto piccoli (per esempio cripto sotto 0,001) leggibili su assi, tabelle e stop.",
+        "La valuta dei prezzi è la stessa in Portafoglio, Analisi, Pianifica e Rapporto: un titolo americano comprato "
+        "in euro resta in dollari. I titoli di Londra in pence vengono riportati in sterline.",
+        "Quantità o prezzi come «1.250» in un file di operazioni: l'app chiede quale numero intendi.",
+        "Pianifica conta gli anni giusti per cripto (7 giorni su 7) e dati settimanali o mensili: per le cripto il "
+        "ventaglio degli scenari diventa più largo, cioè più prudente.",
+        "«Netto delle posizioni aperte se vendessi oggi»: vendite e dividendi già incassati non vengono tassati di nuovo.",
+        "Saldo nel tempo ricostruito dai movimenti importati anche prima del saldo iniziale.",
+        "Grafici: niente menu in inglese col tasto destro; la scala minima vale solo per i saldi in euro; ogni conto "
+        "nuovo riceve un colore diverso (con il nome del colore nella scelta).",
+    ]),
     ("0.15.1", [
         "Le tabelle non restano più schiacciate all'avvio: si rimisurano quando tema e dimensione del testo sono pronti.",
         "Numeri dei grafici all'italiana («20.000», «1,2 mln»), senza «1e+08».",

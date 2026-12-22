@@ -16,6 +16,8 @@ from .ohlc import chiusure, tabella
 
 BASE = "https://query1.finance.yahoo.com"
 NOME = "Yahoo Finance"
+# borse che quotano in centesimi: prezzi divisi per 100 e valuta «intera»
+CENTESIMI = {"GBP": "GBP", "GBX": "GBP", "ZAC": "ZAR", "ILA": "ILS"}
 _INTESTAZIONI = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
 
@@ -34,6 +36,7 @@ def analizza_ohlc(dati) -> pd.DataFrame:
         ind = r.get("indicators") or {}
         q = (ind.get("quote") or [{}])[0] or {}
         corrette = (ind.get("adjclose") or [{}])[0].get("adjclose") if ind.get("adjclose") else None
+        valuta = str((r.get("meta") or {}).get("currency") or "").strip()
     except (KeyError, TypeError, IndexError) as e:
         raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.") from e
     n = len(tempi)
@@ -49,7 +52,15 @@ def analizza_ohlc(dati) -> pd.DataFrame:
         giorno = datetime.fromtimestamp(int(t), tz=timezone.utc).date().isoformat()
         c = chiusure_[i] if chiusure_[i] is not None else corrette[i]
         righe.append((giorno, aperture[i], massimi[i], minimi[i], c, volumi[i], corrette[i]))
-    return tabella(righe)
+    df = tabella(righe)
+    # «GBp» (pence) ≠ «GBP» (sterline): conta la minuscola
+    if valuta in ("GBp", "GBX", "ZAc", "ZAC", "ILA"):
+        for col in ("apertura", "massimo", "minimo", "chiusura"):
+            df[col] = df[col] / 100
+        valuta = CENTESIMI[valuta.upper()]
+    if valuta:
+        df.attrs["valuta"] = valuta.upper()
+    return df
 
 
 def scarica_prezzi(simbolo: str, inizio: date | None = None, base: str | None = None,

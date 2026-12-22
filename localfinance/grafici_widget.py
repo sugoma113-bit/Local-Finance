@@ -64,8 +64,11 @@ def numero(x: float, decimali: int = 2) -> str:
 
 
 def decimali_per(valori) -> int:
+    from finanza.formati import decimali_prezzo
     v = np.nanmedian(np.abs(np.asarray(valori, dtype=float))) if len(valori) else 1
-    return 4 if v < 1 else 3 if v < 10 else 2
+    if not np.isfinite(v):
+        return 2
+    return decimali_prezzo(v) if v < 1 else 3 if v < 10 else 2
 
 
 class Mirino:
@@ -294,26 +297,44 @@ _TACCHE_ORIGINALI = pg.AxisItem.tickStrings
 
 
 def scrivi_tacca(v: float, spaziatura: float, massimo: float) -> str:
-    """Numero di un asse all'italiana: «20.000», «1,5», «1,2 mln» (mai «1e+08» né «250000»)."""
+    """Numero di un asse all'italiana: «20.000», «1,5», «1,2 mln», «3 mld» (mai «1e+08» né «250000»).
+    «massimo» è il valore assoluto più grande dell'asse: decide «mln»/«mld» per tutte le tacche insieme."""
     import math
     if not np.isfinite(v):
         return ""
-    if massimo >= 1e6:
+    if massimo >= 1e9:
+        v, spaziatura, suffisso = v / 1e9, spaziatura / 1e9, " mld"
+    elif massimo >= 1e6:
         v, spaziatura, suffisso = v / 1e6, spaziatura / 1e6, " mln"
     else:
         suffisso = ""
-    decimali = 0 if spaziatura <= 0 or spaziatura >= 1 else min(4, int(math.ceil(-math.log10(spaziatura) - 1e-9)))
+    decimali = 0 if spaziatura <= 0 or spaziatura >= 1 else min(10, int(math.ceil(-math.log10(spaziatura) - 1e-9)))
     if abs(v) < 0.5 * 10 ** -decimali:
-        v = 0.0
+        return "0"
     testo = f"{v:,.{decimali}f}".replace(",", "§").replace(".", ",").replace("§", ".")
     return testo.replace("-", "−") + suffisso
 
 
 def _tacche_italiane(self, valori, scala, spaziatura):
-    if getattr(self, "logMode", False):   # scala logaritmica: le tacche restano quelle di pyqtgraph
-        return _TACCHE_ORIGINALI(self, valori, scala, spaziatura)
+    if getattr(self, "logMode", False):   # scala logaritmica: i valori sono esponenti di 10
+        reali = [10 ** (float(v) * scala) if np.isfinite(v) else np.nan for v in valori]
+        out = []
+        for r in reali:
+            if not np.isfinite(r):
+                out.append("")
+                continue
+            # tre cifre significative, con la grandezza decisa dal numero stesso
+            import math
+            passo = 10 ** (math.floor(math.log10(abs(r))) - 2) if r else 1
+            testo = scrivi_tacca(r, passo if r < 1 else max(passo, 1), abs(r))
+            if "," in testo and not testo.endswith(("mln", "mld")):
+                testo = testo.rstrip("0").rstrip(",")
+            out.append(testo)
+        return out
     valori = [float(v) * scala for v in valori]
-    massimo = max((abs(v) for v in valori if np.isfinite(v)), default=0.0)
+    intervallo = [abs(float(x)) * scala for x in (self.range if getattr(self, "range", None) else [])]
+    massimo = max([abs(v) for v in valori if np.isfinite(v)] + [x for x in intervallo if np.isfinite(x)],
+                  default=0.0)
     return [scrivi_tacca(v, spaziatura * scala, massimo) for v in valori]
 
 
@@ -327,6 +348,9 @@ def _applica_tema_plot(plot: pg.PlotItem, t: Tema) -> None:
         asse.setPen(pg.mkPen(t.bordo))
         asse.setTextPen(pg.mkPen(t.testo_secondario))
     plot.showGrid(x=True, y=True, alpha=0.12)
+    # il menu del tasto destro di pyqtgraph è in inglese e permette di cambiare scala e assi di nascosto
+    plot.setMenuEnabled(False)
+    plot.getViewBox().setMenuEnabled(False)
 
 
 class GraficoPrezzi(QWidget):
@@ -671,6 +695,8 @@ class GraficoSemplice(pg.PlotWidget):
                                   suffisso, a_destra))
 
     def _voce_mouse(self, x: float):
+        if getattr(self, "_vuoto", False):
+            return None
         serie = [s_ for s_ in self._serie_mouse if len(s_[1])]
         if not serie:
             return None
@@ -709,7 +735,7 @@ class GraficoSemplice(pg.PlotWidget):
         self.getPlotItem().legend = None  # altrimenti la prossima legenda sarebbe quella appena tolta
         self.getPlotItem().setLogMode(False, False)
         if getattr(self, "_vuoto", False):
-            for nome in ("left", "bottom"):
+            for nome in ("left", "bottom", "right"):
                 self.getPlotItem().getAxis(nome).setStyle(showValues=True)
             self._nota_vuoto.hide()
             self._vuoto = False
@@ -743,8 +769,9 @@ class GraficoSemplice(pg.PlotWidget):
         self.getPlotItem().setLabel("left", "giorni")
         self.enableAutoRange()
 
-    def linee(self, tracce: list[dict], log: bool = False, tipo: str = "linea") -> None:
-        """tracce: nome, date, valori, asse ('sinistra' o 'destra'), colore facoltativo."""
+    def linee(self, tracce: list[dict], log: bool = False, tipo: str = "linea", scala_minima: bool = False) -> None:
+        """tracce: nome, date, valori, asse ('sinistra' o 'destra'), colore facoltativo.
+        scala_minima: per i saldi in euro, una piccola variazione su un saldo grande non sembra un crollo."""
         self.pulisci()
         pi = self.getPlotItem()
         self.legenda = pi.addLegend(offset=(10, 10), brush=pg.mkBrush(con_trasparenza(self._tema.superficie, 0.8)))
@@ -794,9 +821,9 @@ class GraficoSemplice(pg.PlotWidget):
             self.destra.enableAutoRange()
             self._allinea_destra()
         punti = max((int(np.isfinite(np.asarray(tr["valori"], float)).sum()) for tr in tracce), default=0)
-        if punti < 2:
+        if tracce and punti < 2:
             self.messaggio_vuoto("Servono almeno due giorni di dati per disegnare il grafico.")
-        elif not log and tipo != "barre":
+        elif scala_minima and not log and tipo != "barre":
             sinistra = [np.asarray(tr["valori"], float) for tr in tracce if tr.get("asse") != "destra"]
             self.scala_non_esagerata(sinistra)
 
@@ -828,7 +855,8 @@ class GraficoSemplice(pg.PlotWidget):
         self._nota_vuoto.raise_()
         if self.legenda is not None:
             self.legenda.hide()
-        for nome in ("left", "bottom"):
+        self.mirino.nascondi()
+        for nome in ("left", "bottom", "right"):
             self.getPlotItem().getAxis(nome).setStyle(showValues=False)
         self._vuoto = True
 

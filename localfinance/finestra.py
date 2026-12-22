@@ -429,7 +429,7 @@ class FinestraPrincipale(QMainWindow):
         self.barra.applica_tema(t)
         for p in self.pagina.values():
             p.applica_tema(t)
-        QTimer.singleShot(0, lambda: riadatta_tabelle(self))   # dopo che il nuovo stile è stato applicato
+        QTimer.singleShot(0, self, lambda: riadatta_tabelle(self))   # dopo che il nuovo stile è stato applicato
 
     def imposta_tema(self, chiave: str, salva: bool = True) -> None:
         if salva:
@@ -741,7 +741,10 @@ class FinestraPrincipale(QMainWindow):
     def showEvent(self, evento) -> None:
         super().showEvent(evento)
         # alla prima apparizione lo stile è applicato davvero: le tabelle riempite prima vanno rimisurate
-        QTimer.singleShot(0, lambda: riadatta_tabelle(self))
+        # (solo la prima volta: riaprire la finestra dall'icona non deve rifare il lavoro)
+        if not getattr(self, "_tabelle_misurate", False):
+            self._tabelle_misurate = True
+            QTimer.singleShot(0, self, lambda: riadatta_tabelle(self))
 
     def closeEvent(self, evento: QCloseEvent) -> None:
         if Lavoro.attivi():   # aggiornamenti, prezzi di Mercati, ricerche: si fermano tutti, al massimo 5 s

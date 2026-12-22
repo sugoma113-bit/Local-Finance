@@ -122,9 +122,16 @@ COLORI_CONTI = ("#60A5FA", "#22C55E", "#FBBF24", "#F472B6", "#C084FC", "#FB923C"
 
 
 def _colore_libero(c) -> str:
-    """Il primo colore della tavolozza non ancora usato dai conti (così le linee del grafico si distinguono)."""
-    usati = {r[0] for r in c.execute("SELECT colore FROM conti WHERE eliminato IS NULL")}
-    return next((x for x in COLORI_CONTI if x not in usati), COLORI_CONTI[len(usati) % len(COLORI_CONTI)])
+    """Il primo colore della tavolozza non ancora usato dai conti (così le linee del grafico si distinguono);
+    finita la tavolozza, si riparte dal primo a giro."""
+    righe = [str(r[0] or "").upper() for r in c.execute("SELECT colore FROM conti WHERE eliminato IS NULL")]
+    usati = set(righe)
+    return next((x for x in COLORI_CONTI if x.upper() not in usati), COLORI_CONTI[len(righe) % len(COLORI_CONTI)])
+
+
+def colore_libero(percorso=None) -> str:
+    with db.connessione(percorso) as c:
+        return _colore_libero(c)
 
 
 def salva_conto(conto: dict, percorso=None) -> str:
@@ -142,7 +149,11 @@ def salva_conto(conto: dict, percorso=None) -> str:
         doppio = c.execute("SELECT uuid FROM conti WHERE lower(nome) = lower(?) AND eliminato IS NULL", (nome,)).fetchone()
         if doppio and doppio[0] != codice:
             raise ErroreBilancio(f"Esiste già un conto «{nome}».")
-        colore = conto.get("colore") or _colore_libero(c)
+        colore = conto.get("colore")
+        if not colore and codice:   # modifica senza colore: resta quello di prima
+            r = c.execute("SELECT colore FROM conti WHERE uuid = ?", (codice,)).fetchone()
+            colore = r[0] if r else None
+        colore = colore or _colore_libero(c)
         valori = (nome, (conto.get("istituto") or "").strip(), tipo, saldo, giorno.isoformat(),
                   colore, int(bool(conto.get("demo"))))
         if codice:
@@ -319,26 +330,48 @@ def imposta_saldo(conto: str, saldo_reale: float, giorno=None, percorso=None) ->
 
 
 def serie_saldi(percorso=None, fino_a=None) -> pd.DataFrame:
-    """Saldo giorno per giorno di ogni conto (colonne = nomi dei conti) e totale."""
+    """Saldo giorno per giorno di ogni conto (colonne = nomi dei conti) e totale.
+
+    Prima del saldo iniziale, se ci sono movimenti importati, il saldo si ricostruisce all'indietro
+    (saldo iniziale meno i movimenti successivi): è il caso tipico di chi scrive il saldo di oggi e importa
+    l'estratto dei mesi passati. In attrs["ricostruiti"] i conti ricostruiti, con la data del saldo iniziale."""
     df = conti(percorso)
     if len(df) == 0:
         return pd.DataFrame()
-    inizio = pd.Timestamp(min(df["data_saldo_iniziale"].dropna(), default=date.today().isoformat()))
     fine = pd.Timestamp(_giorno(fino_a))
+    m = movimenti(percorso, al=fine.date())
+    date_mov = pd.to_datetime(m["data"]) if len(m) else pd.Series(dtype="datetime64[ns]")
+    inizio = pd.Timestamp(min(df["data_saldo_iniziale"].dropna(), default=date.today().isoformat()))
+    if len(m):
+        inizio = min(inizio, date_mov.min() - pd.Timedelta(days=1))
     if inizio > fine:
         inizio = fine
     giorni = pd.date_range(inizio, fine, freq="D")
-    m = movimenti(percorso, dal=inizio.date(), al=fine.date())
-    esito = {}
+    esito, ricostruiti = {}, {}
     for r in df.to_dict("records"):
         partenza = pd.Timestamp(r["data_saldo_iniziale"] or inizio.date())
-        mv = m[(m["conto"] == r["uuid"]) & (pd.to_datetime(m["data"]) >= partenza)]
-        giornaliero = mv.groupby(pd.to_datetime(mv["data"]))["importo_cent"].sum().reindex(giorni, fill_value=0)
-        s = (r["saldo_iniziale_cent"] + giornaliero.cumsum()) / 100
-        s[giorni < partenza] = 0.0
-        esito[r["nome"]] = s
+        del_conto = m[m["conto"] == r["uuid"]] if len(m) else m
+        date_conto = date_mov[m["conto"] == r["uuid"]] if len(m) else date_mov
+        dopo = del_conto[date_conto >= partenza]
+        giornaliero = dopo.groupby(pd.to_datetime(dopo["data"]))["importo_cent"].sum().reindex(giorni, fill_value=0)
+        s_ = (r["saldo_iniziale_cent"] + giornaliero.cumsum()) / 100
+        prima = del_conto[date_conto < partenza]
+        if len(prima):
+            # fine del giorno g < partenza: saldo iniziale meno i movimenti tra g (escluso) e la partenza (esclusa)
+            per_giorno = prima.groupby(pd.to_datetime(prima["data"]))["importo_cent"].sum()
+            per_giorno = per_giorno.reindex(giorni, fill_value=0)
+            dopo_g = per_giorno[::-1].cumsum()[::-1].shift(-1, fill_value=0)   # somma dei giorni successivi a g
+            indietro = (r["saldo_iniziale_cent"] - dopo_g) / 100
+            maschera = giorni < partenza
+            s_[maschera] = indietro[maschera]
+            s_[giorni < pd.to_datetime(prima["data"]).min() - pd.Timedelta(days=1)] = float("nan")
+            ricostruiti[r["nome"]] = partenza.date()
+        else:
+            s_[giorni < partenza] = 0.0
+        esito[r["nome"]] = s_
     out = pd.DataFrame(esito, index=giorni)
     out["totale"] = out.sum(axis=1)
+    out.attrs["ricostruiti"] = ricostruiti
     return out
 
 

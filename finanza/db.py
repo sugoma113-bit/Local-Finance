@@ -30,7 +30,7 @@ from urllib.parse import quote
 
 import pandas as pd
 
-VERSIONE_SCHEMA = 10
+VERSIONE_SCHEMA = 11
 
 COLONNE_POSIZIONI = [
     "ticker",
@@ -447,8 +447,29 @@ def _a_v10(conn: sqlite3.Connection) -> None:
                  "WHERE prossimo_rinnovo IS NOT NULL AND giorno_rinnovo IS NULL")
 
 
+def _a_v11(conn: sqlite3.Connection) -> None:
+    """Valuta dei prezzi detta dalla fonte (per esempio i titoli di Londra in pence) e un colore per ciascun conto."""
+    if "valuta_fonte" not in _colonne(conn, "strumenti"):
+        conn.execute("ALTER TABLE strumenti ADD COLUMN valuta_fonte TEXT")
+    # titoli di Londra scaricati da una fonte: si riscaricano una volta, controllando sterline e pence
+    conn.execute("UPDATE strumenti SET ohlc = 0 WHERE ticker LIKE '%.L' AND fonte IS NOT NULL "
+                 "AND fonte NOT IN ('csv', 'demo')")
+    # conti con lo stesso colore (prima il dialogo proponeva sempre il primo): dal secondo in poi un colore libero
+    if "conti" in {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+        tavolozza = ("#60A5FA", "#22C55E", "#FBBF24", "#F472B6", "#C084FC", "#FB923C", "#2DD4BF", "#F87171")
+        righe = conn.execute("SELECT uuid, colore FROM conti WHERE eliminato IS NULL ORDER BY creato, rowid").fetchall()
+        usati: set[str] = set()
+        for i, (codice, colore) in enumerate(righe):
+            if colore and colore.upper() not in usati:
+                usati.add(colore.upper())
+                continue
+            nuovo = next((x for x in tavolozza if x.upper() not in usati), tavolozza[i % len(tavolozza)])
+            usati.add(nuovo.upper())
+            conn.execute("UPDATE conti SET colore = ? WHERE uuid = ?", (nuovo, codice))
+
+
 # Passaggi di aggiornamento: l'elemento i porta l'archivio dalla versione i alla i+1.
-_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6, _a_v7, _a_v8, _a_v9, _a_v10)
+_PASSAGGI = (_a_v1, _a_v2, _a_v3, _a_v4, _a_v5, _a_v6, _a_v7, _a_v8, _a_v9, _a_v10, _a_v11)
 assert len(_PASSAGGI) == VERSIONE_SCHEMA
 
 
@@ -708,6 +729,7 @@ def registra_strumento(
     tipo: str | None = None,
     aggiornato: str | None = None,
     percorso=None,
+    valuta_fonte: str | None = None,
 ) -> None:
     """Crea o aggiorna l'anagrafica di uno strumento. I campi None restano invariati."""
     t = normalizza_ticker(ticker)
@@ -721,6 +743,7 @@ def registra_strumento(
             ("fonte", fonte),
             ("tipo", tipo),
             ("aggiornato", aggiornato),
+            ("valuta_fonte", None if valuta_fonte is None else normalizza_valuta(valuta_fonte)),
         ):
             if valore is not None:
                 c.execute(f"UPDATE strumenti SET {colonna} = ? WHERE ticker = ?", (valore, t))
@@ -730,18 +753,18 @@ def strumento(ticker: str, percorso=None) -> dict | None:
     t = normalizza_ticker(ticker)
     with connessione(percorso) as c:
         r = c.execute(
-            "SELECT ticker, nome, valuta, fonte, tipo, aggiornato, ohlc FROM strumenti WHERE ticker = ?", (t,)
-        ).fetchone()
+            "SELECT ticker, nome, valuta, fonte, tipo, aggiornato, ohlc, valuta_fonte FROM strumenti WHERE ticker = ?",
+            (t,)).fetchone()
     if not r:
         return None
-    return dict(zip(("ticker", "nome", "valuta", "fonte", "tipo", "aggiornato", "ohlc"), r))
+    return dict(zip(("ticker", "nome", "valuta", "fonte", "tipo", "aggiornato", "ohlc", "valuta_fonte"), r))
 
 
 def carica_strumenti(percorso=None) -> pd.DataFrame:
     """Anagrafica degli strumenti con il riepilogo dei prezzi salvati."""
     with connessione(percorso) as c:
         df = pd.read_sql_query(
-            "SELECT s.ticker, s.nome, s.valuta, s.fonte, s.tipo, s.aggiornato, "
+            "SELECT s.ticker, s.nome, s.valuta, s.fonte, s.tipo, s.aggiornato, s.valuta_fonte, "
             "MIN(p.data) AS primo, MAX(p.data) AS ultimo, COUNT(p.data) AS giorni "
             "FROM strumenti s LEFT JOIN prezzi p ON p.ticker = s.ticker "
             "GROUP BY s.ticker ORDER BY s.ticker",

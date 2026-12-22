@@ -61,6 +61,9 @@ MESI = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", 
         "novembre", "dicembre")
 GIORNI = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
 COLORI = ("#60A5FA", "#22C55E", "#FBBF24", "#F472B6", "#C084FC", "#FB923C", "#2DD4BF", "#F87171", "#94A3B8", "#38BDF8")
+NOMI_COLORI = {"#60A5FA": "Azzurro", "#22C55E": "Verde", "#FBBF24": "Giallo", "#F472B6": "Rosa", "#C084FC": "Viola",
+               "#FB923C": "Arancione", "#2DD4BF": "Turchese", "#F87171": "Rosso", "#94A3B8": "Grigio",
+               "#38BDF8": "Celeste"}
 # esempi del primo abbonamento: compilano nome e frequenza (l'importo lo scrivi tu: i prezzi cambiano)
 ESEMPI_ABBONAMENTI = (("Netflix", "mensile"), ("Spotify", "mensile"), ("Amazon Prime", "annuale"),
                       ("Disney+", "mensile"), ("YouTube Premium", "mensile"), ("Palestra", "mensile"),
@@ -112,7 +115,7 @@ def _scegli_colore(combo: QComboBox, colore: str | None) -> None:
 def _combo_colori() -> QComboBox:
     c = QComboBox()
     for col in COLORI:
-        c.addItem("●  " + col, col)
+        c.addItem("●  " + NOMI_COLORI.get(col, col), col)
         c.setItemData(c.count() - 1, QColor(col), Qt.ItemDataRole.ForegroundRole)
     return c
 
@@ -286,6 +289,8 @@ class DialogoConto(QDialog):
             if esistente.get("data_saldo_iniziale"):
                 self.campo_data.setDate(_qdata(esistente["data_saldo_iniziale"]))
             _scegli_colore(self.campo_colore, esistente.get("colore"))
+        else:
+            _scegli_colore(self.campo_colore, bil.colore_libero())   # un colore non ancora usato da altri conti
 
     def conferma(self) -> None:
         try:
@@ -981,6 +986,10 @@ class PaginaBilancio(PaginaBase):
         self.grafico_saldi = GraficoSemplice()
         self.grafico_saldi.setMinimumHeight(280)
         g.addWidget(self.grafico_saldi)
+        self.nota_saldi = _etichetta("", "testoSecondario")
+        self.nota_saldi.setWordWrap(True)
+        self.nota_saldi.hide()
+        g.addWidget(self.nota_saldi)
         lay.addWidget(riquadro)
         lay.addStretch(1)
         return w
@@ -1027,7 +1036,14 @@ class PaginaBilancio(PaginaBase):
         tracce = [{"nome": "Totale", "date": s.index, "valori": s["totale"].to_numpy(), "colore": self._tema.testo}]
         tracce += [{"nome": c, "date": s.index, "valori": s[c].to_numpy(), "colore": colori.get(c)}
                    for c in s.columns if c != "totale"]
-        self.grafico_saldi.linee(tracce)
+        self.grafico_saldi.linee(tracce, scala_minima=True)
+        ricostruiti = self._serie_saldi.attrs.get("ricostruiti") or {}
+        if ricostruiti:
+            elenco = ", ".join(f"{n} prima del {d:%d/%m/%Y}" for n, d in sorted(ricostruiti.items()))
+            self.nota_saldi.setText(f"Saldo ricostruito dai movimenti importati ({elenco}): partendo dal saldo "
+                                    "iniziale si tolgono i movimenti successivi. Se lo storico importato è incompleto, "
+                                    "quella parte può essere imprecisa; il saldo di oggi non cambia.")
+        self.nota_saldi.setVisible(bool(ricostruiti))
         self.grafico_saldi.getPlotItem().setLabel("left", "euro")
 
     def conto_selezionato(self) -> dict | None:

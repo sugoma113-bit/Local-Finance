@@ -80,7 +80,10 @@ def test_conti_nuovi_hanno_colori_diversi():
     (-3000, 1000, 3000, "−3.000"),
     (100_000_000, 20_000_000, 100_000_000, "100 mln"),
     (1_200_000, 200_000, 1_400_000, "1,2 mln"),
-    (0.0000001, 0.5, 2, "0,0"),
+    (0.0000001, 0.5, 2, "0"),
+    (0.0000643, 0.000001, 0.0001, "0,000064"),
+    (950_000, 50_000, 1_200_000, "0,95 mln"),
+    (9e11, 1e11, 1e12, "900 mld"),
 ])
 def test_tacche_all_italiana(valore, passo, massimo, atteso):
     assert scrivi_tacca(valore, passo, massimo) == atteso
@@ -101,7 +104,7 @@ def test_scala_non_esagerata(qtbot):
     g = GraficoSemplice()
     qtbot.addWidget(g)
     date_ = pd.date_range("2025-01-01", periods=10)
-    g.linee([{"nome": "Totale", "date": date_, "valori": np.linspace(251150, 251200, 10)}])
+    g.linee([{"nome": "Totale", "date": date_, "valori": np.linspace(251150, 251200, 10)}], scala_minima=True)
     basso, alto = g.getPlotItem().getViewBox().viewRange()[1]
     assert alto - basso >= 0.05 * 251200 * 0.99
 
