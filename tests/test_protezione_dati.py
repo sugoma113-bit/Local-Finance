@@ -9,7 +9,24 @@ import pytest
 
 from finanza import db
 from localfinance.servizi import cartella, copie, recupero
-from tests.test_impostazioni import dialoghi, finestra  # noqa: F401 - fixture condivise
+from tests.test_impostazioni import DialoghiFinti
+
+
+@pytest.fixture()
+def dialoghi():
+    return DialoghiFinti()
+
+
+@pytest.fixture()
+def finestra(qtbot, dialoghi):
+    from localfinance.finestra import FinestraPrincipale
+    f = FinestraPrincipale(controllo_connessione=False, dialoghi=dialoghi, copie_automatiche=False)
+    qtbot.addWidget(f)
+    f.resize(1280, 800)
+    f.show()
+    f.vai_a("impostazioni")
+    yield f
+    f.close()
 
 
 def _archivio_con_dati(percorso: Path) -> Path:
