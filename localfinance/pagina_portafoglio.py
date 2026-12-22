@@ -805,8 +805,8 @@ class PaginaPortafoglio(PaginaBase):
             note.append("Manca il cambio BCE per " + ", ".join(v.senza_cambio)
                         + ": quei titoli restano fuori dai totali finché non premi «Aggiorna dati» (mai contati 1:1).")
         if t.get("in_pence"):
-            note.append("Prezzi di " + ", ".join(t["in_pence"]) + " salvati in pence: li ho divisi per 100. "
-                        "Premi «Aggiorna dati» per riscaricarli in sterline.")
+            note.append("I prezzi di " + ", ".join(t["in_pence"]) + " erano salvati in pence (centesimi di sterlina): "
+                        "li ho riportati in sterline.")
         vecchi = t.get("cambi_vecchi") or {}
         if vecchi:
             note.append("Cambi non aggiornati: " + ", ".join(f"{k} del {d:%d/%m/%Y}" for k, d in sorted(vecchi.items()))

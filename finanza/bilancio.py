@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from . import db
+from .numeri import DATA_MINIMA
 
 TIPI_CONTO = {"corrente": "Conto corrente", "carta": "Carta prepagata", "risparmio": "Conto di risparmio",
               "paypal": "PayPal", "contanti": "Contanti"}
@@ -143,6 +144,8 @@ def salva_conto(conto: dict, percorso=None) -> str:
         raise ErroreBilancio("Tipo di conto non valido.")
     saldo = cent(conto.get("saldo_iniziale") or 0)
     giorno = _giorno(conto.get("data_saldo_iniziale"))
+    if giorno < DATA_MINIMA:
+        raise ErroreBilancio("La data del saldo iniziale è troppo vecchia: controlla l'anno.")
     ora = db.adesso()
     codice = conto.get("uuid")
     with db.connessione(percorso) as c:
@@ -240,6 +243,9 @@ def salva_movimento(m: dict, percorso=None) -> str:
     giorno = _giorno(m.get("data"))
     if giorno > date.today() + timedelta(days=366):
         raise ErroreBilancio("La data è troppo nel futuro.")
+    if giorno < DATA_MINIMA:
+        raise ErroreBilancio(f"La data è troppo vecchia: controlla l'anno (prima del {DATA_MINIMA:%d/%m/%Y} non "
+                             "si possono registrare movimenti).")
     etichette = ", ".join(sorted({e.strip().lower() for e in str(m.get("etichette") or "").split(",") if e.strip()}))
     ora = db.adesso()
     codice = m.get("uuid")
@@ -340,6 +346,8 @@ def serie_saldi(percorso=None, fino_a=None) -> pd.DataFrame:
         return pd.DataFrame()
     fine = pd.Timestamp(_giorno(fino_a))
     m = movimenti(percorso, al=fine.date())
+    if len(m):
+        m = m[m["conto"].isin(set(df["uuid"]))]   # solo i conti attivi decidono da quando parte la serie
     date_mov = pd.to_datetime(m["data"]) if len(m) else pd.Series(dtype="datetime64[ns]")
     inizio = pd.Timestamp(min(df["data_saldo_iniziale"].dropna(), default=date.today().isoformat()))
     if len(m):
@@ -347,7 +355,7 @@ def serie_saldi(percorso=None, fino_a=None) -> pd.DataFrame:
     if inizio > fine:
         inizio = fine
     giorni = pd.date_range(inizio, fine, freq="D")
-    esito, ricostruiti = {}, {}
+    esito, ricostruiti, costanti = {}, {}, {}
     for r in df.to_dict("records"):
         partenza = pd.Timestamp(r["data_saldo_iniziale"] or inizio.date())
         del_conto = m[m["conto"] == r["uuid"]] if len(m) else m
@@ -364,14 +372,21 @@ def serie_saldi(percorso=None, fino_a=None) -> pd.DataFrame:
             indietro = (r["saldo_iniziale_cent"] - dopo_g) / 100
             maschera = giorni < partenza
             s_[maschera] = indietro[maschera]
-            s_[giorni < pd.to_datetime(prima["data"]).min() - pd.Timedelta(days=1)] = float("nan")
+            # prima del movimento più vecchio il saldo resta quello ricostruito (niente buchi né salti nel totale)
+            primo = pd.to_datetime(prima["data"]).min() - pd.Timedelta(days=1)
+            if (giorni < primo).any():
+                s_[giorni < primo] = s_[giorni == primo].iloc[0] if (giorni == primo).any() else s_[giorni >= primo].iloc[0]
             ricostruiti[r["nome"]] = partenza.date()
         else:
-            s_[giorni < partenza] = 0.0
+            # nessun movimento prima del saldo iniziale: lo considero costante (niente salti finti nel totale)
+            s_[giorni < partenza] = r["saldo_iniziale_cent"] / 100
+            if partenza > giorni[0]:
+                costanti[r["nome"]] = partenza.date()
         esito[r["nome"]] = s_
     out = pd.DataFrame(esito, index=giorni)
     out["totale"] = out.sum(axis=1)
     out.attrs["ricostruiti"] = ricostruiti
+    out.attrs["costanti"] = costanti if ricostruiti else {}
     return out
 
 

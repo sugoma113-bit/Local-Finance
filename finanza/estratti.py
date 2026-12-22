@@ -601,7 +601,8 @@ def _revolut_con(df: pd.DataFrame, lettura: Lettura, decimale: str) -> None:
 
 
 def _verificata(lettura: Lettura) -> bool:
-    return not any(a.startswith("Saldi non verificati") for a in lettura.avvisi)
+    """Saldi riga per riga controllati davvero (tutti presenti e tornano), non solo «nessun errore»."""
+    return lettura.saldo_finale is not None and not any(a.startswith("Saldi non verificati") for a in lettura.avvisi)
 
 
 def _revolut(df: pd.DataFrame, lettura: Lettura) -> None:
@@ -628,18 +629,30 @@ def _revolut(df: pd.DataFrame, lettura: Lettura) -> None:
         punto = sum(bool(re.search(r"\.\d{1,2}$", str(v).strip())) for v in df[col["importo"]])
         preferito = "," if virgola > punto else "."
         decimale, scelta = next((x for x in letture if x[0] == preferito), letture[0])
-        if any(r.saldo is not None for r in scelta.righe):
+        if virgola:
+            # decimali con la virgola e saldi che non confermano la lettura: gli importi potrebbero essere ×10 o ×100.
+            # (Col solo punto, il formato di Revolut, gli importi sono sicuri: un saldo che non torna dipende di
+            # solito dall'ordine delle righe nello stesso istante, e resta l'avviso.)
             scelta.da_controllare = True
     lettura.righe, lettura.saldo_iniziale, lettura.saldo_finale = scelta.righe, scelta.saldo_iniziale, scelta.saldo_finale
     lettura.controllo, lettura.avvisi, lettura.scartate = scelta.controllo, scelta.avvisi, scelta.scartate
     lettura.da_controllare = scelta.da_controllare
+    col = _colonne(df, _REVOLUT)
+    _, misto = _decimale_colonna(df[col["importo"]])
+    if misto:
+        # «-1,50» e «-45.30» nello stesso file: la prima riga non ha un saldo precedente con cui controllarla
+        lettura.da_controllare = True
+        lettura.avvisi.append("Nella colonna degli importi ci sono decimali sia col punto sia con la virgola: "
+                              "controlla gli importi prima di importare.")
+    verificata = bool(buone)   # la lettura scelta è quella in cui i saldi tornano
     if decimale == ",":
         lettura.avvisi.insert(0, "Il file ha i decimali con la virgola (forse è stato aperto e salvato con Excel): "
-                                 "l'ho letto così perché in questo modo i saldi tornano.")
+                                 + ("l'ho letto così perché in questo modo i saldi tornano." if verificata and not misto
+                                    else "l'ho letto così. Controlla gli importi."))
     if lettura.da_controllare:
-        lettura.avvisi.append("Nessuna riga è spuntata: i saldi del file non tornano, quindi gli importi potrebbero "
-                              "essere letti male. Scarica di nuovo il CSV da Revolut senza aprirlo con Excel, "
-                              "oppure controlla gli importi e spunta tu le righe giuste.")
+        lettura.avvisi.append("Nessuna riga è spuntata: gli importi potrebbero essere letti male. Scarica di nuovo "
+                              "il CSV da Revolut senza aprirlo con Excel, oppure controlla gli importi e spunta tu "
+                              "le righe giuste.")
 
 
 # ================================================================================= PayPal

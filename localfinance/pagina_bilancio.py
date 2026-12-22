@@ -95,6 +95,7 @@ def _data(giorno: date | None = None) -> QDateEdit:
     c = QDateEdit(QDate(d.year, d.month, d.day))
     c.setCalendarPopup(True)
     c.setDisplayFormat("dd/MM/yyyy")
+    c.setMinimumDate(QDate(1970, 1, 1))   # niente 1752 o 1900 per un errore di battitura
     return c
 
 
@@ -1040,9 +1041,14 @@ class PaginaBilancio(PaginaBase):
         ricostruiti = self._serie_saldi.attrs.get("ricostruiti") or {}
         if ricostruiti:
             elenco = ", ".join(f"{n} prima del {d:%d/%m/%Y}" for n, d in sorted(ricostruiti.items()))
-            self.nota_saldi.setText(f"Saldo ricostruito dai movimenti importati ({elenco}): partendo dal saldo "
-                                    "iniziale si tolgono i movimenti successivi. Se lo storico importato è incompleto, "
-                                    "quella parte può essere imprecisa; il saldo di oggi non cambia.")
+            testo = (f"Saldo ricostruito dai movimenti importati ({elenco}): partendo dal saldo iniziale si tolgono "
+                     "i movimenti successivi. Se lo storico importato è incompleto, quella parte può essere "
+                     "imprecisa; il saldo di oggi non cambia.")
+            costanti = self._serie_saldi.attrs.get("costanti") or {}
+            if costanti:
+                testo += " " + ", ".join(sorted(costanti)) + (" non ha" if len(costanti) == 1 else " non hanno") + \
+                    " movimenti prima del saldo iniziale: lo considero costante."
+            self.nota_saldi.setText(testo)
         self.nota_saldi.setVisible(bool(ricostruiti))
         self.grafico_saldi.getPlotItem().setLabel("left", "euro")
 

@@ -461,7 +461,8 @@ def _prezzi(ticker: str, percorso=None) -> pd.Series:
     info = db.strumento(ticker, percorso) or {}
     if len(s) and not info.get("valuta_fonte") and info.get("fonte") not in ("csv", FONTE_DEMO) \
             and db.sembra_in_pence(ticker, float(s.iloc[-1]), percorso):
-        # prezzi di Londra ancora salvati in pence: corretti qui (totali e grafici) fino al prossimo aggiornamento
+        # prezzi di Londra salvati in pence: corretti una volta per tutte nell'archivio (grafici, Analisi, Pianifica)
+        db.correggi_pence(ticker, percorso)
         s = s / 100
         s.attrs["in_pence"] = True
     return s

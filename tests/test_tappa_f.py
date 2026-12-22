@@ -42,13 +42,27 @@ def test_revolut_risalvato_da_excel_si_legge_con_la_virgola(tmp_path):
 
 def test_revolut_con_saldi_che_non_tornano_nessuna_riga_spuntata(tmp_path):
     f = tmp_path / "revolut.csv"
-    f.write_text(REVOLUT_ROTTO, encoding="utf-8")
+    f.write_text(REVOLUT_EXCEL.replace(";1303,2\n", ";999\n"), encoding="utf-8")
     l = estratti.leggi(f)
     assert l.da_controllare
     conto = b.salva_conto({"nome": "Revolut", "tipo": "corrente"})
     proposte = ie.prepara(l, conto)
     assert proposte and not any(p.includi for p in proposte)
     assert all("saldi" in p.spiegazione for p in proposte)
+
+
+def test_revolut_excel_con_un_saldo_mancante_non_spuntato(tmp_path):
+    f = tmp_path / "revolut.csv"
+    f.write_text(REVOLUT_EXCEL.replace(";53,2\n", ";\n"), encoding="utf-8")
+    l = estratti.leggi(f)
+    assert l.da_controllare
+    assert not any("saldi tornano" in a for a in l.avvisi)
+
+
+def test_revolut_importi_misti_da_controllare(tmp_path):
+    f = tmp_path / "revolut.csv"
+    f.write_text(REVOLUT_EXCEL.replace(";-45,30;", ";-45.30;"), encoding="utf-8")
+    assert estratti.leggi(f).da_controllare
 
 
 def test_revolut_normale_invariato(tmp_path):
@@ -358,3 +372,43 @@ def test_pence_anche_dopo_grandi_movimenti_e_nel_grafico(pence, atteso):
 def test_avviso_stop_con_prezzi_minuscoli():
     from finanza.panoramica import _e
     assert _e(0.0000643) == "0,0000643" and _e(1234.5) == "1.234,50"
+
+
+def test_primo_giorno_conti_suggeriti_piu_estratto_niente_salti():
+    """Conti col saldo di oggi + estratto Revolut dei mesi passati: il totale cambia solo con i movimenti."""
+    oggi = date.today()
+    r = b.salva_conto({"nome": "Revolut", "tipo": "corrente", "saldo_iniziale": 1000, "data_saldo_iniziale": oggi})
+    b.salva_conto({"nome": "Poste", "tipo": "corrente", "saldo_iniziale": 5200, "data_saldo_iniziale": oggi})
+    b.salva_movimento({"conto": r, "data": oggi - timedelta(days=20), "importo": -210, "descrizione": "spesa"})
+    s = b.serie_saldi()
+    assert s["Poste"].iloc[0] == 5200 and not s.isna().any().any()
+    salti = s["totale"].diff().dropna()
+    assert set(salti[salti != 0].round(2)) == {-210.0}
+    assert "Poste" in s.attrs["costanti"]
+
+
+def test_conto_archiviato_non_allunga_la_serie():
+    oggi = date.today()
+    vecchio = b.salva_conto({"nome": "Vecchio", "tipo": "corrente"})
+    b.salva_movimento({"conto": vecchio, "data": oggi - timedelta(days=700), "importo": -5, "descrizione": "x"})
+    b.archivia_conto(vecchio)
+    b.salva_conto({"nome": "Nuovo", "tipo": "corrente", "saldo_iniziale": 100, "data_saldo_iniziale": oggi})
+    assert len(b.serie_saldi()) < 10
+
+
+def test_movimento_del_1900_rifiutato():
+    c = b.salva_conto({"nome": "X", "tipo": "corrente"})
+    with pytest.raises(b.ErroreBilancio):
+        b.salva_movimento({"conto": c, "data": date(1900, 1, 1), "importo": -5, "descrizione": "x"})
+
+
+def test_pence_salvati_corretti_una_volta_nell_archivio():
+    o.salva({"data": date(2025, 1, 2), "ticker": "BP.L", "tipo": "acquisto", "quantita": 100, "prezzo": 4.5,
+             "valuta": "GBP"})
+    db.registra_strumento("BP.L", valuta="GBP", fonte="stooq")
+    db.salva_prezzi("BP.L", pd.DataFrame({"chiusura": [450.0, 455.0]},
+                                         index=pd.DatetimeIndex(["2025-01-03", "2025-01-06"], name="data")), fonte="stooq")
+    o.valuta()
+    assert db.carica_prezzi("BP.L").iloc[-1] == pytest.approx(4.55)
+    assert db.strumento("BP.L")["valuta_fonte"] == "GBP"
+    assert o.valuta().totali["in_pence"] == []   # la seconda volta non c'è più niente da correggere

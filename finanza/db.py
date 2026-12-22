@@ -741,6 +741,16 @@ def sembra_in_pence(ticker: str, ultimo: float, percorso=None) -> bool:
     return 30 <= ultimo / mediano <= 300
 
 
+def correggi_pence(ticker: str, percorso=None) -> None:
+    """Divide per 100 i prezzi salvati di un titolo di Londra riconosciuto in pence e segna la valuta GBP:
+    così grafici, rendimenti e Analisi li vedono giusti anche senza riscaricarli."""
+    t = normalizza_ticker(ticker)
+    with connessione(percorso) as c:
+        c.execute("UPDATE prezzi SET chiusura = chiusura / 100, apertura = apertura / 100, "
+                  "massimo = massimo / 100, minimo = minimo / 100 WHERE ticker = ?", (t,))
+        c.execute("UPDATE strumenti SET valuta_fonte = 'GBP' WHERE ticker = ?", (t,))
+
+
 def registra_strumento(
     ticker: str,
     nome: str | None = None,
