@@ -26,7 +26,7 @@ class Gruppo:
 
 
 GRUPPI: dict[str, Gruppo] = {g.nome: g for g in (
-    Gruppo("Tecnologia", "#8B9BFA", False),
+    Gruppo("Tecnologia", "#A494FA", False),
     Gruppo("Finanza", "#E9D5FF", False),
     Gruppo("Industria", "#CBD5E1", False),
     Gruppo("Energia", "#D6B48A", False),
@@ -60,12 +60,13 @@ PRINCIPALI: dict[str, str] = {
     "FBK.MI": "Finanza", "HER.MI": "Energia", "IG.MI": "Energia", "IVG.MI": "Industria", "MB.MI": "Finanza",
     "MONC.MI": "Consumi", "NEXI.MI": "Finanza", "PIRC.MI": "Consumi", "PRY.MI": "Industria", "REC.MI": "Salute",
     "SPM.MI": "Energia", "SRG.MI": "Energia", "TEN.MI": "Energia", "TRN.MI": "Energia", "TIT.MI": "Tecnologia",
-    "UNI.MI": "Finanza", "BC.MI": "Consumi",
+    "UNI.MI": "Finanza", "BC.MI": "Consumi", "BGN.MI": "Finanza", "IP.MI": "Industria", "INW.MI": "Tecnologia",
+    "LTMC.MI": "Consumi", "FCT.MI": "Industria",
     "VOW3.DE": "Consumi", "BAYN.DE": "Salute", "DBK.DE": "Finanza", "MUV2.DE": "Finanza", "IFX.DE": "Tecnologia",
     "RHM.DE": "Industria", "RMS.PA": "Consumi", "SU.PA": "Industria", "BNP.PA": "Finanza", "SAN.PA": "Salute",
     "SAN.MC": "Finanza", "ITX.MC": "Consumi", "IBE.MC": "Energia", "NESN.SW": "Consumi", "ROG.SW": "Salute",
     "NOVN.SW": "Salute",
-    "UNH": "Salute", "JNJ": "Salute", "PFE": "Salute", "MRK": "Salute", "MA": "Finanza", "BRK-B": "Finanza",
+    "UNH": "Salute", "JNJ": "Salute", "PFE": "Salute", "MRK": "Salute", "MA": "Finanza", "BRK.B": "Finanza",
     "PG": "Consumi", "WMT": "Consumi", "HD": "Consumi", "PEP": "Consumi", "COST": "Consumi", "ORCL": "Tecnologia",
     "AMD": "Tecnologia", "INTC": "Tecnologia", "DIS": "Tecnologia", "CVX": "Energia", "BA": "Industria",
     "CAT": "Industria", "GE": "Industria",
@@ -80,6 +81,10 @@ _DA_CATEGORIA = {"ETF e fondi": "ETF azionario", "Obbligazioni": "ETF obbligazio
 def gruppo(ticker: str | None, tipo: str | None = None, nome: str | None = None) -> Gruppo | None:
     """Settore (azioni principali) o classe dello strumento; None se non si sa (simbolo neutro)."""
     t = (ticker or "").strip().upper()
+    if t not in PRINCIPALI and "-" in t and "." not in t:
+        t_punto = t.replace("-", ".")   # classi di azioni USA scritte col trattino (BRK-B = BRK.B)
+        if t_punto in PRINCIPALI:
+            t = t_punto
     if t in PRINCIPALI:
         return GRUPPI[PRINCIPALI[t]]
     cat = operazioni.categoria(tipo, nome, t or None)
@@ -94,8 +99,8 @@ def gruppo(ticker: str | None, tipo: str | None = None, nome: str | None = None)
 
 
 SPIEGAZIONI = {
-    "Tecnologia": "tecnologia, software, semiconduttori e telecomunicazioni",
-    "Finanza": "banche, assicurazioni e gestori del risparmio",
+    "Tecnologia": "tecnologia, software, semiconduttori, internet, media e telecomunicazioni",
+    "Finanza": "banche, assicurazioni, pagamenti e gestori del risparmio",
     "Industria": "industria, costruzioni, difesa e trasporti",
     "Energia": "petrolio, gas, elettricità e servizi di rete",
     "Consumi": "auto, lusso, commercio e beni di uso quotidiano",

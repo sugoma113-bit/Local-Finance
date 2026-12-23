@@ -174,7 +174,7 @@ class DueParti(QWidget):
     """Due gruppi affiancati che vanno uno sotto l'altro quando non c'è spazio (finestra stretta o testo grande),
     invece di schiacciarsi o uscire a destra. La scelta dipende solo dalla larghezza: niente oscillazioni."""
 
-    def __init__(self, prima: QWidget, seconda: QWidget, spazio: int = 12, parent=None):
+    def __init__(self, prima: QWidget, seconda: QWidget, spazio: int = 12, parent=None, a_destra: bool = True):
         super().__init__(parent)
         self.prima, self.seconda, self.spazio = prima, seconda, spazio
         self._lay = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
@@ -182,8 +182,11 @@ class DueParti(QWidget):
         self._lay.setSpacing(spazio)
         self._lay.setSizeConstraint(QBoxLayout.SizeConstraint.SetNoConstraint)
         self._lay.addWidget(prima)
-        self._lay.addStretch(1)
+        if a_destra:   # la seconda parte in fondo a destra (pulsanti di una testata)
+            self._lay.addStretch(1)
         self._lay.addWidget(seconda)
+        if not a_destra:   # tutto vicino a sinistra (file di pulsanti)
+            self._lay.addStretch(1)
 
     def _serve(self) -> int:
         return self.prima.sizeHint().width() + self.spazio + self.seconda.sizeHint().width()

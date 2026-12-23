@@ -136,7 +136,12 @@ NOVITA: list[tuple[str, list[str]]] = [
         "Le colonne nascoste del Portafoglio sono sempre le stesse alla stessa larghezza, all'avvio come dopo un "
         "cambio del testo.",
         "Passando sul simbolo di un titolo si legge cosa comprende il suo gruppo (per esempio «Consumi: auto, lusso, "
-        "commercio e beni di uso quotidiano»). Il colore del settore c'è ora per oltre 100 titoli principali.",
+        "commercio e beni di uso quotidiano»). Il colore del settore c'è ora per i principali titoli del FTSE MIB "
+        "e per i grandi titoli europei e americani.",
+        "All'avvio con il testo «grande» salvato tutta l'interfaccia è grande (prima pulsanti e testi restavano "
+        "normali).",
+        "Anche il Bilancio e i pulsanti sotto le Posizioni vanno a capo con la finestra stretta; «BRK.B» e «BRK-B» "
+        "sono riconosciuti come titolo americano in dollari.",
     ]),
     ("0.15.4", [
         "Righe dei titoli più leggibili: nome e prezzo più grandi, righe più alte, nomi lunghi accorciati con «…»; "

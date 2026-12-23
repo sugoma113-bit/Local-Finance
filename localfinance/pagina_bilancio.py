@@ -45,6 +45,7 @@ from .pagina_dati import _tabella, adatta_altezza
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import Tema, tema_iniziale
 from .widget_comuni import (
+    DueParti,
     CasellaImporto,
     SelettorePeriodo,
     Pila,
@@ -494,7 +495,9 @@ class PaginaBilancio(PaginaBase):
 
     # ---------------------------------------------------------------- struttura
     def _costruisci(self) -> None:
-        testa = QHBoxLayout()
+        sinistra = QWidget()
+        testa = QHBoxLayout(sinistra)
+        testa.setContentsMargins(0, 0, 0, 0)
         testa.addWidget(_etichetta("Bilancio", "titoloPagina"))
         testa.addSpacing(16)
         self.pulsante_prima = QPushButton("◀")
@@ -508,7 +511,9 @@ class PaginaBilancio(PaginaBase):
         self.pulsante_dopo.clicked.connect(lambda: self.sposta_mese(1))
         for w in (self.pulsante_prima, self.etichetta_mese, self.pulsante_dopo):
             testa.addWidget(w)
-        testa.addStretch(1)
+        destra = QWidget()
+        pulsanti = QHBoxLayout(destra)
+        pulsanti.setContentsMargins(0, 0, 0, 0)
         self.pulsante_nuovo = QPushButton("Nuovo movimento…")
         self.pulsante_nuovo.setObjectName("principale")
         self.pulsante_nuovo.clicked.connect(lambda: self.nuovo_movimento())
@@ -518,10 +523,12 @@ class PaginaBilancio(PaginaBase):
         self.pulsante_importa.setToolTip("Leggi un estratto conto (PDF, CSV o Excel) di Trade Republic, Revolut, "
                                          "PayPal o Poste: vedrai un'anteprima prima di salvare.")
         self.pulsante_importa.clicked.connect(lambda: self.importa_estratto())
-        testa.addWidget(self.pulsante_importa)
-        testa.addWidget(self.pulsante_nuovo)
-        testa.addWidget(self.pulsante_trasferimento)
-        self.corpo.addLayout(testa)
+        pulsanti.addWidget(self.pulsante_importa)
+        pulsanti.addWidget(self.pulsante_nuovo)
+        pulsanti.addWidget(self.pulsante_trasferimento)
+        # con la finestra stretta o il testo grande i pulsanti vanno sotto il mese invece di uscire a destra
+        self.testa = DueParti(sinistra, destra, 12)
+        self.corpo.addWidget(self.testa)
 
         self.banda_demo = QFrame()
         self.banda_demo.setObjectName("bandaDemo")

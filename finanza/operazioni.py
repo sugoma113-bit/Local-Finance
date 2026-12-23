@@ -345,7 +345,7 @@ def valuta_quotazione(ticker: str, strumento: dict | None, valuta_operazioni: st
         radice, b = simboli.separa(t)
         if b is not None and b.suffisso:
             return b.valuta
-        if b is not None and re.fullmatch(r"[A-Z]{1,5}(\.[A-Z])?", t):   # simbolo di una borsa USA
+        if b is not None and re.fullmatch(r"[A-Z]{1,5}([.-][A-Z])?", t):   # borsa USA («BRK.B» o «BRK-B»)
             return "USD"
     if salvata and db.normalizza_valuta(salvata) != "EUR":
         return db.normalizza_valuta(salvata)

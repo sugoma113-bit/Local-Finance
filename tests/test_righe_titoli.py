@@ -195,7 +195,7 @@ def test_revisione_developer_tester_j2(qtbot):
     from localfinance.lista_titoli import ListaTitoli
     assert categoria("ETF", "Xtrackers II Eurozone Government Obbligazionari") == "Obbligazioni"
     assert categoria(None, "ETF obbligazionaria breve termine") == "Obbligazioni"
-    assert settori.gruppo("NVDA", "Azione", "Nvidia").colore == "#8B9BFA"
+    assert settori.gruppo("NVDA", "Azione", "Nvidia").colore == "#A494FA"
     l = ListaTitoli("vuoto", intestazione=False)
     qtbot.addWidget(l)
     righe = [{"ticker": f"T{i}.MI", "nome": f"Titolo {i}", "prezzo": 10.0, "valuta": "EUR", "oggi": -0.001,
@@ -227,3 +227,12 @@ def test_j2_periodo_va_a_capo_e_suggerimento(qtbot):
     assert "auto" in settori.spiegazione(settori.gruppo("RACE.MI", "Azione", "Ferrari"))
     assert "non noto" in settori.spiegazione(None)
     assert settori.gruppo("MONC.MI", "Azione", "Moncler").nome == "Consumi"
+
+
+def test_berkshire_col_punto_e_col_trattino():
+    from finanza import settori
+    from finanza.operazioni import valuta_quotazione
+    assert settori.gruppo("BRK.B", "Azione", "Berkshire").nome == "Finanza"
+    assert settori.gruppo("BRK-B", "Azione", "Berkshire").nome == "Finanza"
+    for t in ("BRK.B", "BRK-B"):
+        assert valuta_quotazione(t, {"fonte": "tiingo"}, "EUR") == "USD"

@@ -161,8 +161,15 @@ class FinestraPrincipale(QMainWindow):
     def __init__(self, preferenze: Preferenze | None = None, controllo_connessione: bool = True,
                  dialoghi: Dialoghi | None = None, copie_automatiche: bool = True,
                  controllo_aggiornamenti: bool = True):
+        preferenze = preferenze or Preferenze()
+        # la dimensione del testo salvata va impostata prima di creare la finestra e le pagine: i widget creati
+        # prima resterebbero alla dimensione vecchia (all'avvio con «grande» metà interfaccia restava piccola)
+        app = QApplication.instance()
+        carattere = QFont(app.font())
+        carattere.setPointSizeF(DIMENSIONE_TESTO_BASE * SCALE_TESTO.get(preferenze.dimensione_testo, 1.0))
+        app.setFont(carattere)
         super().__init__()
-        self.preferenze = preferenze or Preferenze()
+        self.preferenze = preferenze
         self.dialoghi = dialoghi or Dialoghi(self.preferenze)
         self._copie_automatiche = copie_automatiche
         self.setWindowTitle(NOME_APP)
@@ -438,8 +445,12 @@ class FinestraPrincipale(QMainWindow):
                                           file_icona_colorata("chevron-down", t.testo_secondario)))
         self.barra_laterale.applica_tema(t)
         self.barra.applica_tema(t)
-        for p in self.pagina.values():
-            p.applica_tema(t)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)   # ridisegnare tutte le pagine richiede qualche secondo
+        try:
+            for p in self.pagina.values():
+                p.applica_tema(t)
+        finally:
+            QApplication.restoreOverrideCursor()
         QTimer.singleShot(0, self, lambda: riadatta_tabelle(self))   # dopo che il nuovo stile è stato applicato
 
     def imposta_tema(self, chiave: str, salva: bool = True) -> None:

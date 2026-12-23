@@ -641,12 +641,11 @@ class PaginaPortafoglio(PaginaBase):
         self.avviso_colonne = _etichetta("", "testoSecondario")
         self.avviso_colonne.setVisible(False)
         # se non basta, anche Quantità e poi Guadagno % (sono nel dettaglio del titolo)
-        proteggi_colonna(self.tabella, 0, 200, [8, 7, 2, 1, 6], self.avviso_colonne)
+        proteggi_colonna(self.tabella, 0, 180, [8, 7, 2, 1, 6], self.avviso_colonne)
         self.tabella.itemSelectionChanged.connect(self._selezione_posizione)
         self.tabella.cellDoubleClicked.connect(lambda *_: self.apri_in_analisi())
         p.addWidget(self.tabella)
         p.addWidget(self.avviso_colonne)
-        r = QHBoxLayout()
         self.pulsante_titolo = QPushButton("Stop e impostazioni…")
         self.pulsante_titolo.clicked.connect(self.imposta_titolo)
         self.pulsante_analisi = QPushButton("Vedi in Analisi")
@@ -662,11 +661,18 @@ class PaginaPortafoglio(PaginaBase):
         self.pulsante_prova_stop = QPushButton("Prova lo stop…")
         self.pulsante_prova_stop.setToolTip("Prova lo stop sullo storico dei prezzi")
         self.pulsante_prova_stop.clicked.connect(lambda: self.provaStop.emit(self.titolo_selezionato() or ""))
-        for w in (self.pulsante_titolo, self.pulsante_analisi, self.pulsante_operazione_titolo,
-                  self.pulsante_avviso_titolo, self.pulsante_prova_stop):
-            r.addWidget(w)
-        r.addStretch(1)
-        p.addLayout(r)
+        # due gruppi: se non stanno in una riga (finestra stretta, testo grande) il secondo va sotto
+        gruppi = []
+        for pulsanti in ((self.pulsante_titolo, self.pulsante_analisi),
+                         (self.pulsante_operazione_titolo, self.pulsante_avviso_titolo, self.pulsante_prova_stop)):
+            g = QWidget()
+            lg = QHBoxLayout(g)
+            lg.setContentsMargins(0, 0, 0, 0)
+            for w in pulsanti:
+                lg.addWidget(w)
+            gruppi.append(g)
+        self.pulsanti_posizione = DueParti(*gruppi, spazio=6, a_destra=False)
+        p.addWidget(self.pulsanti_posizione)
         self.chiuse = _etichetta("", "testoSecondario")
         p.addWidget(self.chiuse)
         c.addWidget(riquadro)
