@@ -72,6 +72,8 @@ def _griglia(campi: list[tuple[str, QWidget]], colonne: int = 3) -> QWidget:
         if isinstance(campo, QComboBox):   # le voci lunghe si leggono intere nella tendina, non allargano la griglia
             campo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             campo.setMinimumContentsLength(14)
+            if not campo.toolTip():   # se la voce scelta è accorciata, il suggerimento la mostra intera
+                campo.currentTextChanged.connect(campo.setToolTip)
         cella = QWidget()
         v = QVBoxLayout(cella)
         v.setContentsMargins(0, 0, 0, 0)
@@ -164,12 +166,15 @@ class PaginaPianifica(PaginaBase):
         self.anni.setSuffix(" anni")
         self.casualita = QComboBox()
         for v, testo in CASUALITA:
-            self.casualita.addItem(f"Oscillazioni: {testo}", v)
+            self.casualita.addItem(testo.capitalize(), v)   # «Oscillazioni» è già scritto sopra
         self.casualita.setCurrentIndex(1)
         self.casualita.setToolTip("Quanto ampie sono le oscillazioni rispetto alla storia scelta.")
         self.modo_rendimento = QComboBox()
-        self.modo_rendimento.addItem("Rendimento ipotetico (consigliato: prudente)", "scelto")
-        self.modo_rendimento.addItem("Rendimento come nel passato (almeno 3 anni di prezzi)", None)
+        self.modo_rendimento.addItem("Ipotetico (prudente)", "scelto")
+        self.modo_rendimento.setItemData(0, "Rendimento ipotetico, consigliato: prudente", Qt.ItemDataRole.ToolTipRole)
+        self.modo_rendimento.addItem("Come nel passato", None)
+        self.modo_rendimento.setItemData(1, "Rendimento come nel passato: servono almeno 3 anni di prezzi",
+                                         Qt.ItemDataRole.ToolTipRole)
         self.rendimento_scelto = _percento(-20, 30, 5.0)
         self.rendimento_scelto.setToolTip("Ipotesi prudenti di lungo periodo: azioni ed ETF azionari 5%, "
                                           "obbligazioni 2,5%, oro e materie prime 3,5%. Puoi cambiarla.")

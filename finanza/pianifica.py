@@ -54,7 +54,7 @@ def fonti(percorso=None) -> list[tuple[str, str]]:
     esito = []
     s = operazioni.serie_valore(percorso)
     if len(s) > GIORNI_MINIMI and (s["valore"] > 0).sum() > GIORNI_MINIMI:
-        esito.append((PORTAFOGLIO, "Il tuo portafoglio (com'è andato finora)"))
+        esito.append((PORTAFOGLIO, "Il tuo portafoglio"))
     for r in db.carica_strumenti(percorso).to_dict("records"):
         if (r.get("giorni") or 0) > GIORNI_MINIMI:
             nome = f"{r['ticker']} · {r['nome']}" if r.get("nome") else r["ticker"]
