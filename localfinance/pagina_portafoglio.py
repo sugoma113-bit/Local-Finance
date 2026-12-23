@@ -8,6 +8,7 @@ import pandas as pd
 from PySide6.QtCore import QDate, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDateEdit,
@@ -636,7 +637,8 @@ class PaginaPortafoglio(PaginaBase):
         # nomi leggibili anche con il testo grande: si nascondono prima Peso, Oggi, Prezzo medio (sono anche altrove)
         self.avviso_colonne = _etichetta("", "testoSecondario")
         self.avviso_colonne.setVisible(False)
-        proteggi_colonna(self.tabella, 0, 220, [8, 7, 2], self.avviso_colonne)
+        # se non basta, anche Guadagno % e Quantità (sono nel dettaglio del titolo)
+        proteggi_colonna(self.tabella, 0, 220, [8, 7, 2, 6, 1], self.avviso_colonne)
         self.tabella.itemSelectionChanged.connect(self._selezione_posizione)
         self.tabella.cellDoubleClicked.connect(lambda *_: self.apri_in_analisi())
         p.addWidget(self.tabella)
@@ -941,7 +943,8 @@ class PaginaPortafoglio(PaginaBase):
         colori_stop = {"stop": t.rosso, "vicino": t.giallo, "avviso": t.giallo, "ok": t.verde}
         lato = int(round(base_testo() * 2.9))
         self.tabella.setIconSize(QSize(lato, lato))
-        grassetto = QFont(self.tabella.font())
+        self.tabella.setFont(QApplication.font())   # all'avvio come dopo un cambio a caldo
+        grassetto = QFont(QApplication.font())
         grassetto.setWeight(QFont.Weight.DemiBold)
         for i, r in enumerate(pos.to_dict("records")):
             nome = r["nome"] or r["ticker"]

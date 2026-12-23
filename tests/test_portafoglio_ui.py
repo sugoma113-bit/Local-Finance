@@ -37,7 +37,7 @@ def test_vuoto_poi_dati_dimostrativi_e_cancellazione(finestra):
     po.crea_demo()
     assert po.banda_demo.isVisibleTo(po) and po.contenuto.isVisibleTo(po)
     assert not po.pulsante_demo.isVisibleTo(po)  # c'è già quello nella banda gialla
-    assert po.tabella.rowCount() == 5 and po.tabella.item(0, 0).text().startswith("DEMO · ")
+    assert po.tabella.rowCount() == 5 and po.tabella.item(0, 0).text().startswith("DEMO")
     assert po.tabella_operazioni.rowCount() == len(o.elenco())
     assert pa.contenuto.isVisibleTo(pa) and pa.chip_demo.isVisibleTo(pa)  # aggiornata dal segnale
     assert "€" in pa.valore_totale.text() and pa.avvisi

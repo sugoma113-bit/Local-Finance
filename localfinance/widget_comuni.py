@@ -35,7 +35,8 @@ def euro(x, decimali: int = 2, segno: bool = False) -> str:
 def pct(x, segno: bool = True, decimali: int = 1) -> str:
     if x is None or x != x:
         return "—"
-    return (f"{x * 100:+.{decimali}f}%" if segno else f"{x * 100:.{decimali}f}%").replace(".", ",")
+    v = round(x * 100, decimali) + 0.0   # «-0,00%» diventa «+0,00%»: una variazione minuscola non è una perdita
+    return (f"{v:+.{decimali}f}%" if segno else f"{v:.{decimali}f}%").replace(".", ",")
 
 
 def quantita(x) -> str:

@@ -445,7 +445,7 @@ _PAROLE_CATEGORIA = (
     # (categoria, parole intere): prima il tipo dichiarato, poi il nome; mai pezzi di parola (Netflix non è un ETF)
     ("Cripto", ("crypto", "cripto", "criptovaluta", "bitcoin", "ethereum", "btc", "eth")),
     ("Obbligazioni", ("obbligazioni", "obbligazionario", "obbligazionari", "obbligazionaria",
-                      "obbligazionarie", "obbligazione", "obbligazionaire", "anleihen", "renten", "bond", "bonds", "govt", "government",
+                      "obbligazionarie", "obbligazione", "obbligazionaire", "anleihen", "renten", "bond", "bonds", "govt", "govies", "government",
                       "treasury", "treasuries", "btp", "bund", "aggregate")),
     ("Materie prime", ("etc", "commodity", "commodities", "oro", "gold", "silver", "argento", "materie")),
     ("ETF e fondi", ("etf", "etp", "fund", "fondo", "fondi", "ucits", "index")),
@@ -465,10 +465,13 @@ def categoria(tipo: str | None, nome: str | None = "", ticker: str | None = None
     un'azione anche se nel nome c'è «Gold» (Goldman Sachs) o «etf» dentro un'altra parola (Netflix). I simboli come
     «BTC-EUR» sono cripto. Per ETF, ETC, ETN ed ETP la classe la dice il nome (un ETC su Bitcoin è cripto, un ETF
     su società minerarie d'oro è azionario). Nel dubbio «Altro», mai indovinato."""
-    if ticker and _CRIPTO_SIMBOLO.match(str(ticker).strip().upper()):
+    def testo(x) -> str:   # dalle tabelle possono arrivare NaN o None
+        return x if isinstance(x, str) else ""
+
+    if isinstance(ticker, str) and _CRIPTO_SIMBOLO.match(ticker.strip().upper()):
         return "Cripto"
-    parole_tipo = set(re.findall(r"[a-zà-ù]+", (tipo or "").lower()))
-    parole_nome = set(re.findall(r"[a-zà-ù]+", (nome or "").lower()))
+    parole_tipo = set(re.findall(r"[a-zà-ù]+", testo(tipo).lower()))
+    parole_nome = set(re.findall(r"[a-zà-ù]+", testo(nome).lower()))
 
     def classi(parole: set[str]) -> list[str]:
         return [c for c, chiavi in _PAROLE_CATEGORIA if parole & set(chiavi)]

@@ -202,3 +202,11 @@ def test_revisione_developer_tester_j2(qtbot):
               "etichetta": "Chiusura del 22/12"} for i in range(4)]
     l.mostra(righe)
     assert l.intestazione is None
+
+
+def test_categoria_con_nan_e_meno_zero():
+    from finanza.operazioni import categoria
+    from localfinance.widget_comuni import pct
+    assert categoria(float("nan"), float("nan"), float("nan")) == "Altro"
+    assert categoria("ETF", "Amundi Euro Govies") == "Obbligazioni"
+    assert pct(-0.000001, decimali=2) == "+0,00%"
