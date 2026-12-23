@@ -202,7 +202,9 @@ def test_aggiorna_dati_annullabile(finestra, qtbot, monkeypatch):
     assert finestra.aggiorna_dati() is None  # secondo clic = annulla
     qtbot.waitUntil(lavoro.isFinished, timeout=8000)  # (un waitSignal arriverebbe tardi se il lavoro è già finito)
     qtbot.waitUntil(lambda: "interrotto" in finestra.avviso.text(), timeout=3000)
-    assert not avvisi and not finestra.aggiornamento_in_corso
+    # l'avviso arriva con «finito», la fine del lavoro con «finished»: un attimo dopo
+    qtbot.waitUntil(lambda: not finestra.aggiornamento_in_corso, timeout=3000)
+    assert not avvisi
 
 
 def test_errore_dell_aggiornamento_mostrato(finestra, qtbot, monkeypatch):
