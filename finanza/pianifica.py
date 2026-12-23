@@ -123,8 +123,7 @@ def rendimento_prudente(chiave: str | None, percorso=None) -> tuple[float, str]:
         pesi = pos["valore_eur"] / pos["valore_eur"].sum()
         r = float(sum(w * RENDIMENTI_PRUDENTI.get(c, 4.0) for w, c in zip(pesi, pos["categoria"])))
         return round(r, 1), "ipotesi prudente pesata sui tipi di titoli che hai"
-    info = db.strumento(chiave, percorso) or {}
-    cat = operazioni.categoria(info.get("tipo"), info.get("nome"))
+    cat = _categoria(chiave, percorso)   # con il simbolo: BTC-EUR è cripto anche senza nome
     return RENDIMENTI_PRUDENTI.get(cat, 4.0), f"ipotesi prudente per {cat.lower()}" if cat != "Altro" else \
         "ipotesi prudente"
 

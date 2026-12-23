@@ -167,3 +167,23 @@ def test_portafoglio_simbolo_e_nome_protetto(qtbot, tmp_path):
     pp.tabella._protezione_colonna.sistema()
     assert pp.tabella.columnWidth(0) >= 200 or pp.tabella.isColumnHidden(8)
     f.close()
+
+
+def test_revisione_analista_j2():
+    from finanza.operazioni import categoria
+    from finanza import settori
+    assert categoria("ETC", "WisdomTree Physical Bitcoin") == "Cripto"
+    assert categoria("ETC", "Invesco Physical Ethereum") == "Cripto"
+    assert categoria("ETF", "VanEck Gold Miners") == "ETF e fondi"
+    assert categoria("ETF", "iShares Gold Producers") == "ETF e fondi"
+    assert categoria("ETC", "Xetra-Gold") == "Materie prime"
+    assert categoria("ETF", "WisdomTree Physical Silver") == "Materie prime"
+    assert settori.gruppo("STLAM.MI", "Azione", "Stellantis").nome == "Consumi"
+    assert settori.gruppo("VNGA80.MI", "ETF", "Vanguard LifeStrategy 80% Equity") is None
+
+
+def test_bitcoin_rendimento_prudente_zero(tmp_path, monkeypatch):
+    from finanza import pianifica, db
+    monkeypatch.setattr(db, "strumento", lambda *a, **k: {"tipo": None, "nome": None})
+    r, _ = pianifica.rendimento_prudente("BTC-EUR", tmp_path / "x.db")
+    assert r == pianifica.RENDIMENTI_PRUDENTI["Cripto"]

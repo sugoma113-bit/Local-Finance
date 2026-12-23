@@ -26,8 +26,8 @@ class Gruppo:
 
 
 GRUPPI: dict[str, Gruppo] = {g.nome: g for g in (
-    Gruppo("Tecnologia", "#A5B4FC", False),
-    Gruppo("Finanza", "#D8B4FE", False),
+    Gruppo("Tecnologia", "#93C5FD", False),
+    Gruppo("Finanza", "#E9D5FF", False),
     Gruppo("Industria", "#CBD5E1", False),
     Gruppo("Energia", "#D6B48A", False),
     Gruppo("Consumi", "#F9A8D4", False),
@@ -41,7 +41,7 @@ GRUPPI: dict[str, Gruppo] = {g.nome: g for g in (
 # settore dei titoli principali (classificazione semplificata, verificata sulle attività principali delle società)
 PRINCIPALI: dict[str, str] = {
     "ENI.MI": "Energia", "ENEL.MI": "Energia", "ISP.MI": "Finanza", "UCG.MI": "Finanza",
-    "RACE.MI": "Consumi", "STLAM.MI": "Industria", "G.MI": "Finanza", "LDO.MI": "Industria",
+    "RACE.MI": "Consumi", "STLAM.MI": "Consumi", "G.MI": "Finanza", "LDO.MI": "Industria",
     "PST.MI": "Finanza", "STMMI.MI": "Tecnologia",
     "SAP.DE": "Tecnologia", "SIE.DE": "Industria", "ALV.DE": "Finanza", "DTE.DE": "Tecnologia",
     "MBG.DE": "Consumi", "BMW.DE": "Consumi", "ADS.DE": "Consumi", "AIR.DE": "Industria",
@@ -70,8 +70,10 @@ def gruppo(ticker: str | None, tipo: str | None = None, nome: str | None = None)
     if cat == "Azioni" or cat == "Altro":
         return None
     nome_gruppo = _DA_CATEGORIA.get(cat)
-    if nome_gruppo == "ETF azionario" and "etf" not in (tipo or "").lower() and "etf" not in (nome or "").lower():
-        return None   # «fondo» generico: non diciamo «azionario» senza saperlo
+    parole = set("".join(c if c.isalnum() else " " for c in f"{tipo or ''} {nome or ''}".lower()).split())
+    if nome_gruppo == "ETF azionario" and ("etf" not in parole or parole & {"lifestrategy", "multi", "balanced",
+                                                                         "bilanciato", "misto", "allocation"}):
+        return None   # fondo generico o misto: non diciamo «azionario» senza saperlo
     return GRUPPI.get(nome_gruppo) if nome_gruppo else None
 
 

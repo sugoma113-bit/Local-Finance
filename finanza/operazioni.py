@@ -453,27 +453,42 @@ _PAROLE_CATEGORIA = (
 _CRIPTO_SIMBOLO = re.compile(r"^[A-Z0-9]{2,10}-(EUR|USD|USDT|GBP|CHF)$")
 
 
+_STRUMENTI_QUOTATI = {"etf", "etc", "etn", "etp", "fund", "fondo", "fondi", "ucits", "index"}
+_AZIONARIO_NEL_NOME = {"miners", "mining", "producers", "equity", "stocks", "shares"}
+
+
 def categoria(tipo: str | None, nome: str | None = "", ticker: str | None = None) -> str:
     """Tipo di strumento in parole semplici, per la ripartizione e per le ipotesi di Pianifica.
 
     Conta prima il tipo dichiarato («Azione», «ETF»…), poi il nome, cercando solo parole intere. Un'azione resta
     un'azione anche se nel nome c'è «Gold» (Goldman Sachs) o «etf» dentro un'altra parola (Netflix). I simboli come
-    «BTC-EUR» sono cripto. Nel dubbio «Altro», mai indovinato."""
+    «BTC-EUR» sono cripto. Per ETF, ETC, ETN ed ETP la classe la dice il nome (un ETC su Bitcoin è cripto, un ETF
+    su società minerarie d'oro è azionario). Nel dubbio «Altro», mai indovinato."""
     if ticker and _CRIPTO_SIMBOLO.match(str(ticker).strip().upper()):
         return "Cripto"
     parole_tipo = set(re.findall(r"[a-zà-ù]+", (tipo or "").lower()))
     parole_nome = set(re.findall(r"[a-zà-ù]+", (nome or "").lower()))
+
+    def classi(parole: set[str]) -> list[str]:
+        return [c for c, chiavi in _PAROLE_CATEGORIA if parole & set(chiavi)]
+
+    quotato = bool((parole_tipo | parole_nome) & _STRUMENTI_QUOTATI)
+    if "Azioni" in classi(parole_tipo) and not (parole_tipo & _STRUMENTI_QUOTATI):
+        return "Azioni"                # il tipo dichiarato «Azione» vince sul resto del nome
+    if quotato:
+        if parole_nome & _AZIONARIO_NEL_NOME and "Cripto" not in classi(parole_nome):
+            return "ETF e fondi"       # Gold Miners, Gold Producers: azioni, non oro
+        dal_nome = classi(parole_nome)
+        for c in ("Cripto", "Obbligazioni"):
+            if c in dal_nome:
+                return c
+        if "Materie prime" in dal_nome or parole_tipo & {"etc"}:
+            return "Materie prime"     # ETC senza altro nel nome: per lo più metalli e materie prime
+        return "ETF e fondi"
     for parole in (parole_tipo, parole_nome):
-        trovate = [c for c, chiavi in _PAROLE_CATEGORIA if parole & set(chiavi)]
-        if not trovate:
-            continue
-        if parole is parole_tipo and "Azioni" in trovate:
-            return "Azioni"            # il tipo dichiarato «Azione» vince sul resto del nome
-        if parole is parole_tipo and trovate == ["ETF e fondi"]:
-            # ETF: obbligazionario, oro o cripto lo dice il nome
-            dal_nome = [c for c, chiavi in _PAROLE_CATEGORIA if parole_nome & set(chiavi)]
-            return next((c for c in dal_nome if c in ("Cripto", "Obbligazioni", "Materie prime")), "ETF e fondi")
-        return trovate[0]
+        trovate = classi(parole)
+        if trovate:
+            return trovate[0]
     return "Altro"
 
 
