@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from . import db, operazioni
+from . import db, intraday, operazioni
 from . import segnali as motore_segnali
 
 TIPI = {
@@ -136,8 +136,10 @@ def _sg(x: float) -> str:
     return f"{x:g}".replace(".", ",")
 
 
-def _stato(a: dict, prezzi: pd.Series, pos: dict | None, segnali_attivi: list[dict] | None) -> tuple[bool, str | None]:
-    """(condizione vera?, testo) per un avviso, sull'ultimo prezzo disponibile."""
+def _stato(a: dict, prezzi: pd.Series, pos: dict | None, segnali_attivi: list[dict] | None,
+           quando_seduta: str | None = None) -> tuple[bool, str | None]:
+    """(condizione vera?, testo) per un avviso, sull'ultimo prezzo disponibile (anche quello della seduta in
+    corso: allora quando_seduta dice l'ora e che è provvisorio)."""
     if a["tipo"] in SERVE_POSIZIONE and pos is None:
         return False, None
     if a["tipo"] == "segnale":
@@ -150,7 +152,7 @@ def _stato(a: dict, prezzi: pd.Series, pos: dict | None, segnali_attivi: list[di
     if len(prezzi) == 0:
         return False, None
     p, giorno = float(prezzi.iloc[-1]), prezzi.index[-1]
-    quando = f"(chiusura del {giorno:%d/%m/%Y})"
+    quando = quando_seduta or f"(chiusura del {giorno:%d/%m/%Y})"
     n = (lambda x: f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
     s = a["soglia"]
     if a["tipo"] == "sotto":
@@ -179,6 +181,21 @@ def _stato(a: dict, prezzi: pd.Series, pos: dict | None, segnali_attivi: list[di
     return False, None
 
 
+def _con_seduta(ticker: str, prezzi: pd.Series, percorso=None) -> tuple[pd.Series, str | None]:
+    """Aggiunge il prezzo della seduta in corso (Yahoo, ritardo ~15 min) se è più recente dell'ultima chiusura
+    e nella stessa valuta; la variazione del giorno usa la chiusura precedente data da Yahoo."""
+    lv = intraday.prezzo(ticker, percorso)
+    if not lv or (len(prezzi) and pd.Timestamp(lv["seduta"]) <= prezzi.index[-1]):
+        return prezzi, None
+    if lv["valuta"] and lv["valuta"] != operazioni.valuta_titolo(ticker, percorso):
+        return prezzi, None
+    s = prezzi.copy()
+    if lv["precedente"]:
+        s.loc[pd.Timestamp(lv["seduta"]) - pd.Timedelta(seconds=1)] = lv["precedente"]
+    s.loc[pd.Timestamp(lv["seduta"])] = lv["prezzo"]
+    return s.sort_index(), f"(prezzo delle {lv['ora']:%H:%M} di oggi, provvisorio: seduta in corso)"
+
+
 def controlla(percorso=None, oggi: date | None = None, segnali: dict[str, list[dict]] | None = None) -> list[dict]:
     """Controlla gli avvisi attivi e restituisce quelli scattati ora ({uuid, ticker, testo, nota})."""
     oggi = oggi or date.today()
@@ -200,7 +217,8 @@ def controlla(percorso=None, oggi: date | None = None, segnali: dict[str, list[d
                 except Exception:  # noqa: BLE001 - un titolo senza storico non deve fermare gli altri
                     segnali[a["ticker"]] = []
             prezzi = db.carica_prezzi(a["ticker"], percorso)
-            vero, testo = _stato(a, prezzi[prezzi > 0], posizioni.get(a["ticker"]), segnali.get(a["ticker"]))
+            prezzi, quando_seduta = _con_seduta(a["ticker"], prezzi[prezzi > 0], percorso)
+            vero, testo = _stato(a, prezzi, posizioni.get(a["ticker"]), segnali.get(a["ticker"]), quando_seduta)
             if vero and a["armato"]:
                 scattati.append({"uuid": a["uuid"], "ticker": a["ticker"], "testo": testo, "nota": a["nota"] or "",
                                  "condizione": descrivi(a)})

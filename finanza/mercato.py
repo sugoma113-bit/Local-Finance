@@ -385,6 +385,19 @@ def ultimo_aggiornamento(percorso=None) -> str:
 
 # -------------------------------------------------------------- quadro e classifiche
 
+def _valuta_quotazione(ticker: str, info: dict, borsa, percorso=None) -> str:
+    """La valuta dei prezzi: per i titoli del portafoglio la stessa del Portafoglio (AAPL comprato in euro resta
+    in dollari), per gli altri quella salvata o della borsa."""
+    from . import operazioni
+    if info:
+        return operazioni.valuta_titolo(ticker, percorso)
+    with db.connessione(percorso) as c:
+        ha_operazioni = c.execute("SELECT 1 FROM operazioni WHERE ticker = ? LIMIT 1", (ticker,)).fetchone()
+    if ha_operazioni:
+        return operazioni.valuta_titolo(ticker, percorso)
+    return borsa.valuta if borsa else ""
+
+
 def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
     """Prezzo, data e variazioni (seduta precedente e 5 sedute) di un titolo; None dove manca il dato."""
     s = quotazioni(ticker, percorso)
@@ -393,7 +406,7 @@ def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
     borsa = simboli.separa(ticker)[1]
     r = {"ticker": ticker, "nome": nome or (t.nome if t else "") or info.get("nome") or ticker,
          "tipo": tipo or (t.tipo if t else "") or info.get("tipo") or "",
-         "area": t.area if t else "", "valuta": info.get("valuta") or (borsa.valuta if borsa else ""),
+         "area": t.area if t else "", "valuta": _valuta_quotazione(ticker, info, borsa, percorso),
          "prezzo": None, "data": None, "oggi": None, "settimana": None, "etichetta": "", "motivo_vuoto": ""}
     if len(s):
         r["prezzo"] = float(s.iloc[-1])
@@ -408,12 +421,16 @@ def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
     lv = intraday.prezzo(ticker, percorso)
     if lv and (r["data"] is None or lv["seduta"] > r["data"]) \
             and not (lv["valuta"] and r["valuta"] and lv["valuta"] != db.normalizza_valuta(r["valuta"])):
-        # seduta in corso: ultimo prezzo (ritardo ~15 min) rispetto all'ultima chiusura salvata
-        chiusura = r["prezzo"] if r["prezzo"] and r["data"] and r["data"] < lv["seduta"] else lv["precedente"]
+        # seduta in corso: ultimo prezzo (ritardo ~15 min) rispetto alla chiusura precedente data da Yahoo
+        # (l'ultima chiusura salvata potrebbe essere di qualche seduta fa); la settimana rispetto a 7 giorni prima
+        chiusura = lv["precedente"] or (r["prezzo"] if r["prezzo"] and r["data"] and r["data"] < lv["seduta"]
+                                        else None)
+        prima = s[s.index <= pd.Timestamp(lv["seduta"] - timedelta(days=7))] if len(s) else s
         r.update({"prezzo": lv["prezzo"], "data": lv["seduta"], "live": True, "motivo_vuoto": "",
                   "etichetta": f"Alle {lv['ora']:%H:%M} · {intraday.RITARDO}",
                   "oggi": lv["prezzo"] / chiusura - 1 if chiusura else None,
-                  "settimana": float(lv["prezzo"] / s.iloc[-5] - 1) if len(s) >= 5 and s.iloc[-5] > 0 else None})
+                  "settimana": float(lv["prezzo"] / prima.iloc[-1] - 1) if len(prima) and prima.iloc[-1] > 0
+                  else None})
     if r["prezzo"] is not None:
         return r
     if not dati.catena(ticker, percorso):

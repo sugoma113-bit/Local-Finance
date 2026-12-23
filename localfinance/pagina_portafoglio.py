@@ -976,7 +976,8 @@ class PaginaPortafoglio(PaginaBase):
             suggerimento_prezzo = ("Prezzo dell'ultima operazione: manca lo storico dei prezzi."
                                    if r["prezzo_da_operazione"]
                                    else f"Prezzo delle {r['ora_prezzo']} di oggi ({intraday.RITARDO})"
-                                   if r.get("ora_prezzo") else f"Chiusura del {r['data_prezzo']:%d/%m/%Y}")
+                                   if isinstance(r.get("ora_prezzo"), str) and r["ora_prezzo"]
+                                   else f"Chiusura del {r['data_prezzo']:%d/%m/%Y}")
             celle = [
                 _cella(titolo, suggerimento=f"{titolo}\nPrimo acquisto: {r['primo']:%d/%m/%Y}" if r["primo"] else titolo),
                 _cella(quantita(r["quantita"]), a_destra=True),

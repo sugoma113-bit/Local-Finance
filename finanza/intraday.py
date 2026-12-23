@@ -21,9 +21,12 @@ from .fonti.http import ErroreFonte
 
 FONTE = "yahoo"
 PREFISSO_QUOTA = "intraday:"
-QUOTA_INTRADAY = 0.4                     # al massimo 120 delle 300 richieste giornaliere di Yahoo
+QUOTA_INTRADAY = 0.3                     # al massimo 90 delle 300 richieste giornaliere di Yahoo
+TETTO_YAHOO = 0.7                        # e mai oltre il 70% delle richieste Yahoo del giorno (resta il resto
+                                         # per «Aggiorna dati» del portafoglio)
 INTERVALLO_MINIMO = timedelta(minutes=5)
-DOPO_LA_CHIUSURA = timedelta(minutes=20)  # ancora un controllo dopo la chiusura: l'ultimo prezzo della seduta
+DOPO_LA_CHIUSURA = timedelta(minutes=40)  # controlli dopo la chiusura: con 15 minuti di ritardo arriva anche
+                                          # il prezzo dell'asta di chiusura
 RITARDO = "ritardo ~15 min"
 IMPOSTAZIONE_ATTIVO = "intraday_attivo"   # "1" (predefinito) o "0"
 IMPOSTAZIONE_PREZZI = "intraday_prezzi"   # JSON {ticker: {prezzo, precedente, valuta, ora, seduta}}
@@ -61,6 +64,11 @@ def limite(percorso=None) -> int:
 
 def richieste_oggi(percorso=None) -> int:
     return db.richieste_oggi(PREFISSO_QUOTA + FONTE, percorso)
+
+
+def _sotto_il_tetto(percorso=None) -> bool:
+    lim = dati.FONTI.get(FONTE, {}).get("limite") or 300
+    return db.richieste_oggi(FONTE, percorso) < lim * TETTO_YAHOO
 
 
 # ----------------------------------------------------------------------------- quali titoli
@@ -161,7 +169,7 @@ def serve_aggiornare(percorso=None, adesso: datetime | None = None) -> bool:
         return False
     ora = _adesso(adesso)
     tickers = da_aggiornare(percorso, ora)
-    if not tickers or not dati.sotto_il_limite(FONTE, percorso):
+    if not tickers or not dati.sotto_il_limite(FONTE, percorso) or not _sotto_il_tetto(percorso):
         return False
     if richieste_oggi(percorso) + _richieste_per_giro(len(tickers), percorso) > limite(percorso):
         return False
@@ -196,7 +204,7 @@ def aggiorna(percorso=None, adesso: datetime | None = None, scarica_gruppo=None,
     simboli_ = list(per_simbolo)
     if gruppo_ok:
         for i in range(0, len(simboli_), yahoo.GRUPPO_MASSIMO):
-            if richieste_oggi(percorso) >= limite(percorso):
+            if richieste_oggi(percorso) >= limite(percorso) or not _sotto_il_tetto(percorso):
                 errore = "richieste di oggi per i prezzi della seduta finite: riprendo domani"
                 break
             blocco = simboli_[i:i + yahoo.GRUPPO_MASSIMO]
@@ -212,7 +220,7 @@ def aggiorna(percorso=None, adesso: datetime | None = None, scarica_gruppo=None,
         for s in simboli_:
             if s in trovati:
                 continue
-            if richieste_oggi(percorso) >= limite(percorso):
+            if richieste_oggi(percorso) >= limite(percorso) or not _sotto_il_tetto(percorso):
                 errore = "richieste di oggi per i prezzi della seduta finite: riprendo domani"
                 break
             _conta(percorso)
@@ -291,7 +299,7 @@ def descrizione(percorso=None, adesso: datetime | None = None) -> str:
         pass
     if not tickers:
         return f"Prezzi della seduta: con le borse chiuse restano le chiusure{ultimo}." if ultimo else ""
-    if richieste_oggi(percorso) >= limite(percorso):
+    if richieste_oggi(percorso) >= limite(percorso) or not _sotto_il_tetto(percorso):
         return f"Prezzi della seduta fermi: richieste di oggi finite, riprendo domani{ultimo}."
     minuti = int(intervallo(percorso, ora, tickers).total_seconds() // 60)
     errore = f" · ultimo tentativo non riuscito: {e['errore']}" if e.get("errore") and not e.get("riusciti") else ""

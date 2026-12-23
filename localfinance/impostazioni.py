@@ -648,7 +648,7 @@ class PaginaImpostazioni(PaginaBase):
         lay.addWidget(self.casella_yahoo)
         self.casella_seduta = QCheckBox(
             "Con Yahoo, prezzi durante la seduta: a borsa aperta ogni 5 minuti per portafoglio, preferiti e titoli "
-            "principali (ritardo di circa 15 minuti; al massimo 120 richieste al giorno)")
+            "principali (ritardo di circa 15 minuti; al massimo 90 richieste al giorno)")
         self.casella_seduta.toggled.connect(self._seduta)
         lay.addWidget(self.casella_seduta)
         self.corpo.addWidget(f)

@@ -566,10 +566,11 @@ def valuta(percorso=None) -> Valutazione:
         lv = intraday.prezzo(t, percorso, _cache=prezzi_seduta) if prezzi_seduta else None
         if lv and not da_operazione and lv["seduta"] > giorno and \
                 (not lv["valuta"] or lv["valuta"] == valuta_quotazione(t, st, s["valuta"])):
-            # seduta in corso: ultimo prezzo (ritardo ~15 min); «oggi» rispetto all'ultima chiusura salvata
-            precedente, prezzo, giorno = prezzo, lv["prezzo"], lv["seduta"]
+            # seduta in corso: ultimo prezzo (ritardo ~15 min); «oggi» rispetto alla chiusura precedente data da
+            # Yahoo (l'ultima salvata può essere di qualche seduta fa). Il massimo per lo stop che lo segue resta
+            # quello delle chiusure: un prezzo provvisorio non lo alza (il giorno dopo non potrebbe riscendere)
+            precedente, prezzo, giorno = lv["precedente"] or prezzo, lv["prezzo"], lv["seduta"]
             ora_prezzo = f"{lv['ora']:%H:%M}"
-            massimo = max(massimo, prezzo) if massimo is not None else prezzo
         # prezzi nella valuta della quotazione (es. AAPL in USD), costo nella valuta in cui hai pagato (es. EUR su
         # Trade Republic): il valore si converte con il cambio di oggi, il costo con quello del giorno di ogni operazione
         # senza storico il prezzo è quello dell'ultima operazione, nella sua valuta
@@ -614,6 +615,13 @@ def valuta(percorso=None) -> Valutazione:
             "realizzato_eur": s["realizzato_eur"], "dividendi_eur": s["dividendi_eur"], "primo": s["primo"],
             "demo": s["demo"],
         })
+    if any(r["ora_prezzo"] for r in righe):
+        # una seduta è in corso: «Oggi» vale solo per i titoli con il prezzo di oggi. Chi ha la chiusura di ieri
+        # (borsa non ancora aperta, o chiusa per festa) non somma la variazione di ieri a quella di oggi
+        oggi_it = max(r["data_prezzo"] for r in righe if r["ora_prezzo"])
+        for r in righe:
+            if not r["ora_prezzo"] and r["data_prezzo"] is not None and r["data_prezzo"] < oggi_it:
+                r["oggi_eur"] = r["oggi_pct"] = None
     pos = pd.DataFrame(righe, columns=COLONNE_VALUTAZIONE)
     # i titoli senza nessun cambio (valore o costo NaN) restano fuori dai totali, che diventano «parziali»
     incompleti = {t for t, s in stato.items() if s.get("senza_cambio")}
@@ -644,7 +652,8 @@ def valuta(percorso=None) -> Valutazione:
         "oggi": float(oggi_noti.sum()) if len(oggi_noti) else None,
         "oggi_pct": float(oggi_noti.sum()) / base_oggi if len(oggi_noti) and base_oggi > EPS else None,
         "ultimo_giorno": max((d for d in pos["data_prezzo"] if d is not None), default=None) if len(pos) else None,
-        "ora_prezzi": max((o for o in pos["ora_prezzo"] if o), default=None) if len(pos) else None,
+        "ora_prezzi": max((o for o in pos["ora_prezzo"] if isinstance(o, str) and o), default=None)
+        if len(pos) else None,
         "posizioni": int(len(pos)), "operazioni": int(len(ops)),
         "stop": int((pos["codice_stop"] == "stop").sum()) if len(pos) else 0,
         "vicino": int((pos["codice_stop"] == "vicino").sum()) if len(pos) else 0,

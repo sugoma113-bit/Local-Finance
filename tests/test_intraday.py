@@ -191,7 +191,9 @@ def test_mercati_mostra_il_prezzo_della_seduta(yahoo_acceso):
     _scrivi_live("ENI.MI", 10.5, precedente=9.0)
     r = mercato.riga("ENI.MI")
     assert r["live"] and r["prezzo"] == 10.5 and r["data"] == _oggi_it()
-    assert r["oggi"] == pytest.approx(0.05)                 # rispetto all'ultima chiusura salvata, non a Yahoo
+    assert r["oggi"] == pytest.approx(10.5 / 9.0 - 1)       # rispetto alla chiusura precedente data da Yahoo
+    _scrivi_live("ENI.MI", 10.5, precedente=None)
+    assert mercato.riga("ENI.MI")["oggi"] == pytest.approx(0.05)   # senza: l'ultima chiusura salvata
     assert r["etichetta"].startswith("Alle ") and "ritardo" in r["etichetta"]
     intraday.attiva(False)
     assert not mercato.riga("ENI.MI").get("live")
@@ -219,7 +221,7 @@ def test_portafoglio_con_il_prezzo_della_seduta(yahoo_acceso):
     db.registra_strumento("ENI.MI", nome="Eni", fonte="stooq", valuta="EUR")
     operazioni.salva({"data": date.today() - timedelta(days=10), "ticker": "ENI.MI", "tipo": "acquisto",
                       "quantita": 100, "prezzo": 9.0, "valuta": "EUR"})
-    _scrivi_live("ENI.MI", 11.0)
+    _scrivi_live("ENI.MI", 11.0, precedente=10.0)
     v = operazioni.valuta()
     p = v.posizioni.iloc[0]
     assert p["prezzo"] == 11.0 and p["ora_prezzo"] and p["data_prezzo"] == _oggi_it()
@@ -248,6 +250,7 @@ def test_finestra_mostra_i_prezzi_della_seduta(qtbot, yahoo_acceso):
     _scrivi_live("ENI.MI", 12.0)
     db.scrivi_impostazione(intraday.IMPOSTAZIONE_ESITO, json.dumps({
         "quando": datetime.now(timezone.utc).isoformat(), "riusciti": 1, "errore": ""}))
+    f.vai_a("portafoglio", salva=False)
     f._seduta_pronta({"riusciti": 1})
     assert "di oggi" in po.sotto_totale.text() and "ritardo" in po.sotto_totale.text()
     assert "Prezzo delle" in po.tabella.item(0, 3).toolTip() or any(
@@ -258,3 +261,63 @@ def test_finestra_mostra_i_prezzi_della_seduta(qtbot, yahoo_acceso):
     f._seduta_pronta({"riusciti": 1})
     assert "prezzi al" in po.sotto_totale.text()
     f.close()
+
+
+def test_massimo_dello_stop_non_sale_col_prezzo_provvisorio(yahoo_acceso):
+    db.salva_prezzi("ENI.MI", pd.Series([10.0, 10.0], index=pd.date_range(
+        end=pd.Timestamp(_oggi_it() - timedelta(days=1)), periods=2)), sostituisci=True, fonte="stooq")
+    db.registra_strumento("ENI.MI", nome="Eni", fonte="stooq", valuta="EUR")
+    operazioni.salva({"data": _oggi_it() - timedelta(days=5), "ticker": "ENI.MI", "tipo": "acquisto",
+                      "quantita": 1, "prezzo": 9.0, "valuta": "EUR"})
+    prima = operazioni.valuta().posizioni.iloc[0]["livello_stop"]
+    _scrivi_live("ENI.MI", 20.0, precedente=10.0)
+    p = operazioni.valuta().posizioni.iloc[0]
+    assert p["prezzo"] == 20.0 and p["livello_stop"] == prima
+
+
+def test_aapl_comprato_in_euro_resta_in_dollari_in_mercati(yahoo_acceso):
+    operazioni.salva({"data": _oggi_it() - timedelta(days=5), "ticker": "AAPL", "tipo": "acquisto",
+                      "quantita": 1, "prezzo": 180.0, "valuta": "EUR"})
+    db.registra_strumento("AAPL", nome="Apple", fonte="yahoo", valuta="EUR")   # come dopo «Aggiorna dati»
+    _chiusure_fino_a_ieri("AAPL", [200.0, 200.0])
+    _scrivi_live("AAPL", 210.0, precedente=200.0, valuta="USD")
+    r = mercato.riga("AAPL")
+    assert r["valuta"] == "USD" and r.get("live") and r["prezzo"] == 210.0
+
+
+def test_tetto_delle_richieste_yahoo(yahoo_acceso):
+    mercato.aggiungi_preferito("ENI.MI")
+    assert intraday.serve_aggiornare(adesso=APERTA)
+    db.conta_richiesta("yahoo", quante=int(300 * intraday.TETTO_YAHOO))
+    assert not intraday.serve_aggiornare(adesso=APERTA)
+
+
+def _posizione(ticker, chiusure, valuta="EUR"):
+    db.salva_prezzi(ticker, pd.Series(chiusure, index=pd.date_range(
+        end=pd.Timestamp(_oggi_it() - timedelta(days=1)), periods=len(chiusure)), dtype=float),
+        sostituisci=True, fonte="stooq")
+    db.registra_strumento(ticker, nome=ticker, fonte="stooq", valuta=valuta)
+    operazioni.salva({"data": _oggi_it() - timedelta(days=5), "ticker": ticker, "tipo": "acquisto",
+                      "quantita": 10, "prezzo": 9.0, "valuta": valuta})
+
+
+def test_mattina_milano_aperta_new_york_no(yahoo_acceso):
+    """Solo un titolo ha il prezzo della seduta: niente errori e «Oggi» non somma la variazione di ieri."""
+    _posizione("ENI.MI", [10.0, 10.0])
+    _posizione("AAPL", [190.0, 200.0], "USD")              # ieri +10 $ per quota
+    _scrivi_live("ENI.MI", 10.5, precedente=10.0)
+    v = operazioni.valuta()
+    pos = {r["ticker"]: r for r in v.posizioni.to_dict("records")}
+    assert pos["ENI.MI"]["oggi_eur"] == pytest.approx(5.0)
+    assert pos["AAPL"]["oggi_eur"] is None or pos["AAPL"]["oggi_eur"] != pos["AAPL"]["oggi_eur"]
+    assert v.totali["oggi"] == pytest.approx(5.0) and v.totali["ora_prezzi"] == pos["ENI.MI"]["ora_prezzo"]
+
+
+def test_avvisi_usano_il_prezzo_della_seduta(yahoo_acceso):
+    from finanza import avvisi
+    _posizione("ENI.MI", [14.0, 14.0])
+    avvisi.salva({"ticker": "ENI.MI", "tipo": "sotto", "soglia": 13.5})
+    assert avvisi.controlla() == []
+    _scrivi_live("ENI.MI", 13.2, precedente=14.0)
+    scattati = avvisi.controlla()
+    assert len(scattati) == 1 and "provvisorio" in scattati[0]["testo"] and "13,20" in scattati[0]["testo"]

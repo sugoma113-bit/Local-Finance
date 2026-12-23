@@ -164,6 +164,7 @@ class Risposta:
     testo: str
     messaggi: list = field(default_factory=list)
     traccia: list = field(default_factory=list)
+    controlli: dict = field(default_factory=dict)   # con chiedi_con_verifica: numeri, problemi, fonti, ruoli
 
 
 def _pulisci(testo: str) -> str:
@@ -302,3 +303,209 @@ def commenta_scheda(scheda_compatta: dict, modello: str, url: str | None = None,
     if not testo:
         raise ErroreOllama("Il modello non ha prodotto un commento. Riprova o scegli un altro modello.")
     return testo
+
+
+# ------------------------------------------------- rete di tre ruoli (tappa I)
+#
+# 1) l'analista risponde usando gli strumenti dell'app (chiedi, qui sopra);
+# 2) il programma controlla che ogni numero della risposta sia nei dati degli strumenti, poi il verificatore
+#    (lo stesso modello, con un altro compito) segnala affermazioni non sostenute, consigli e ipotesi mancanti;
+# 3) solo se ci sono problemi, il critico riscrive la risposta correggendoli. La riga delle fonti la scrive il
+#    programma, non il modello. Tutto in locale, uno dopo l'altro: niente modelli in parallelo.
+
+SISTEMA_VERIFICATORE = (
+    "Sei il VERIFICATORE di un'app di finanza personale. Ricevi la domanda dell'utente, i DATI restituiti dagli "
+    "strumenti dell'app (l'unica fonte valida) e la BOZZA di risposta dell'analista. Il programma ha già "
+    "controllato i numeri e ti dice quali non ha trovato nei dati. Controlla: 1) che ogni affermazione sia "
+    "sostenuta dai dati; 2) che non ci siano consigli di comprare o vendere; 3) che ipotesi e limiti importanti "
+    "siano detti (simulazioni e passato non sono il futuro; dati DEMO). Rispondi SOLO con JSON nella forma "
+    '{"esito": "ok" oppure "da_correggere", "problemi": ["frase breve", ...]}. Se è tutto corretto: '
+    '{"esito": "ok", "problemi": []}.'
+)
+
+SISTEMA_CRITICO = (
+    "Sei il REVISORE CRITICO di un'app di finanza personale. Scrivi in italiano la risposta finale per "
+    "l'utente partendo dalla BOZZA e correggendo i PROBLEMI segnalati. Regole: usa solo numeri presenti nei DATI "
+    "(togli quelli non trovati, non inventarne); non dire cosa comprare o vendere; aggiungi in una frase il rischio "
+    "o il limite principale; resta sotto le 200 parole; non scrivere la riga delle fonti (la aggiunge l'app). "
+    "Scrivi solo la risposta, senza premesse."
+)
+
+_DATA = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}\b")
+_NUMERO = re.compile(r"(?<![\w.,])([-+−]?)(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)(\s?%)?")
+
+
+def _valore(testo: str) -> tuple[float, int]:
+    """«1.234,5» → (1234.5, 1 decimale). «12.5» (punto decimale) → 12.5. Ritorna anche i decimali scritti."""
+    if "," in testo:
+        intero, dec = testo.replace(".", "").split(",", 1)
+        return float(f"{intero}.{dec}"), len(dec)
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", testo):
+        return float(testo.replace(".", "")), 0
+    return float(testo), len(testo.split(".", 1)[1]) if "." in testo else 0
+
+
+def numeri_nel_testo(testo: str) -> list[dict]:
+    """Numeri scritti nella risposta (formato italiano), senza date, orari, anni e numeri di elenco."""
+    pulito = _DATA.sub(" ", testo or "")
+    pulito = re.sub(r"(?m)^\s*\d+[.)]\s", " ", pulito)   # «1. » «2) » all'inizio di una riga
+    trovati = []
+    for m in _NUMERO.finditer(pulito):
+        segno, corpo, perc = m.group(1), m.group(2), bool(m.group(3))
+        try:
+            v, decimali = _valore(corpo)
+        except ValueError:
+            continue
+        if not perc and decimali == 0 and (1900 <= v <= 2100 or v <= 12):
+            continue   # anni e numeri piccoli (anni di durata, mesi, quante voci): non sono dati da verificare
+        trovati.append({"testo": (segno + corpo + ("%" if perc else "")).replace("−", "-"),
+                        "valore": -v if segno in ("-", "−") else v, "percento": perc, "decimali": decimali})
+    return trovati
+
+
+def numeri_nei_dati(valore, raccolti: list[float] | None = None) -> list[float]:
+    """Tutti i numeri presenti nei risultati e negli argomenti degli strumenti (anche dentro i testi)."""
+    raccolti = [] if raccolti is None else raccolti
+    if isinstance(valore, bool) or valore is None:
+        return raccolti
+    if isinstance(valore, (int, float)):
+        if valore == valore:
+            raccolti.append(float(valore))
+    elif isinstance(valore, dict):
+        for v in valore.values():
+            numeri_nei_dati(v, raccolti)
+    elif isinstance(valore, (list, tuple)):
+        for v in valore:
+            numeri_nei_dati(v, raccolti)
+    elif isinstance(valore, str) and any(c.isdigit() for c in valore):
+        raccolti.extend(n["valore"] for n in numeri_nel_testo(valore))
+        for m in re.finditer(r"-?\d+(?:\.\d+)?", valore):   # numeri scritti all'inglese nei testi degli strumenti
+            try:
+                raccolti.append(float(m.group()))
+            except ValueError:
+                pass
+    return raccolti
+
+
+def _corrisponde(n: dict, dati_: list[float]) -> bool:
+    v, dec = abs(n["valore"]), n["decimali"]
+    tolleranza = 0.5 * 10 ** -dec + 1e-9   # «12,3» va bene per 12,25…12,35
+    candidati = []
+    for c in dati_:
+        c = abs(c)
+        candidati.append(c)
+        if n["percento"] or c < 1.5:
+            candidati.append(c * 100)        # 0,123 nei dati = 12,3% nella risposta
+    return any(abs(v - c) <= tolleranza or (c > 0 and abs(v - c) / c <= 0.005) for c in candidati)
+
+
+def controlla_numeri(testo: str, traccia: list[dict]) -> dict:
+    """Quanti numeri della risposta si ritrovano nei dati degli strumenti, e quali no."""
+    dati_ = []
+    for passo in traccia:
+        numeri_nei_dati(passo.get("risultato"), dati_)
+        numeri_nei_dati(passo.get("argomenti"), dati_)
+    numeri = numeri_nel_testo(testo)
+    mancanti = [n["testo"] for n in numeri if not _corrisponde(n, dati_)]
+    return {"totale": len(numeri), "trovati": len(numeri) - len(mancanti), "non_trovati": mancanti}
+
+
+def fonti(traccia: list[dict]) -> list[str]:
+    """Le skill usate, nell'ordine, con il loro titolo (sono la fonte di ogni numero)."""
+    visti: dict[str, None] = {}
+    for passo in traccia:
+        nome = passo.get("strumento", "")
+        s = skill.SKILL.get(nome) or skill.SKILL.get(skill.ALIAS.get(nome, ""))
+        titolo = s.titolo if s else nome
+        args = passo.get("argomenti") or {}
+        dettaglio = next((str(v) for k, v in args.items() if k in ("ticker", "strumento", "simbolo", "nome") and v),
+                         "")
+        voce = f"«{titolo}»" + (f" ({dettaglio})" if dettaglio else "")
+        if isinstance(passo.get("risultato"), dict) and passo["risultato"].get("errore"):
+            voce += " – non riuscito"
+        visti[voce] = None
+    return list(visti)
+
+
+def _json_dal_testo(testo: str) -> dict:
+    t = _pulisci(testo)
+    blocco = re.search(r"\{.*\}", t, flags=re.S)
+    if not blocco:
+        return {}
+    try:
+        v = json.loads(blocco.group(0))
+        return v if isinstance(v, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _dati_per_ruoli(traccia: list[dict]) -> str:
+    if not traccia:
+        return "(nessuno strumento usato: nessun dato)"
+    return "\n".join(f"- {p.get('strumento')} {json.dumps(p.get('argomenti') or {}, ensure_ascii=False)}: "
+                     f"{_per_il_modello(p.get('risultato') or {})}" for p in traccia)
+
+
+def _parla(sistema: str, utente: str, modello: str, url: str | None, timeout: float, formato_json: bool) -> str:
+    corpo = {"model": modello, "messages": [{"role": "system", "content": sistema},
+                                            {"role": "user", "content": utente}],
+             "stream": False, "options": {"temperature": 0.1, "num_ctx": CONTESTO_TOKEN}}
+    if formato_json:
+        corpo["format"] = "json"
+    risp = _richiesta("/api/chat", corpo, url, timeout)
+    return ((risp.get("message") or {}).get("content")) or ""
+
+
+def chiedi_con_verifica(
+    messaggi: list[dict],
+    modello: str,
+    url: str | None = None,
+    timeout: float = 300,
+    percorso=None,
+    su_passo: Callable[[str], None] | None = None,
+    modello_verifica: str | None = None,
+) -> Risposta:
+    """Come chiedi, più verificatore e critico. In risposta.controlli: numeri controllati, problemi, fonti e
+    quali ruoli hanno lavorato. modello_verifica: un secondo modello per verificatore e critico (facoltativo)."""
+    avvisa = su_passo or (lambda _t: None)
+    avvisa("Analista: preparo la risposta")
+    bozza = chiedi(messaggi, modello, url, timeout=timeout, percorso=percorso,
+                   su_passo=lambda t: avvisa(f"Analista: uso «{t}»"))
+    domanda = next((m.get("content", "") for m in reversed(messaggi) if m.get("role") == "user"), "")
+    numeri = controlla_numeri(bozza.testo, bozza.traccia)
+    controlli = {"ruoli": ["analista"], "numeri": numeri, "problemi": [], "corretta": False,
+                 "fonti": fonti(bozza.traccia), "esito": "ok"}
+    bozza.controlli = controlli
+    if numeri["totale"] == 0 and not bozza.traccia:
+        return bozza   # saluto o domanda di chiarimento: niente da verificare
+    secondo = modello_verifica or modello
+    dati_testo = _dati_per_ruoli(bozza.traccia)
+    avvisa("Verificatore: controllo numeri e affermazioni")
+    richiesta = (f"DOMANDA:\n{domanda}\n\nDATI:\n{dati_testo}\n\nBOZZA:\n{bozza.testo}\n\n"
+                 f"NUMERI DELLA BOZZA NON TROVATI NEI DATI (controllo del programma): "
+                 f"{', '.join(numeri['non_trovati']) or 'nessuno'}")
+    giudizio = _json_dal_testo(_parla(SISTEMA_VERIFICATORE, richiesta, secondo, url, timeout, True))
+    controlli["ruoli"].append("verificatore")
+    problemi = [str(p).strip() for p in (giudizio.get("problemi") or []) if str(p).strip()][:6]
+    if numeri["non_trovati"]:
+        problemi.insert(0, "Numeri non trovati nei dati: " + ", ".join(numeri["non_trovati"]))
+    controlli["problemi"] = problemi
+    da_correggere = bool(problemi) or str(giudizio.get("esito", "ok")).lower() != "ok"
+    if not da_correggere:
+        return bozza
+    avvisa("Critico: correggo la risposta")
+    finale = _pulisci(_parla(SISTEMA_CRITICO, richiesta + "\n\nPROBLEMI:\n- " + "\n- ".join(problemi or ["vedi sopra"]),
+                             secondo, url, timeout, False))
+    controlli["ruoli"].append("critico")
+    dopo = controlla_numeri(finale, bozza.traccia)
+    if not finale or len(dopo["non_trovati"]) > len(numeri["non_trovati"]):
+        # il critico ha peggiorato le cose: resta la bozza, con l'avviso dei numeri da controllare
+        controlli["esito"] = "da_controllare"
+        return bozza
+    controlli.update({"numeri": dopo, "corretta": True, "esito": "ok" if not dopo["non_trovati"] else "da_controllare"})
+    conversazione = list(bozza.messaggi)
+    if conversazione and conversazione[-1].get("role") == "assistant":
+        conversazione[-1] = {**conversazione[-1], "content": finale}
+    r = Risposta(finale, conversazione, bozza.traccia)
+    r.controlli = controlli
+    return r

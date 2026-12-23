@@ -139,7 +139,7 @@ NOVITA: list[tuple[str, list[str]]] = [
         "Prezzi durante la seduta: con Yahoo acceso, a borsa aperta portafoglio, preferiti e titoli principali si "
         "aggiornano ogni 5 minuti, con l'ora e la scritta «ritardo ~15 min». Il Portafoglio mostra valore e «Oggi» "
         "con questi prezzi e controlla gli stop anche durante la seduta.",
-        "Una sola richiesta ogni 20 titoli e al massimo 120 richieste al giorno: se non bastano, prima restano "
+        "Una sola richiesta ogni 20 titoli e al massimo 90 richieste al giorno: se non bastano, prima restano "
         "portafoglio e preferiti, poi l'intervallo si allunga. I prezzi della seduta non entrano nello storico: "
         "la sera arriva la chiusura ufficiale e li sostituisce.",
         "Si spegne in Impostazioni › Fonti, sotto Yahoo.",

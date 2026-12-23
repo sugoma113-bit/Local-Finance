@@ -327,6 +327,7 @@ class FinestraPrincipale(QMainWindow):
         self._preparazione: Lavoro | None = None
         self._preparazione_da_rifare = False
         self._seduta: Lavoro | None = None
+        self._da_ridisegnare: set[str] = set()   # pagine da ridisegnare quando le apri (prezzi della seduta)
         self.pagina_impostazioni.fontiCambiate.connect(self._fonti_cambiate)
         if controllo_aggiornamenti:
             QTimer.singleShot(8000, self._controllo_automatico)
@@ -347,6 +348,7 @@ class FinestraPrincipale(QMainWindow):
     def vai_a(self, chiave: str, salva: bool = True) -> None:
         s = sezione(chiave)
         self._sezione = s.chiave
+        self._ridisegna_se_serve(s.chiave)
         self.pagine.setCurrentWidget(self.pagina[s.chiave])
         self.barra.titolo.setText(s.titolo)
         self.barra_laterale.segna(s.chiave)
@@ -720,10 +722,18 @@ class FinestraPrincipale(QMainWindow):
             self.pagina_mercati.aggiorna_home()   # la riga di stato dice cosa non è andato
             return
         scattati = self._controlla_senza_ridisegnare()   # gli stop si controllano anche con i prezzi della seduta
-        self.pagina_portafoglio.aggiorna()
-        self.pagina_panoramica.aggiorna()
-        self.pagina_mercati.aggiorna_home()
+        # si ridisegna subito solo la pagina che stai guardando; le altre quando le apri (ogni 5 minuti
+        # ridisegnarle tutte bloccherebbe la finestra per quasi un secondo)
+        self._da_ridisegnare |= {"portafoglio", "panoramica", "mercati"}
+        self._ridisegna_se_serve(self._sezione)
         self._notifica(scattati)
+
+    def _ridisegna_se_serve(self, chiave: str) -> None:
+        if chiave not in getattr(self, "_da_ridisegnare", ()):
+            return
+        self._da_ridisegnare.discard(chiave)
+        {"portafoglio": self.pagina_portafoglio.aggiorna, "panoramica": self.pagina_panoramica.aggiorna,
+         "mercati": self.pagina_mercati.aggiorna_home}[chiave]()
 
     def _seduta_terminata(self) -> None:
         self._seduta = None

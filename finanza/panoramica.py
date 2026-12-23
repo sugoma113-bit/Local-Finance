@@ -70,9 +70,12 @@ def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dic
     esito: list[dict] = []
     pos = v.posizioni
     for r in pos.to_dict("records"):
+        ora = r.get("ora_prezzo")
+        provvisorio = (f" (prezzo delle {ora}, provvisorio: la seduta è in corso, verifica sul broker)"
+                       if isinstance(ora, str) and ora else "")
         if r["codice_stop"] == "stop":
             esito.append({"tipo": "stop", "livello": "rosso", "ticker": r["ticker"],
-                          "testo": f"{_nome(r)} è sotto lo stop: prezzo {_e(r['prezzo'])}, stop a "
+                          "testo": f"{_nome(r)} è sotto lo stop: prezzo {_e(r['prezzo'])}{provvisorio}, stop a "
                                    f"{_e(r['livello_stop'])}. Decidi se vendere: l'app non esegue ordini."})
         elif r["codice_stop"] == "avviso":
             esito.append({"tipo": "pac", "livello": "giallo", "ticker": r["ticker"],
@@ -81,7 +84,7 @@ def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dic
         elif r["codice_stop"] == "vicino":
             sopra = f"{r['scarto_stop'] * 100:.1f}".replace(".", ",")
             esito.append({"tipo": "vicino", "livello": "giallo", "ticker": r["ticker"],
-                          "testo": f"{_nome(r)} è vicino allo stop: {_e(r['prezzo'])}, stop a "
+                          "testo": f"{_nome(r)} è vicino allo stop: {_e(r['prezzo'])}{provvisorio}, stop a "
                                    f"{_e(r['livello_stop'])} ({sopra}% sopra)."})
     if segnali is None:
         segnali = {}
