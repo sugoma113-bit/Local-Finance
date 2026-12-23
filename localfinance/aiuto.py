@@ -129,6 +129,15 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.15.5", [
+        "Con la finestra stretta o il testo grande i pulsanti del periodo (1G…Max) non si schiacciano più: le date "
+        "«dal/al» vanno sotto. Anche i pulsanti in alto del Portafoglio vanno sotto il titolo invece di uscire.",
+        "Le intestazioni delle tabelle crescono con la dimensione del testo come il contenuto.",
+        "Le colonne nascoste del Portafoglio sono sempre le stesse alla stessa larghezza, all'avvio come dopo un "
+        "cambio del testo.",
+        "Passando sul simbolo di un titolo si legge cosa comprende il suo gruppo (per esempio «Consumi: auto, lusso, "
+        "commercio e beni di uso quotidiano»). Il colore del settore c'è ora per oltre 100 titoli principali.",
+    ]),
     ("0.15.4", [
         "Righe dei titoli più leggibili: nome e prezzo più grandi, righe più alte, nomi lunghi accorciati con «…»; "
         "tutto cresce con «Dimensione del testo» delle Impostazioni.",

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import date
 
-from PySide6.QtCore import QDate, QEvent, QObject, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QButtonGroup,
     QDateEdit,
     QDoubleSpinBox,
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -84,17 +86,25 @@ class _ProteggiColonna(QObject):
         return False
 
     def sistema(self) -> None:
+        """Decide quali colonne nascondere guardando solo la larghezza della tabella e il contenuto, mai lo stato
+        precedente: alla stessa larghezza e con lo stesso testo il risultato è sempre lo stesso."""
         h = self.t.horizontalHeader()
         minimo = int(self.minimo * max(1.0, QApplication.font().pointSizeF() / 10.0))
         for c in self.sacrificabili:
             self.t.setColumnHidden(c, False)
-        disponibile = self.t.viewport().width()
-        for c in self.sacrificabili:
-            altre = sum(max(h.sectionSizeHint(i), self.t.sizeHintForColumn(i)) for i in range(self.t.columnCount())
-                        if i != self.colonna and not self.t.isColumnHidden(i))
+        larghezze = {i: max(h.sectionSizeHint(i), self.t.sizeHintForColumn(i)) for i in range(self.t.columnCount())}
+        # spazio della tabella meno cornice e barra verticale (sempre messa in conto, compaia o no)
+        disponibile = (self.t.width() - 2 * self.t.frameWidth()
+                       - self.t.verticalScrollBar().sizeHint().width())
+        nascoste: set[int] = set()
+        for c in [None, *self.sacrificabili]:
+            if c is not None:
+                nascoste.add(c)
+            altre = sum(w for i, w in larghezze.items() if i != self.colonna and i not in nascoste)
             if disponibile - altre >= minimo:
                 break
-            self.t.setColumnHidden(c, True)
+        for c in self.sacrificabili:
+            self.t.setColumnHidden(c, c in nascoste)
         if self.avviso is not None:
             nascoste = [self.t.horizontalHeaderItem(c).text() for c in reversed(self.sacrificabili)
                         if self.t.isColumnHidden(c) and self.t.horizontalHeaderItem(c)]
@@ -160,6 +170,55 @@ def colora(etichetta: QLabel, x, tema: Tema) -> None:
         etichetta.setStyleSheet(f"color: {tema.verde if x > 0 else tema.rosso};")
 
 
+class DueParti(QWidget):
+    """Due gruppi affiancati che vanno uno sotto l'altro quando non c'è spazio (finestra stretta o testo grande),
+    invece di schiacciarsi o uscire a destra. La scelta dipende solo dalla larghezza: niente oscillazioni."""
+
+    def __init__(self, prima: QWidget, seconda: QWidget, spazio: int = 12, parent=None):
+        super().__init__(parent)
+        self.prima, self.seconda, self.spazio = prima, seconda, spazio
+        self._lay = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._lay.setSpacing(spazio)
+        self._lay.setSizeConstraint(QBoxLayout.SizeConstraint.SetNoConstraint)
+        self._lay.addWidget(prima)
+        self._lay.addStretch(1)
+        self._lay.addWidget(seconda)
+
+    def _serve(self) -> int:
+        return self.prima.sizeHint().width() + self.spazio + self.seconda.sizeHint().width()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        a, b = self.prima.minimumSizeHint(), self.seconda.minimumSizeHint()
+        return QSize(max(a.width(), b.width()), max(a.height(), b.height()))
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        a, b = self.prima.sizeHint(), self.seconda.sizeHint()
+        if self.in_colonna():
+            return QSize(max(a.width(), b.width()), a.height() + self.spazio + b.height())
+        return QSize(self._serve(), max(a.height(), b.height()))
+
+    def in_colonna(self) -> bool:
+        return self._lay.direction() == QBoxLayout.Direction.TopToBottom
+
+    def _sistema(self) -> None:
+        colonna = self.width() < self._serve()
+        nuova = QBoxLayout.Direction.TopToBottom if colonna else QBoxLayout.Direction.LeftToRight
+        if self._lay.direction() != nuova:
+            self._lay.setDirection(nuova)
+            self._lay.setAlignment(self.seconda, Qt.AlignmentFlag.AlignLeft if colonna else Qt.AlignmentFlag(0))
+            self.updateGeometry()
+
+    def resizeEvent(self, evento) -> None:  # noqa: N802
+        super().resizeEvent(evento)
+        self._sistema()
+
+    def event(self, evento) -> bool:
+        if evento.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange, QEvent.Type.LayoutRequest):
+            QTimer.singleShot(0, self, self._sistema)
+        return super().event(evento)
+
+
 class SelettorePeriodo(QWidget):
     """Pulsanti 1G…Max più le date «dal/al»; emette periodoCambiato(inizio, fine)."""
 
@@ -167,7 +226,8 @@ class SelettorePeriodo(QWidget):
 
     def __init__(self, predefinito: str = "1A", parent=None):
         super().__init__(parent)
-        lay = QHBoxLayout(self)
+        pulsanti = QWidget()
+        lay = QHBoxLayout(pulsanti)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
         self._gruppo = QButtonGroup(self)
@@ -178,21 +238,31 @@ class SelettorePeriodo(QWidget):
             b.setCheckable(True)
             b.setToolTip(p.spiegazione)
             b.setObjectName("pulsantePeriodo")
+            # larghezza del testo: con il testo grande non si schiacciano, al massimo le date vanno sotto
+            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             b.clicked.connect(lambda _=False, k=p.chiave: self.scegli(k))
             self._gruppo.addButton(b)
             self.pulsanti[p.chiave] = b
             lay.addWidget(b)
-        lay.addSpacing(12)
+        lay.addStretch(1)   # pulsanti vicini a sinistra anche quando la riga è più larga
+        date_ = QWidget()
+        d = QHBoxLayout(date_)
+        d.setContentsMargins(0, 0, 0, 0)
+        d.setSpacing(4)
         self.dal, self.al = QDateEdit(), QDateEdit()
         for campo in (self.dal, self.al):
             campo.setCalendarPopup(True)
             campo.setDisplayFormat("dd/MM/yyyy")
             campo.dateChanged.connect(self._date_cambiate)
-        lay.addWidget(QLabel("dal"))
-        lay.addWidget(self.dal)
-        lay.addWidget(QLabel("al"))
-        lay.addWidget(self.al)
-        lay.addStretch(1)
+        d.addWidget(QLabel("dal"))
+        d.addWidget(self.dal)
+        d.addWidget(QLabel("al"))
+        d.addWidget(self.al)
+        d.addStretch(1)
+        self.righe = DueParti(pulsanti, date_, 12)
+        esterno = QHBoxLayout(self)
+        esterno.setContentsMargins(0, 0, 0, 0)
+        esterno.addWidget(self.righe, 1)
         self.chiave: str | None = predefinito
         self.primo: date | None = None
         self.ultimo: date | None = None

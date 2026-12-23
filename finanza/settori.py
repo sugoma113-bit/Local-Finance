@@ -53,6 +53,22 @@ PRINCIPALI: dict[str, str] = {
     "VWCE.DE": "ETF azionario", "EUNL.DE": "ETF azionario", "SXR8.DE": "ETF azionario",
     "SXRV.DE": "ETF azionario", "IS3N.DE": "ETF azionario", "EUNH.DE": "ETF obbligazionario",
     "4GLD.DE": "Oro e materie prime",
+    # resto del FTSE MIB e grandi titoli europei e americani (settori GICS, raggruppati come sopra;
+    # chimica e materiali di base non hanno un gruppo e restano neutri)
+    "A2A.MI": "Energia", "AMP.MI": "Salute", "AZM.MI": "Finanza", "BAMI.MI": "Finanza", "BMED.MI": "Finanza",
+    "BPE.MI": "Finanza", "BMPS.MI": "Finanza", "CPR.MI": "Consumi", "DIA.MI": "Salute", "ERG.MI": "Energia",
+    "FBK.MI": "Finanza", "HER.MI": "Energia", "IG.MI": "Energia", "IVG.MI": "Industria", "MB.MI": "Finanza",
+    "MONC.MI": "Consumi", "NEXI.MI": "Finanza", "PIRC.MI": "Consumi", "PRY.MI": "Industria", "REC.MI": "Salute",
+    "SPM.MI": "Energia", "SRG.MI": "Energia", "TEN.MI": "Energia", "TRN.MI": "Energia", "TIT.MI": "Tecnologia",
+    "UNI.MI": "Finanza", "BC.MI": "Consumi",
+    "VOW3.DE": "Consumi", "BAYN.DE": "Salute", "DBK.DE": "Finanza", "MUV2.DE": "Finanza", "IFX.DE": "Tecnologia",
+    "RHM.DE": "Industria", "RMS.PA": "Consumi", "SU.PA": "Industria", "BNP.PA": "Finanza", "SAN.PA": "Salute",
+    "SAN.MC": "Finanza", "ITX.MC": "Consumi", "IBE.MC": "Energia", "NESN.SW": "Consumi", "ROG.SW": "Salute",
+    "NOVN.SW": "Salute",
+    "UNH": "Salute", "JNJ": "Salute", "PFE": "Salute", "MRK": "Salute", "MA": "Finanza", "BRK-B": "Finanza",
+    "PG": "Consumi", "WMT": "Consumi", "HD": "Consumi", "PEP": "Consumi", "COST": "Consumi", "ORCL": "Tecnologia",
+    "AMD": "Tecnologia", "INTC": "Tecnologia", "DIS": "Tecnologia", "CVX": "Energia", "BA": "Industria",
+    "CAT": "Industria", "GE": "Industria",
 }
 
 # come la classe si scrive sotto il titolo, quando è utile dirla
@@ -75,6 +91,27 @@ def gruppo(ticker: str | None, tipo: str | None = None, nome: str | None = None)
                                                                          "bilanciato", "misto", "allocation"}):
         return None   # fondo generico o misto: non diciamo «azionario» senza saperlo
     return GRUPPI.get(nome_gruppo) if nome_gruppo else None
+
+
+SPIEGAZIONI = {
+    "Tecnologia": "tecnologia, software, semiconduttori e telecomunicazioni",
+    "Finanza": "banche, assicurazioni e gestori del risparmio",
+    "Industria": "industria, costruzioni, difesa e trasporti",
+    "Energia": "petrolio, gas, elettricità e servizi di rete",
+    "Consumi": "auto, lusso, commercio e beni di uso quotidiano",
+    "Salute": "farmaci, apparecchi medici e sanità",
+    "ETF azionario": "fondo quotato che investe in azioni",
+    "ETF obbligazionario": "fondo quotato che investe in obbligazioni",
+    "Oro e materie prime": "strumento che segue oro, argento o altre materie prime",
+    "Cripto": "criptovaluta o strumento che la segue",
+}
+
+
+def spiegazione(g: Gruppo | None) -> str:
+    """Una riga che dice cosa comprende il gruppo, per il suggerimento sul simbolo."""
+    if g is None:
+        return "settore non noto: il colore si vede solo per i titoli principali, non lo indoviniamo"
+    return f"{etichetta(g)}: {SPIEGAZIONI.get(g.nome, '')}".rstrip(": ")
 
 
 def etichetta(g: Gruppo | None) -> str:

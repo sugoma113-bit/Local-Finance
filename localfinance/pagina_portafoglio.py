@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
-from PySide6.QtCore import QDate, QSize, Qt, Signal
+from PySide6.QtCore import QDate, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import db, fiscale
+from finanza import db, fiscale, settori
 from finanza import grafici as calcoli
 from finanza import operazioni as ops
 from finanza.numeri import leggi_numero
@@ -41,6 +41,7 @@ from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import Tema, tema_iniziale
 from .widget_comuni import (
     proteggi_colonna,
+    DueParti,
     BarreRipartizione,
     SelettorePeriodo,
     colora,
@@ -525,9 +526,9 @@ class PaginaPortafoglio(PaginaBase):
 
     # ------------------------------------------------------------- struttura
     def _costruisci(self) -> None:
-        testa = QHBoxLayout()
-        testa.addWidget(_etichetta("Portafoglio", "titoloPagina"))
-        testa.addStretch(1)
+        pulsanti_testa = QWidget()
+        testa = QHBoxLayout(pulsanti_testa)
+        testa.setContentsMargins(0, 0, 0, 0)
         self.pulsante_aggiungi = QPushButton("Aggiungi operazione…")
         self.pulsante_aggiungi.setObjectName("principale")
         self.pulsante_aggiungi.clicked.connect(lambda: self.aggiungi_operazione())
@@ -540,7 +541,9 @@ class PaginaPortafoglio(PaginaBase):
         self.pulsante_demo.clicked.connect(self.alterna_demo)
         for b in (self.pulsante_aggiungi, self.pulsante_importa, self.pulsante_modello, self.pulsante_demo):
             testa.addWidget(b)
-        self.corpo.addLayout(testa)
+        # con la finestra stretta o il testo grande i pulsanti vanno sotto il titolo invece di uscire a destra
+        self.testa = DueParti(_etichetta("Portafoglio", "titoloPagina"), pulsanti_testa, 12)
+        self.corpo.addWidget(self.testa)
 
         self.banda_demo = QFrame()
         self.banda_demo.setObjectName("bandaDemo")
@@ -981,6 +984,8 @@ class PaginaPortafoglio(PaginaBase):
             tipo = {"ETF e fondi": "ETF", "Obbligazioni": "ETF", "Materie prime": "ETC"}.get(r.get("categoria"))
             celle[0].setIcon(QIcon(icona_simbolo(r["ticker"], r["nome"], tipo, t, lato, max_lettere=2)))
             celle[0].setFont(grassetto)
+            celle[0].setToolTip(f"{r['ticker']} · {r['nome'] or ''}\n"
+                                f"{settori.spiegazione(settori.gruppo(r['ticker'], tipo, r['nome']))}")
             for j, cella in enumerate(celle):
                 if j == 0:
                     cella.setData(Qt.ItemDataRole.UserRole, r["ticker"])
@@ -995,6 +1000,8 @@ class PaginaPortafoglio(PaginaBase):
                      for r in chiuse.to_dict("records")]
             self.chiuse.setText("Titoli venduti del tutto (guadagno realizzato e dividendi): " + ", ".join(parti) + ".")
         self.chiuse.setVisible(bool(len(chiuse)))
+        # contenuto nuovo: ricalcola subito quali colonne stanno (stesso risultato che all'avvio)
+        QTimer.singleShot(0, self.tabella._protezione_colonna, self.tabella._protezione_colonna.sistema)
 
     def titolo_selezionato(self) -> str | None:
         righe = self.tabella.selectionModel().selectedRows() if self.tabella.selectionModel() else []

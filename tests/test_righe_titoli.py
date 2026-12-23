@@ -210,3 +210,20 @@ def test_categoria_con_nan_e_meno_zero():
     assert categoria(float("nan"), float("nan"), float("nan")) == "Altro"
     assert categoria("ETF", "Amundi Euro Govies") == "Obbligazioni"
     assert pct(-0.000001, decimali=2) == "+0,00%"
+
+
+def test_j2_periodo_va_a_capo_e_suggerimento(qtbot):
+    from PySide6.QtWidgets import QApplication
+    from localfinance.widget_comuni import SelettorePeriodo
+    from finanza import settori
+    s = SelettorePeriodo("1A")
+    qtbot.addWidget(s)
+    s.resize(1400, 80); s.show(); QApplication.processEvents()
+    qtbot.waitUntil(lambda: not s.righe.in_colonna())
+    s.resize(s.righe.prima.sizeHint().width() + 20, 200); QApplication.processEvents()
+    qtbot.waitUntil(lambda: s.righe.in_colonna())
+    # mai schiacciati sotto il loro testo
+    qtbot.waitUntil(lambda: all(b.width() >= b.sizeHint().width() for b in s.pulsanti.values()))
+    assert "auto" in settori.spiegazione(settori.gruppo("RACE.MI", "Azione", "Ferrari"))
+    assert "non noto" in settori.spiegazione(None)
+    assert settori.gruppo("MONC.MI", "Azione", "Moncler").nome == "Consumi"

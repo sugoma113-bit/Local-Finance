@@ -291,7 +291,8 @@ QTableWidget, QListWidget {{ background: {t.sfondo}; border: 1px solid {t.bordo}
 QTableWidget::item, QListWidget::item {{ padding: 6px 8px; border: none; }}
 QTableWidget::item:selected, QListWidget::item:selected {{ background: {selezione}; color: {t.testo}; }}
 QListWidget::item:hover {{ background: {passaggio}; }}
-QHeaderView::section {{ background: {t.superficie}; color: {t.testo_secondario}; border: none; border-bottom: 1px solid {t.bordo}; padding: 6px 8px; font-weight: 600; }}
+QHeaderView::section {{ background: {t.superficie}; color: {t.testo_secondario}; border: none; border-bottom: 1px solid {t.bordo}; padding: 6px 8px; font-weight: 600; font-size: {pt(9.5)}; }}
+QTableView, QTableWidget, QTreeView {{ font-size: {pt(10)}; }}
 QTableCornerButton::section {{ background: {t.superficie}; border: none; }}
 QPushButton:checked {{ background: {selezione}; border-color: {t.principale}; }}
 QPushButton#pulsantePeriodo {{ padding: 4px 12px; min-width: 0px; font-weight: 600; }}
