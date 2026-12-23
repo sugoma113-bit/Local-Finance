@@ -57,7 +57,7 @@ def niente_quotazioni_automatiche(monkeypatch):
     from localfinance.finestra import FinestraPrincipale
     if _AGGIORNA_QUOTAZIONI is None:
         _AGGIORNA_QUOTAZIONI = FinestraPrincipale.aggiorna_quotazioni_se_serve
-    monkeypatch.setattr(FinestraPrincipale, "aggiorna_quotazioni_se_serve", lambda self: None)
+    monkeypatch.setattr(FinestraPrincipale, "aggiorna_quotazioni_se_serve", lambda self, forza=False: None)
 
 
 @pytest.fixture

@@ -11,12 +11,13 @@ calcolati sui prezzi, quindi verificabili.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 
-from . import aggiornamento, dati, db
+from . import aggiornamento, dati, db, orari_borse
 from .fonti import simboli
 from .fonti.http import ErroreFonte
 
@@ -83,6 +84,11 @@ PRINCIPALI: tuple[Titolo, ...] = (
 AREE = ("Italia", "Europa", "USA", "Mondo")
 GIORNI_BREVI = 21                       # bastano per la variazione di oggi e della settimana
 IMPOSTAZIONE_ULTIMO = "mercato_ultimo_aggiornamento"
+IMPOSTAZIONE_TENTATIVO = "mercato_ultimo_tentativo"   # quando l'app ha provato l'ultima volta (UTC, ISO)
+IMPOSTAZIONE_TENTATIVI = "mercato_tentativi"         # JSON {ticker: [seduta attesa, tentativi]}
+IMPOSTAZIONE_ESITO = "mercato_ultimo_esito"          # JSON con riusciti, errori, senza fonte
+ATTESA_TENTATIVI = timedelta(hours=1)               # un controllo all'ora al massimo
+TENTATIVI_PER_SEDUTA = 6                            # poi si aspetta la seduta successiva
 
 
 def titolo(ticker: str) -> Titolo | None:
@@ -200,8 +206,9 @@ def quotazioni(ticker: str, percorso=None) -> pd.Series:
     return pd.Series([r[1] for r in righe], index=pd.DatetimeIndex([r[0] for r in righe]), dtype=float)
 
 
-def scarica_quotazioni(ticker: str, oggi: date | None = None, percorso=None) -> dict:
-    """Le ultime settimane di chiusure con la catena di fonti dello strumento (la prima che risponde)."""
+def scarica_quotazioni(ticker: str, oggi: date | None = None, percorso=None, includi_oggi: bool = False) -> dict:
+    """Le ultime settimane di chiusure con la catena di fonti dello strumento (la prima che risponde).
+    includi_oggi: la seduta di oggi è conclusa, quindi si tiene anche la sua chiusura."""
     oggi = oggi or date.today()
     fonti = [f for f in dati.catena(ticker, percorso) if dati.sotto_il_limite(f, percorso)]
     if not fonti:
@@ -209,7 +216,9 @@ def scarica_quotazioni(ticker: str, oggi: date | None = None, percorso=None) -> 
     ultimo_errore = ""
     for f in fonti:
         try:
-            df = dati._scarica(f, ticker, oggi - timedelta(days=GIORNI_BREVI + 10), oggi, percorso)
+            inizio = oggi - timedelta(days=GIORNI_BREVI + 10)
+            df = (dati._scarica(f, ticker, inizio, oggi, percorso, includi_oggi=True) if includi_oggi
+                  else dati._scarica(f, ticker, inizio, oggi, percorso))
         except (dati.ErroreDati, ErroreFonte) as e:
             ultimo_errore = str(e)
             continue
@@ -230,29 +239,131 @@ def da_seguire(percorso=None) -> list[str]:
     return list(visti)
 
 
-def serve_aggiornare(oggi: date | None = None, percorso=None) -> bool:
-    """Una volta al giorno basta: i prezzi di chiusura cambiano solo dopo la fine della seduta."""
-    ultimo = str(db.leggi_impostazione(IMPOSTAZIONE_ULTIMO, "", percorso) or "")
-    return ultimo[:10] != (oggi or date.today()).isoformat()
+def _adesso(adesso: datetime | None) -> datetime:
+    if adesso is None:
+        return datetime.now(timezone.utc)
+    return adesso if adesso.tzinfo else adesso.replace(tzinfo=timezone.utc)
 
 
-def aggiorna(percorso=None, avanzamento=None, annullato=None, oggi: date | None = None) -> dict:
-    """Quotazioni recenti di principali e preferiti (gli strumenti salvati si aggiornano a parte)."""
+def _json(chiave: str, percorso=None) -> dict:
+    try:
+        v = json.loads(str(db.leggi_impostazione(chiave, "", percorso) or "{}"))
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        return {}
+
+
+def seduta_attesa(ticker: str, adesso: datetime | None = None) -> date | None:
+    """Ultima seduta conclusa della borsa del titolo (None se la borsa non è nell'elenco degli orari)."""
+    s = orari_borse.sede_del_ticker(ticker)
+    return orari_borse.ultima_seduta_conclusa(s[0], _adesso(adesso)) if s else None
+
+
+def _ultima_chiusura(ticker: str, percorso=None) -> date | None:
+    q = quotazioni(ticker, percorso)
+    return q.index[-1].date() if len(q) else None
+
+
+def _da_scaricare(percorso=None, adesso: datetime | None = None, forza: bool = False) -> list[tuple[str, date | None]]:
+    """Titoli seguiti (con una fonte) a cui manca la chiusura dell'ultima seduta conclusa della loro borsa.
+    I titoli già salvati con il loro storico si aggiornano con «Aggiorna dati»: qui solo se non hanno prezzi."""
+    tentativi = _json(IMPOSTAZIONE_TENTATIVI, percorso)
+    elenco = []
+    for t in da_seguire(percorso):
+        info = db.strumento(t, percorso)
+        if info and len(db.carica_ohlc(t, percorso)):
+            continue
+        if not dati.catena(t, percorso):
+            continue
+        attesa = seduta_attesa(t, adesso)
+        ultima = _ultima_chiusura(t, percorso)
+        if ultima is not None and (attesa is None or ultima >= attesa):
+            continue
+        prova = tentativi.get(t)
+        if not forza and attesa is not None and prova and prova[0] == attesa.isoformat() \
+                and prova[1] >= TENTATIVI_PER_SEDUTA:
+            continue   # la fonte non ha ancora quella chiusura: si riprova alla seduta dopo
+        elenco.append((t, attesa))
+    return elenco
+
+
+def serve_aggiornare(oggi: date | None = None, percorso=None, adesso: datetime | None = None,
+                     forza: bool = False) -> bool:
+    """Come Trade Republic: a borsa chiusa bastano le chiusure. Si scarica solo quando a un titolo manca la
+    chiusura dell'ultima seduta conclusa della sua borsa, al massimo una volta all'ora (subito con forza)."""
+    ora = _adesso(adesso)
+    if not _da_scaricare(percorso, ora, forza):
+        return False
+    if forza:
+        return True
+    ultimo = str(db.leggi_impostazione(IMPOSTAZIONE_TENTATIVO, "", percorso) or "")
+    try:
+        quando = datetime.fromisoformat(ultimo)
+        quando = quando if quando.tzinfo else quando.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return True
+    return ora - quando >= ATTESA_TENTATIVI
+
+
+def aggiorna(percorso=None, avanzamento=None, annullato=None, oggi: date | None = None,
+             adesso: datetime | None = None, forza: bool = False) -> dict:
+    """Quotazioni recenti dei principali e dei preferiti a cui manca l'ultima chiusura (gli strumenti con il loro
+    storico si aggiornano a parte)."""
+    ora = _adesso(adesso)
+    oggi = oggi or orari_borse.ora_italiana(ora).date()
     problemi = risolvi_preferiti(percorso)
-    elenco = [t for t in da_seguire(percorso) if not db.strumento(t, percorso)]
+    elenco = _da_scaricare(percorso, ora, forza)
+    tentativi = _json(IMPOSTAZIONE_TENTATIVI, percorso)
     esiti = []
-    for i, t in enumerate(elenco):
+    for i, (t, attesa) in enumerate(elenco):
         if annullato and annullato():
             break
         if avanzamento:
             avanzamento(i, len(elenco), f"Quotazione di {t}")
-        esiti.append(scarica_quotazioni(t, oggi, percorso))
+        includi_oggi = attesa is not None and attesa >= oggi
+        esiti.append(scarica_quotazioni(t, oggi, percorso, includi_oggi) if includi_oggi
+                     else scarica_quotazioni(t, oggi, percorso))
+        if attesa is not None:
+            prima = tentativi.get(t)
+            n = prima[1] + 1 if prima and prima[0] == attesa.isoformat() else 1
+            tentativi[t] = [attesa.isoformat(), n]
     interrotto = bool(annullato and annullato())
     riusciti = sum(1 for e in esiti if e["stato"] == "ok")
+    errori = [e for e in esiti if e["stato"] == "errore"]
+    senza_fonte = sum(1 for e in esiti if e["stato"] == "nessuna fonte")
+    db.scrivi_impostazione(IMPOSTAZIONE_TENTATIVO, ora.isoformat(), percorso)
+    db.scrivi_impostazione(IMPOSTAZIONE_TENTATIVI, json.dumps(tentativi), percorso)
+    if esiti:
+        db.scrivi_impostazione(IMPOSTAZIONE_ESITO, json.dumps({
+            "quando": db.adesso(), "riusciti": riusciti, "errori": len(errori), "senza_fonte": senza_fonte,
+            "errore": (errori[0].get("errore") or "")[:200] if errori else ""}), percorso)
     if not interrotto and riusciti:
         db.scrivi_impostazione(IMPOSTAZIONE_ULTIMO, db.adesso(), percorso)
     return {"esiti": esiti, "riusciti": riusciti, "problemi": problemi, "interrotto": interrotto,
-            "senza_fonte": sum(1 for e in esiti if e["stato"] == "nessuna fonte")}
+            "senza_fonte": senza_fonte}
+
+
+def ultimo_esito(percorso=None) -> dict:
+    return _json(IMPOSTAZIONE_ESITO, percorso)
+
+
+def fonti_mancanti(percorso=None) -> dict[str, int]:
+    """Borse dei titoli seguiti senza prezzi e senza una fonte attiva che li dia: {nome della borsa: quanti titoli}.
+    (Chi ha già delle chiusure salvate le continua a mostrare, con la loro data.)"""
+    mancano: dict[str, int] = {}
+    for t in da_seguire(percorso):
+        if dati.catena(t, percorso) or len(quotazioni(t, percorso)):
+            continue
+        s = orari_borse.sede_del_ticker(t)
+        nome = s[1].nome if s else (simboli.borsa(t).nome if simboli.borsa(t) else "altre borse")
+        mancano[nome] = mancano.get(nome, 0) + 1
+    return mancano
+
+
+def stato_borse(percorso=None, adesso: datetime | None = None) -> list:
+    """Stato (aperta/chiusa, quando riapre) delle borse dei titoli seguiti."""
+    suffissi = {s[0] for t in da_seguire(percorso) if (s := orari_borse.sede_del_ticker(t))}
+    return orari_borse.riassunto(suffissi, adesso)
 
 
 def ultimo_aggiornamento(percorso=None) -> str:
@@ -270,14 +381,20 @@ def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
     r = {"ticker": ticker, "nome": nome or (t.nome if t else "") or info.get("nome") or ticker,
          "tipo": tipo or (t.tipo if t else "") or info.get("tipo") or "",
          "area": t.area if t else "", "valuta": info.get("valuta") or (borsa.valuta if borsa else ""),
-         "prezzo": None, "data": None, "oggi": None, "settimana": None}
+         "prezzo": None, "data": None, "oggi": None, "settimana": None, "etichetta": "", "motivo_vuoto": ""}
     if len(s):
         r["prezzo"] = float(s.iloc[-1])
         r["data"] = s.index[-1].date()
+        r["etichetta"] = ("Chiusura di oggi" if r["data"] == date.today()
+                          else f"Chiusura del {r['data']:%d/%m}")
         if len(s) >= 2 and s.iloc[-2] > 0:
             r["oggi"] = float(s.iloc[-1] / s.iloc[-2] - 1)
         if len(s) >= 6 and s.iloc[-6] > 0:
             r["settimana"] = float(s.iloc[-1] / s.iloc[-6] - 1)
+    elif not dati.catena(ticker, percorso):
+        r["motivo_vuoto"] = f"Nessuna fonte di prezzi per {borsa.nome if borsa else 'questa borsa'}"
+    else:
+        r["motivo_vuoto"] = "Prezzi non ancora scaricati"
     return r
 
 
@@ -292,7 +409,8 @@ def quadro_preferiti(percorso=None) -> list[dict]:
             r = riga(p["ticker"], p["nome"], p["tipo"], percorso)
         else:
             r = {"ticker": None, "nome": p["nome"] or p["codice"], "tipo": p["tipo"], "area": "", "valuta": "",
-                 "prezzo": None, "data": None, "oggi": None, "settimana": None}
+                 "prezzo": None, "data": None, "oggi": None, "settimana": None, "etichetta": "",
+                 "motivo_vuoto": "Simbolo di borsa non trovato: cercalo in «Cerca»"}
         r["codice"] = p["codice"]
         righe.append(r)
     return righe

@@ -45,10 +45,11 @@ def aggiorna_tutto(percorso=None, avanzamento=None, annullato=None, oggi: date |
     interrotto = bool(annullato and annullato())
     if not interrotto:
         from . import mercato   # qui per evitare l'importazione circolare
-        if mercato.serve_aggiornare(oggi, percorso):
+        # «Aggiorna dati»: subito, senza aspettare l'ora tra un controllo e l'altro
+        if mercato.serve_aggiornare(oggi, percorso, forza=True):
             if avanzamento:
                 avanzamento(n_strumenti, totale, "Quotazioni dei titoli principali e dei preferiti")
-            esito_mercato = mercato.aggiorna(percorso, annullato=annullato, oggi=oggi)
+            esito_mercato = mercato.aggiorna(percorso, annullato=annullato, oggi=oggi, forza=True)
     quando = db.adesso()
     if not interrotto:
         db.scrivi_impostazione(IMPOSTAZIONE_ULTIMO, quando, percorso)

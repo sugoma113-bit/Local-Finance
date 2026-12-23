@@ -91,9 +91,10 @@ def test_scarica_quotazioni_con_la_catena(monkeypatch):
 
 
 def test_aggiorna_una_volta_al_giorno(monkeypatch):
+    monkeypatch.setattr(dati, "catena", lambda t, percorso=None, preferita=None: ["stooq"])
     fatti = []
     monkeypatch.setattr(mercato, "scarica_quotazioni",
-                        lambda t, oggi=None, percorso=None: fatti.append(t) or {"ticker": t, "stato": "ok", "nuovi": 3})
+                        lambda t, oggi=None, percorso=None, includi_oggi=False: fatti.append(t) or {"ticker": t, "stato": "ok", "nuovi": 3})
     oggi = date(2026, 12, 8)
     assert mercato.serve_aggiornare(oggi)
     esito = mercato.aggiorna(oggi=oggi)
@@ -102,9 +103,9 @@ def test_aggiorna_una_volta_al_giorno(monkeypatch):
     # «Aggiorna dati» lo fa solo se non è già stato fatto oggi
     from finanza import aggiornamento, macro
     monkeypatch.setattr(macro, "aggiorna", lambda percorso=None: [])
-    monkeypatch.setattr(mercato, "serve_aggiornare", lambda oggi=None, percorso=None: False)
+    monkeypatch.setattr(mercato, "serve_aggiornare", lambda oggi=None, percorso=None, **k: False)
     assert aggiornamento.aggiorna_tutto()["mercato"] is None
-    monkeypatch.setattr(mercato, "serve_aggiornare", lambda oggi=None, percorso=None: True)
+    monkeypatch.setattr(mercato, "serve_aggiornare", lambda oggi=None, percorso=None, **k: True)
     assert aggiornamento.aggiorna_tutto()["mercato"]["riusciti"] == len(mercato.PRINCIPALI)
 
 
@@ -162,7 +163,10 @@ def test_pagina_per_te(qtbot, tmp_path, monkeypatch):
 
 def test_stato_prezzi_senza_fonti(qtbot, tmp_path):
     f = _finestra(qtbot, tmp_path)
-    assert "fonte di prezzi" in f.pagina_mercati.stato_prezzi.text()
+    pm = f.pagina_mercati
+    pm.scegli_scheda("home")
+    assert not pm.riquadro_fonti.isHidden() and "Yahoo Finance" in pm.testo_fonti.text()
+    assert not pm.pulsante_yahoo.isHidden()
 
 
 def test_titoli_dall_estratto_trade_republic(tmp_path):
@@ -208,14 +212,15 @@ def test_prepara_preferiti(monkeypatch):
     monkeypatch.setattr(mercato, "_miglior_quotazione", lambda isin, percorso=None: {"simbolo": "VWCE.DE", "nome": ""})
     scaricati = []
     monkeypatch.setattr(mercato, "scarica_quotazioni",
-                        lambda t, oggi=None, percorso=None: scaricati.append(t) or {"ticker": t, "stato": "ok"})
+                        lambda t, oggi=None, percorso=None, includi_oggi=False: scaricati.append(t) or {"ticker": t, "stato": "ok"})
     esito = mercato.prepara_preferiti()
     assert sorted(scaricati) == ["AAPL", "VWCE.DE"] and esito["problemi"] == []
 
 
 def test_quotazioni_in_sottofondo_una_volta_al_giorno(qtbot, tmp_path, monkeypatch, quotazioni_automatiche):
+    monkeypatch.setattr(dati, "catena", lambda t, percorso=None, preferita=None: ["stooq"])
     chiamate = []
-    monkeypatch.setattr(mercato, "aggiorna", lambda percorso=None, avanzamento=None, annullato=None, oggi=None:
+    monkeypatch.setattr(mercato, "aggiorna", lambda percorso=None, avanzamento=None, annullato=None, oggi=None, **k:
                         chiamate.append(1) or {"riusciti": 0})
     f = _finestra(qtbot, tmp_path)
     lavoro = f.aggiorna_quotazioni_se_serve()
@@ -223,5 +228,5 @@ def test_quotazioni_in_sottofondo_una_volta_al_giorno(qtbot, tmp_path, monkeypat
     qtbot.waitUntil(lavoro.isFinished, timeout=5000)
     qtbot.waitUntil(lambda: f._quotazioni is None, timeout=5000)
     assert chiamate == [1]
-    monkeypatch.setattr(mercato, "serve_aggiornare", lambda oggi=None, percorso=None: False)
+    monkeypatch.setattr(mercato, "serve_aggiornare", lambda oggi=None, percorso=None, **k: False)
     assert f.aggiorna_quotazioni_se_serve() is None              # già fatto oggi

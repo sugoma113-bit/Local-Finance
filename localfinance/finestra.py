@@ -234,6 +234,8 @@ class FinestraPrincipale(QMainWindow):
                 p = PaginaMercati(self.preferenze)
                 p.analizzaStrumento.connect(self.analizza_da_catalogo)
                 p.preferitoAggiunto.connect(self.prepara_preferito)
+                p.fontiAttivate.connect(self._yahoo_da_mercati)
+                p.apriFonti.connect(lambda: self.vai_a("impostazioni"))
                 self.pagina_mercati = p
             else:
                 p = PaginaSegnaposto(s)
@@ -310,13 +312,22 @@ class FinestraPrincipale(QMainWindow):
 
         self.connessione = ControlloConnessione(self)
         self.connessione.stato.connect(self.barra.imposta_online)
+        self.connessione.stato.connect(self._connessione_cambiata)
         if controllo_connessione:
             self.connessione.avvia()
         self._quotazioni: Lavoro | None = None
+        self._quotazioni_da_rifare = False
         self._preparazione: Lavoro | None = None
         self._preparazione_da_rifare = False
+        self.pagina_impostazioni.fontiCambiate.connect(self._fonti_cambiate)
         if controllo_aggiornamenti:
             QTimer.singleShot(8000, self._controllo_automatico)
+            # ogni pochi minuti un controllo locale: si scarica solo se una borsa ha chiuso una seduta nuova
+            # (al massimo una volta all'ora), così la sera arrivano le chiusure del giorno
+            self._timer_quotazioni = QTimer(self)
+            self._timer_quotazioni.setInterval(5 * 60 * 1000)
+            self._timer_quotazioni.timeout.connect(self._controllo_quotazioni)
+            self._timer_quotazioni.start()
 
     # ---------------------------------------------------------------- sezioni
     @property
@@ -640,12 +651,16 @@ class FinestraPrincipale(QMainWindow):
 
     # -------------------------------------------------------- aggiornamenti
     # ------------------------------------------------------------- mercati
-    def aggiorna_quotazioni_se_serve(self) -> Lavoro | None:
-        """Una volta al giorno, in sottofondo: prezzi recenti dei titoli principali e dei preferiti."""
-        if (self._quotazioni is not None or self._aggiornamento is not None or self.barra.online is False
-                or not mercato.serve_aggiornare()):
+    def aggiorna_quotazioni_se_serve(self, forza: bool = False) -> Lavoro | None:
+        """In sottofondo: chiusure dei titoli principali e dei preferiti, quando una borsa ne ha una nuova
+        (al massimo una volta all'ora; subito con forza, per esempio dopo aver attivato una fonte)."""
+        if self._quotazioni is not None:
+            self._quotazioni_da_rifare = self._quotazioni_da_rifare or forza
             return None
-        lavoro = Lavoro(mercato.aggiorna, con_avanzamento=True, parent=self)
+        if self._aggiornamento is not None or self.barra.online is False \
+                or not mercato.serve_aggiornare(forza=forza):
+            return None
+        lavoro = Lavoro(mercato.aggiorna, con_avanzamento=True, parent=self, forza=forza)
         lavoro.finito.connect(self._quotazioni_pronte)
         lavoro.finished.connect(self._quotazioni_terminate)
         self._quotazioni = lavoro
@@ -657,6 +672,30 @@ class FinestraPrincipale(QMainWindow):
 
     def _quotazioni_terminate(self) -> None:
         self._quotazioni = None
+        self.pagina_mercati.aggiorna_home()
+        if self._quotazioni_da_rifare and self.isVisible():
+            self._quotazioni_da_rifare = False
+            self.aggiorna_quotazioni_se_serve(forza=True)
+
+    def _controllo_quotazioni(self) -> None:
+        if self.isVisible():
+            self.aggiorna_quotazioni_se_serve()
+
+    def _fonti_cambiate(self) -> None:
+        """Fonte attivata o chiave salvata: Mercati si riempie subito, senza riavviare."""
+        self.pagina_mercati.aggiorna_home()
+        self.aggiorna_quotazioni_se_serve(forza=True)
+
+    def _yahoo_da_mercati(self) -> None:
+        self.pagina_impostazioni.aggiorna_tutto()   # la casella di Yahoo in Impostazioni resta allineata
+        self.pagina_dati.aggiorna_vista()
+        self.avviso.mostra("Yahoo Finance attivato: scarico i prezzi dei titoli…")
+        self.aggiorna_quotazioni_se_serve(forza=True)
+
+    def _connessione_cambiata(self, online) -> None:
+        if online and getattr(self, "_era_offline", False) and self.isVisible():
+            self.aggiorna_quotazioni_se_serve(forza=True)   # tornata la connessione: si riprova
+        self._era_offline = online is False
 
     def prepara_preferito(self, codice: str = "") -> Lavoro | None:
         """Nuovi preferiti: simbolo di borsa e prezzi recenti, in sottofondo, un lavoro alla volta."""

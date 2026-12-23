@@ -40,7 +40,8 @@ class RigaTitolo(QFrame):
         self.nome = QLabel(r.get("nome") or r.get("ticker") or r.get("codice") or "")
         self.nome.setObjectName("nomeTitolo")
         sotto = " · ".join(x for x in (r.get("ticker") or r.get("codice") or "", r.get("tipo") or "",
-                                        r.get("area") or "") if x)
+                                        r.get("area") or "", r.get("etichetta") or r.get("motivo_vuoto") or "")
+                           if x)
         self.sotto = QLabel(sotto)
         self.sotto.setObjectName("testoSecondario")
         nomi.addWidget(self.nome)
@@ -62,7 +63,7 @@ class RigaTitolo(QFrame):
         if r.get("data"):
             self.setToolTip(f"Ultima chiusura del {r['data']:%d/%m/%Y}. Clic per aprirlo in Analisi.")
         else:
-            self.setToolTip("Prezzo non ancora scaricato. Clic per aprirlo in Analisi.")
+            self.setToolTip((r.get("motivo_vuoto") or "Prezzo non ancora scaricato") + ". Clic per aprirlo in Analisi.")
         self._periodo = periodo
         self.imposta_preferito(preferito)
         self.applica_tema(tema or TEMI["B"])

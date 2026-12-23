@@ -289,8 +289,10 @@ def giorno_lavorativo_precedente(oggi: date) -> date:
     return g
 
 
-def _scarica(fonte: str, ticker: str, inizio: date | None, oggi: date, percorso) -> pd.DataFrame:
-    """Tabella con apertura, massimo, minimo, chiusura, volume (anche da fonti che danno solo chiusure)."""
+def _scarica(fonte: str, ticker: str, inizio: date | None, oggi: date, percorso,
+             includi_oggi: bool = False) -> pd.DataFrame:
+    """Tabella con apertura, massimo, minimo, chiusura, volume (anche da fonti che danno solo chiusure).
+    includi_oggi: la seduta di oggi è già conclusa (vedi orari_borse) e la sua chiusura si può tenere."""
     db.conta_richiesta(fonte, percorso)
     try:
         grezzo = SCARICATORI[fonte](ticker, inizio, percorso)
@@ -308,7 +310,7 @@ def _scarica(fonte: str, ticker: str, inizio: date | None, oggi: date, percorso)
     df.index = pd.DatetimeIndex(df.index).normalize()
     df = df[df["chiusura"] > 0]
     # Il prezzo di oggi può essere ancora provvisorio: si salvano solo le giornate concluse.
-    df = df[df.index < pd.Timestamp(oggi)]
+    df = df[df.index <= pd.Timestamp(oggi)] if includi_oggi else df[df.index < pd.Timestamp(oggi)]
     df = df[~df.index.duplicated(keep="last")].sort_index()
     df.index.name = "data"
     df = _ohlc.sistema(df)

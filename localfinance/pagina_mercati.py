@@ -4,7 +4,7 @@ ufficiali, e quadro economico (tassi, inflazione, rendimenti e cambi da BCE, e F
 from __future__ import annotations
 
 import pandas as pd
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -96,6 +96,8 @@ def _gruppo_pulsanti(parent, voci, attiva: str, azione) -> tuple[QHBoxLayout, di
 class PaginaMercati(PaginaBase):
     analizzaStrumento = Signal(str)
     preferitoAggiunto = Signal(str)   # codice appena messo tra i preferiti: la finestra ne scarica i prezzi
+    fontiAttivate = Signal()          # l'utente ha acceso Yahoo da qui: la finestra scarica subito
+    apriFonti = Signal()              # «Usa una chiave gratuita…»: Impostazioni → Fonti e chiavi
 
     def __init__(self, preferenze):
         super().__init__()
@@ -106,6 +108,11 @@ class PaginaMercati(PaginaBase):
         self._costruisci()
         self.aggiorna()
         self.scegli_scheda(str(self.preferenze.valore("mercati/scheda", "home")))
+        # stato delle borse (aperta/chiusa, conto alla rovescia): calcolato in locale, ogni secondo, senza rete
+        self._orologio = QTimer(self)
+        self._orologio.setInterval(1000)
+        self._orologio.timeout.connect(self.aggiorna_borse)
+        self._orologio.start()
 
     def _costruisci(self) -> None:
         testa = QHBoxLayout()
@@ -207,9 +214,34 @@ class PaginaMercati(PaginaBase):
         self.filtro_tipo = str(self.preferenze.valore("mercati/filtro_tipo", "tutti"))
         self.filtro_area = str(self.preferenze.valore("mercati/filtro_area", "tutte"))
 
+        self.borse = _etichetta("")
+        self.borse.setTextFormat(Qt.TextFormat.RichText)
+        self.borse.setWordWrap(True)
+        lay.addWidget(self.borse)
         self.stato_prezzi = _etichetta("", "testoSecondario")
         self.stato_prezzi.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.stato_prezzi)
+
+        # mai una pagina vuota: se mancano le fonti lo dice in grande, con i pulsanti per risolvere
+        self.riquadro_fonti, v = _riquadro()
+        self.titolo_fonti = _etichetta("Per vedere i prezzi serve una fonte", "titoloRiquadro")
+        v.addWidget(self.titolo_fonti)
+        self.testo_fonti = _etichetta("")
+        self.testo_fonti.setTextFormat(Qt.TextFormat.RichText)
+        self.testo_fonti.setWordWrap(True)
+        v.addWidget(self.testo_fonti)
+        pulsanti = QHBoxLayout()
+        self.pulsante_yahoo = QPushButton("Attiva Yahoo Finance")
+        self.pulsante_yahoo.setObjectName("principale")
+        self.pulsante_yahoo.clicked.connect(self.attiva_yahoo)
+        self.pulsante_chiave = QPushButton("Usa una chiave gratuita…")
+        self.pulsante_chiave.clicked.connect(self.apriFonti.emit)
+        pulsanti.addWidget(self.pulsante_yahoo)
+        pulsanti.addWidget(self.pulsante_chiave)
+        pulsanti.addStretch(1)
+        v.addLayout(pulsanti)
+        self.riquadro_fonti.hide()
+        lay.addWidget(self.riquadro_fonti)
 
         f, v = _riquadro()
         v.addWidget(_etichetta("I miei preferiti", "titoloRiquadro"))
@@ -223,7 +255,7 @@ class PaginaMercati(PaginaBase):
         testa = QHBoxLayout()
         testa.addWidget(_etichetta("I più mossi", "titoloRiquadro"))
         testa.addStretch(1)
-        riga, self.pulsanti_mossi = _gruppo_pulsanti(self, (("oggi", "Oggi"), ("settimana", "Settimana")),
+        riga, self.pulsanti_mossi = _gruppo_pulsanti(self, (("oggi", "Ultima seduta"), ("settimana", "Settimana")),
                                                      self.periodo_mossi, self.scegli_periodo_mossi)
         testa.addLayout(riga)
         v.addLayout(testa)
@@ -232,15 +264,16 @@ class PaginaMercati(PaginaBase):
         for attr, titolo in (("lista_salita", "In salita"), ("lista_discesa", "In discesa")):
             c = QVBoxLayout()
             c.addWidget(_etichetta(titolo, "testoSecondario"))
-            lista = ListaTitoli("Nessun titolo." )
+            lista = ListaTitoli("Compaiono quando ci sono i prezzi.")
             self._collega(lista)
             setattr(self, attr, lista)
             c.addWidget(lista)
             c.addStretch(1)
             colonne.addLayout(c, 1)
         v.addLayout(colonne)
-        v.addWidget(_etichetta("Calcolati sulle ultime chiusure dei titoli principali e dei tuoi preferiti: "
-                               "dicono cosa si è mosso, non cosa comprare.", "testoSecondario"))
+        v.addWidget(_etichetta("Calcolati sulle ultime chiusure dei titoli principali e dei tuoi preferiti (ultima "
+                               "seduta rispetto alla precedente): dicono cosa si è mosso, non cosa comprare.",
+                               "testoSecondario"))
         lay.addWidget(f)
 
         f, v = _riquadro()
@@ -321,18 +354,76 @@ class PaginaMercati(PaginaBase):
         self.lista_principali.mostra(corti, p, chiavi)
         self.pulsante_tutti.setVisible(len(filtrati) > PRINCIPALI_IN_VISTA)
         self.pulsante_tutti.setText("Mostra meno" if self.principali_tutti else f"Mostra tutti ({len(filtrati)})")
+        self.aggiorna_borse()
+        self._aggiorna_fonti()
         con_prezzo = sum(1 for r in principali if r["prezzo"] is not None)
         ultimo = mercato.ultimo_aggiornamento()
+        esito = mercato.ultimo_esito()
         if con_prezzo:
+            date_ = [r["data"] for r in principali if r.get("data")]
+            recente = max(date_) if date_ else None
             quando = f"{ultimo[8:10]}/{ultimo[5:7]} alle {ultimo[11:16]}" if len(ultimo) >= 16 else "—"
-            self.stato_prezzi.setText(f"Prezzi di chiusura scaricati il {quando} · si aggiornano da soli una volta "
-                                      "al giorno, oppure con «Aggiorna dati».")
-        elif not any(dati.catena(t.ticker) for t in mercato.PRINCIPALI):
-            self.stato_prezzi.setText("<b>Prezzi non disponibili:</b> serve almeno una fonte di prezzi attiva. "
-                                      "Vai in Impostazioni → Fonti e chiavi e inserisci la chiave gratuita di "
-                                      "Stooq o Tiingo, oppure attiva Yahoo.")
+            self.stato_prezzi.setText(
+                (f"Prezzi: chiusure fino al {recente:%d/%m}" if recente else "Prezzi di chiusura")
+                + f" · scaricati il {quando}. A borsa chiusa vedi l'ultima chiusura, come nelle app di trading; "
+                  "quando una borsa chiude una seduta l'app scarica da sola la nuova chiusura (controllo ogni ora).")
+        elif esito.get("errori") and not esito.get("riusciti"):
+            motivo = esito.get("errore") or "la fonte non ha risposto"
+            self.stato_prezzi.setText(f"<b>Non riesco a scaricare i prezzi</b> ({motivo}). Riprovo da solo ogni ora "
+                                      "e quando torna la connessione, oppure premi «Aggiorna dati».")
+        elif any(dati.catena(t.ticker) for t in mercato.PRINCIPALI):
+            self.stato_prezzi.setText("Prezzi in arrivo: l'app li sta scaricando (oppure premi «Aggiorna dati»).")
         else:
-            self.stato_prezzi.setText("Prezzi non ancora scaricati: premi «Aggiorna dati» in alto (pochi secondi).")
+            self.stato_prezzi.setText("")
+
+    def aggiorna_borse(self) -> None:
+        """Pallino verde = aperta, grigio = chiusa, con quando chiude o riapre (ora italiana)."""
+        if not hasattr(self, "borse"):
+            return
+        from finanza import orari_borse
+        t = self._tema
+        try:
+            stati = mercato.stato_borse()
+        except Exception:  # noqa: BLE001 — un problema di calcolo non deve fermare la pagina
+            stati = []
+        parti = []
+        for s_ in stati:
+            colore = t.verde if s_.aperta else t.testo_secondario
+            parti.append(f"<span style='color:{colore}'>●</span> {orari_borse.frase(s_)}")
+        testo = " &nbsp;&nbsp; ".join(parti)
+        if self.borse.text() != testo:
+            self.borse.setText(testo)
+
+    def _aggiorna_fonti(self) -> None:
+        mancano = mercato.fonti_mancanti()
+        if not mancano:
+            self.riquadro_fonti.hide()
+            return
+        tutti = len(mercato.da_seguire())
+        senza = sum(mancano.values())
+        elenco = ", ".join(f"{n} ({q})" for n, q in sorted(mancano.items(), key=lambda x: -x[1]))
+        if senza >= tutti:
+            self.titolo_fonti.setText("Per vedere i prezzi serve una fonte")
+            inizio = "Nessuna fonte di prezzi è attiva, quindi qui non compare nessun prezzo."
+        else:
+            self.titolo_fonti.setText("Alcuni titoli sono senza prezzo")
+            inizio = f"{senza} titoli su {tutti} non hanno una fonte che copra la loro borsa: {elenco}."
+        yahoo = dati.yahoo_attivo()
+        self.pulsante_yahoo.setVisible(not yahoo)
+        self.testo_fonti.setText(
+            inizio + "<br>La strada più semplice è <b>Yahoo Finance</b>: gratuito, senza chiave e senza "
+            "registrazione, copre Milano, Francoforte, Parigi, Amsterdam, Londra e New York. Non è una fonte "
+            "ufficiale e può smettere di funzionare. Riceve solo i simboli dei titoli (per esempio ENI.MI), anche "
+            "quelli dei tuoi preferiti e del portafoglio: nessun tuo dato personale.<br>"
+            "In alternativa, chiavi gratuite: Tiingo (Stati Uniti), Stooq (Stati Uniti, Xetra, Londra), "
+            "EODHD (tutte, ma solo 20 richieste al giorno).")
+        self.riquadro_fonti.show()
+
+    def attiva_yahoo(self) -> None:
+        """Il clic sul pulsante, con la spiegazione accanto, è il consenso dell'utente."""
+        dati.attiva_yahoo(True)
+        self.aggiorna_home()
+        self.fontiAttivate.emit()
 
     # -------------------------------------------------------------- schede
     @property

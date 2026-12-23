@@ -79,7 +79,7 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         "Tre schede: «Per te» (preferiti, i più mossi, titoli principali), la ricerca e il quadro economico.",
         [
             "«Per te»: i tuoi preferiti, i titoli più mossi di oggi o della settimana e circa 40 azioni ed ETF "
-            "principali. I prezzi si scaricano da soli una volta al giorno (o con «Aggiorna dati»).",
+            "principali. I prezzi sono le chiusure delle borse: a borsa chiusa vedi l'ultima con la sua data; quando una borsa chiude una seduta l'app scarica da sola la nuova chiusura (controllo ogni ora, o subito con «Aggiorna dati»).",
             "La stellina ☆ mette un titolo tra i preferiti; un clic sulla riga lo apre in Analisi. Quando importi "
             "i movimenti di Trade Republic nel Bilancio, l'app propone di aggiungere i titoli comprati.",
             "«Cerca»: scrivi un nome anche parziale («MSCI World», «Ferrari») o un ISIN. L'Europa "
@@ -129,6 +129,15 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.15.3", [
+        "Mercati come nelle app di trading: in alto lo stato delle borse (Milano, Xetra, Parigi, Amsterdam, Londra, "
+        "New York), aperta o chiusa e quando riapre, aggiornato ogni secondo e calcolato sul tuo PC.",
+        "A borsa chiusa vedi l'ultima chiusura con la sua data («Chiusura del 22/12»). La chiusura del giorno arriva "
+        "la sera stessa: l'app controlla ogni ora se una borsa ha chiuso una seduta nuova.",
+        "Mai una pagina vuota: se manca una fonte di prezzi un riquadro spiega cosa fare, con «Attiva Yahoo Finance» "
+        "(gratuito, senza chiave) o una chiave gratuita. Attivata la fonte, i prezzi arrivano subito.",
+        "Se l'app parte senza connessione, riprova da sola quando la connessione torna.",
+    ]),
     ("0.15.2", [
         "Estratti Revolut aperti e risalvati con Excel: l'app prova i decimali col punto e con la virgola e tiene la "
         "lettura in cui i saldi tornano. Se non torna nessuna, nessuna riga è spuntata da sola.",
@@ -191,7 +200,7 @@ NOVITA: list[tuple[str, list[str]]] = [
     ]),
     ("0.13.0", [
         "Mercati → «Per te»: preferiti con la stellina, i più mossi di oggi e della settimana e i titoli "
-        "principali, con i prezzi che si aggiornano da soli una volta al giorno.",
+        "principali, con le chiusure che arrivano da sole a fine seduta.",
         "Importando l'estratto di Trade Republic l'app propone di aggiungere ai preferiti i titoli comprati.",
         "Abbonamenti più semplici: esempi pronti, azioni sull'abbonamento scelto e menu del tasto destro.",
         "Analisi più ordinata: periodi e grafico in vista, «Opzioni del grafico» e «Funzioni avanzate» a schede.",
