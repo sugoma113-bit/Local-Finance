@@ -89,6 +89,15 @@ IMPOSTAZIONE_TENTATIVI = "mercato_tentativi"         # JSON {ticker: [seduta att
 IMPOSTAZIONE_ESITO = "mercato_ultimo_esito"          # JSON con riusciti, errori, senza fonte
 ATTESA_TENTATIVI = timedelta(hours=1)               # un controllo all'ora al massimo
 TENTATIVI_PER_SEDUTA = 6                            # poi si aspetta la seduta successiva
+PREFISSO_QUOTA = "mercati:"                          # contatore separato delle richieste fatte da Mercati
+QUOTA_MERCATI = 0.5                                  # a Mercati al massimo metà del limite giornaliero di una fonte
+
+
+def _sotto_quota_mercati(fonte: str, percorso=None) -> bool:
+    """Mercati non può consumare più di metà delle richieste giornaliere di una fonte con un limite (Yahoo 300):
+    il resto resta per aggiornare i titoli del portafoglio."""
+    limite = dati.FONTI.get(fonte, {}).get("limite")
+    return limite is None or db.richieste_oggi(PREFISSO_QUOTA + fonte, percorso) < limite * QUOTA_MERCATI
 
 
 def titolo(ticker: str) -> Titolo | None:
@@ -210,11 +219,16 @@ def scarica_quotazioni(ticker: str, oggi: date | None = None, percorso=None, inc
     """Le ultime settimane di chiusure con la catena di fonti dello strumento (la prima che risponde).
     includi_oggi: la seduta di oggi è conclusa, quindi si tiene anche la sua chiusura."""
     oggi = oggi or date.today()
-    fonti = [f for f in dati.catena(ticker, percorso) if dati.sotto_il_limite(f, percorso)]
-    if not fonti:
+    tutte = dati.catena(ticker, percorso)
+    if not tutte:
         return {"ticker": ticker, "stato": "nessuna fonte", "nuovi": 0}
+    fonti = [f for f in tutte if dati.sotto_il_limite(f, percorso) and _sotto_quota_mercati(f, percorso)]
+    if not fonti:
+        return {"ticker": ticker, "stato": "errore", "nuovi": 0,
+                "errore": "quota giornaliera della fonte riservata a Mercati esaurita: riprovo domani"}
     ultimo_errore = ""
     for f in fonti:
+        db.conta_richiesta(PREFISSO_QUOTA + f, percorso)
         try:
             inizio = oggi - timedelta(days=GIORNI_BREVI + 10)
             df = (dati._scarica(f, ticker, inizio, oggi, percorso, includi_oggi=True) if includi_oggi
@@ -280,9 +294,8 @@ def _da_scaricare(percorso=None, adesso: datetime | None = None, forza: bool = F
         if ultima is not None and (attesa is None or ultima >= attesa):
             continue
         prova = tentativi.get(t)
-        if not forza and attesa is not None and prova and prova[0] == attesa.isoformat() \
-                and prova[1] >= TENTATIVI_PER_SEDUTA:
-            continue   # la fonte non ha ancora quella chiusura: si riprova alla seduta dopo
+        if attesa is not None and prova and prova[0] == attesa.isoformat() and prova[1] >= TENTATIVI_PER_SEDUTA:
+            continue   # la fonte non ha ancora quella chiusura: si riprova alla seduta dopo (anche se forzato)
         elenco.append((t, attesa))
     return elenco
 
@@ -385,7 +398,8 @@ def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
     if len(s):
         r["prezzo"] = float(s.iloc[-1])
         r["data"] = s.index[-1].date()
-        r["etichetta"] = ("Chiusura di oggi" if r["data"] == date.today()
+        oggi_it = orari_borse.ora_italiana(datetime.now(timezone.utc)).date()
+        r["etichetta"] = ("Chiusura di oggi" if r["data"] == oggi_it
                           else f"Chiusura del {r['data']:%d/%m}")
         if len(s) >= 2 and s.iloc[-2] > 0:
             r["oggi"] = float(s.iloc[-1] / s.iloc[-2] - 1)

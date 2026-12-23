@@ -681,10 +681,20 @@ class FinestraPrincipale(QMainWindow):
         if self.isVisible():
             self.aggiorna_quotazioni_se_serve()
 
+    def _forza_quotazioni_con_misura(self) -> None:
+        """Tentativo immediato (fonte cambiata, connessione tornata) ma non più di uno ogni 15 minuti:
+        la connessione che va e viene o le prove delle chiavi non devono consumare la quota delle fonti."""
+        import time
+        ora = time.monotonic()
+        if ora - getattr(self, "_ultimo_forzato", -1e9) < 15 * 60:
+            return
+        self._ultimo_forzato = ora
+        self.aggiorna_quotazioni_se_serve(forza=True)
+
     def _fonti_cambiate(self) -> None:
         """Fonte attivata o chiave salvata: Mercati si riempie subito, senza riavviare."""
         self.pagina_mercati.aggiorna_home()
-        self.aggiorna_quotazioni_se_serve(forza=True)
+        self._forza_quotazioni_con_misura()
 
     def _yahoo_da_mercati(self) -> None:
         self.pagina_impostazioni.aggiorna_tutto()   # la casella di Yahoo in Impostazioni resta allineata
@@ -694,7 +704,7 @@ class FinestraPrincipale(QMainWindow):
 
     def _connessione_cambiata(self, online) -> None:
         if online and getattr(self, "_era_offline", False) and self.isVisible():
-            self.aggiorna_quotazioni_se_serve(forza=True)   # tornata la connessione: si riprova
+            self._forza_quotazioni_con_misura()   # tornata la connessione: si riprova
         self._era_offline = online is False
 
     def prepara_preferito(self, codice: str = "") -> Lavoro | None:

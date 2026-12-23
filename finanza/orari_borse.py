@@ -16,6 +16,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
 ANNI_VERIFICATI = (2026, 2027)
+# anni in cui le regole sono state confrontate con il calendario ufficiale di ciascuna borsa
+VERIFICATI_PER_BORSA = {"MI": (2026, 2027), "DE": (2026,), "F": (2026,), "PA": (2026, 2027), "AS": (2026, 2027),
+                        "L": (2026, 2027), "US": (2026, 2027)}
+# Borsa Italiana: il 24 e il 31 dicembre chiusa del tutto nel 2026; dal 2027 chiude solo il Trading After Hours
+MILANO_VIGILIE_CHIUSE = (2026,)
 MARGINE_CHIUSURA = timedelta(minutes=45)   # dopo la chiusura, il tempo che le fonti impiegano a pubblicarla
 
 GIORNI = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
@@ -150,7 +155,7 @@ def _feste_europa(anno: int, codice: str) -> dict[date, str]:
     feste = {date(anno, 1, 1): "Capodanno", p - timedelta(days=2): "Venerdì Santo",
              p + timedelta(days=1): "Lunedì dell'Angelo", date(anno, 5, 1): "Festa del lavoro",
              date(anno, 12, 25): "Natale", date(anno, 12, 26): "Santo Stefano"}
-    if codice in ("MI", "DE", "F", "SW", "MC"):
+    if codice in ("DE", "F", "SW", "MC") or (codice == "MI" and anno in MILANO_VIGILIE_CHIUSE):
         feste[date(anno, 12, 24)] = "Vigilia di Natale"
         feste[date(anno, 12, 31)] = "San Silvestro"
     if codice == "MI":
@@ -229,7 +234,7 @@ def orario(sede: Sede, giorno: date) -> tuple[time, time]:
 
 
 def stimato(sede: Sede, anno: int) -> bool:
-    return not sede.regole_ufficiali or anno not in ANNI_VERIFICATI
+    return not sede.regole_ufficiali or anno not in VERIFICATI_PER_BORSA.get(sede.codice, ())
 
 
 def _seduta_successiva(sede: Sede, giorno: date) -> date:

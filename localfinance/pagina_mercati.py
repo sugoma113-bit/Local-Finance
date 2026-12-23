@@ -112,7 +112,7 @@ class PaginaMercati(PaginaBase):
         self._orologio = QTimer(self)
         self._orologio.setInterval(1000)
         self._orologio.timeout.connect(self.aggiorna_borse)
-        self._orologio.start()
+        self._suffissi: set[str] | None = None   # borse dei titoli seguiti, ricalcolate in aggiorna_home
 
     def _costruisci(self) -> None:
         testa = QHBoxLayout()
@@ -354,6 +354,7 @@ class PaginaMercati(PaginaBase):
         self.lista_principali.mostra(corti, p, chiavi)
         self.pulsante_tutti.setVisible(len(filtrati) > PRINCIPALI_IN_VISTA)
         self.pulsante_tutti.setText("Mostra meno" if self.principali_tutti else f"Mostra tutti ({len(filtrati)})")
+        self._suffissi = None
         self.aggiorna_borse()
         self._aggiorna_fonti()
         con_prezzo = sum(1 for r in principali if r["prezzo"] is not None)
@@ -383,7 +384,9 @@ class PaginaMercati(PaginaBase):
         from finanza import orari_borse
         t = self._tema
         try:
-            stati = mercato.stato_borse()
+            if self._suffissi is None:
+                self._suffissi = {s_[0] for t_ in mercato.da_seguire() if (s_ := orari_borse.sede_del_ticker(t_))}
+            stati = orari_borse.riassunto(self._suffissi)
         except Exception:  # noqa: BLE001 — un problema di calcolo non deve fermare la pagina
             stati = []
         parti = []
@@ -418,6 +421,15 @@ class PaginaMercati(PaginaBase):
             "In alternativa, chiavi gratuite: Tiingo (Stati Uniti), Stooq (Stati Uniti, Xetra, Londra), "
             "EODHD (tutte, ma solo 20 richieste al giorno).")
         self.riquadro_fonti.show()
+
+    def showEvent(self, evento) -> None:  # noqa: N802
+        super().showEvent(evento)
+        self.aggiorna_borse()
+        self._orologio.start()   # ogni secondo, ma solo mentre la pagina è sullo schermo
+
+    def hideEvent(self, evento) -> None:  # noqa: N802
+        self._orologio.stop()
+        super().hideEvent(evento)
 
     def attiva_yahoo(self) -> None:
         """Il clic sul pulsante, con la spiegazione accanto, è il consenso dell'utente."""

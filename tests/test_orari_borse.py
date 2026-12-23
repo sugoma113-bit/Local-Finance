@@ -195,3 +195,39 @@ def test_connessione_tornata_riprova(qtbot, tmp_path, monkeypatch):
     f._connessione_cambiata(True)
     assert forzati == [True]
     f.close()
+
+
+def test_milano_vigilia_2027_aperta_e_xetra_2027_stimato():
+    assert not o.e_seduta(o.SEDI[".MI"], date(2026, 12, 24))
+    assert o.e_seduta(o.SEDI[".MI"], date(2027, 12, 24)) and o.e_seduta(o.SEDI[".MI"], date(2027, 12, 31))
+    assert o.stato(".DE", utc(2027, 6, 9, 10, 0)).stimato
+    assert not o.stato(".MI", utc(2027, 6, 9, 10, 0)).stimato
+
+
+def test_mercati_usa_al_massimo_meta_della_quota(monkeypatch):
+    monkeypatch.setattr(dati, "catena", lambda t, percorso=None, preferita=None: ["yahoo"])
+    chiamate = []
+
+    def finto(fonte, ticker, inizio, oggi, percorso, includi_oggi=False):
+        chiamate.append(ticker)
+        return _chiusure("2026-12-21")
+    monkeypatch.setattr(dati, "_scarica", finto)
+    from finanza import db
+    db.conta_richiesta(mercato.PREFISSO_QUOTA + "yahoo", quante=149)
+    e1 = mercato.scarica_quotazioni("AAPL")
+    e2 = mercato.scarica_quotazioni("MSFT")
+    assert e1["stato"] == "ok" and e2["stato"] == "errore" and "quota" in e2["errore"]
+    assert chiamate == ["AAPL"]
+
+
+def test_tentativi_forzati_automatici_ogni_15_minuti(qtbot, tmp_path, monkeypatch):
+    f = _finestra(qtbot, tmp_path)
+    f.show()
+    forzati = []
+    monkeypatch.setattr(type(f), "aggiorna_quotazioni_se_serve", lambda self, forza=False: forzati.append(forza))
+    for _ in range(3):
+        f._connessione_cambiata(False)
+        f._connessione_cambiata(True)
+    f.pagina_impostazioni.fontiCambiate.emit()
+    assert forzati == [True]
+    f.close()
