@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from finanza import aggiornamento, dati, db
+from finanza import aggiornamento, dati, db, intraday
 from finanza import segnali as motore_segnali
 
 from . import __version__
@@ -646,10 +646,22 @@ class PaginaImpostazioni(PaginaBase):
             "o dare dati imprecisi)")
         self.casella_yahoo.toggled.connect(self._yahoo)
         lay.addWidget(self.casella_yahoo)
+        self.casella_seduta = QCheckBox(
+            "Con Yahoo, prezzi durante la seduta: a borsa aperta ogni 5 minuti per portafoglio, preferiti e titoli "
+            "principali (ritardo di circa 15 minuti; al massimo 120 richieste al giorno)")
+        self.casella_seduta.toggled.connect(self._seduta)
+        lay.addWidget(self.casella_seduta)
         self.corpo.addWidget(f)
+
+    def _seduta(self, acceso: bool) -> None:
+        intraday.attiva(acceso)
+        self.fontiCambiate.emit()
+        self.avviso.emit("Prezzi della seduta accesi: a borsa aperta si aggiornano ogni 5 minuti." if acceso
+                         else "Prezzi della seduta spenti: restano le chiusure.")
 
     def _yahoo(self, attivo: bool) -> None:
         dati.attiva_yahoo(attivo)
+        self.casella_seduta.setEnabled(attivo)
         self.fontiCambiate.emit()
         self.avviso.emit("Yahoo Finance acceso come ultima riserva." if attivo else "Yahoo Finance spento.")
 
@@ -724,6 +736,10 @@ class PaginaImpostazioni(PaginaBase):
         self.casella_yahoo.blockSignals(True)
         self.casella_yahoo.setChecked(dati.yahoo_attivo())
         self.casella_yahoo.blockSignals(False)
+        self.casella_seduta.blockSignals(True)
+        self.casella_seduta.setChecked(str(db.leggi_impostazione(intraday.IMPOSTAZIONE_ATTIVO, "1")) == "1")
+        self.casella_seduta.setEnabled(dati.yahoo_attivo())
+        self.casella_seduta.blockSignals(False)
 
     def salva_chiave(self, nome: str) -> None:
         valore = self.campi_chiave[nome].text().strip()

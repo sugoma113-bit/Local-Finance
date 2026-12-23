@@ -79,3 +79,89 @@ def scarica_ohlc(simbolo: str, inizio: date | None = None, base: str | None = No
     if len(df) == 0:
         raise ErroreFonte(f"{NOME} non ha prezzi per {simbolo}.", 404)
     return df
+
+
+# ------------------------------------------------------------ prezzi durante la seduta (ritardo ~15 minuti)
+
+GRUPPO_MASSIMO = 20   # simboli per richiesta di gruppo
+
+
+def _numero(x) -> float | None:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and v > 0 else None
+
+
+def _ultimo_valido(tempi, valori) -> tuple[int | None, float | None]:
+    for t, v in zip(reversed(list(tempi or [])), reversed(list(valori or []))):
+        n = _numero(v)
+        if n is not None and t is not None:
+            return int(t), n
+    return None, None
+
+
+def _voce_seduta(simbolo: str, meta: dict, tempi, chiusure_) -> dict | None:
+    """Un prezzo della seduta: ultimo scambio, ora (UTC), chiusura precedente e valuta, in unità intere."""
+    t, ultimo = _ultimo_valido(tempi, chiusure_)
+    prezzo = _numero(meta.get("regularMarketPrice")) or ultimo
+    quando = meta.get("regularMarketTime") or t
+    if prezzo is None or not quando:
+        return None
+    precedente = _numero(meta.get("previousClose")) or _numero(meta.get("chartPreviousClose"))
+    valuta = str(meta.get("currency") or "").strip()
+    if valuta in ("GBp", "GBX", "ZAc", "ZAC", "ILA"):
+        prezzo = prezzo / 100
+        precedente = precedente / 100 if precedente else None
+        valuta = CENTESIMI[valuta.upper()]
+    return {"simbolo": simbolo, "prezzo": prezzo, "precedente": precedente, "valuta": valuta.upper() or None,
+            "ora": datetime.fromtimestamp(int(quando), tz=timezone.utc)}
+
+
+def analizza_seduta(dati) -> dict[str, dict]:
+    """Legge le risposte di Yahoo con i prezzi della seduta, in tutti i formati conosciuti:
+    «spark» v7 ({"spark": {"result": [{"symbol", "response": [grafico]}]}}), «spark» v8 ({simbolo: {"timestamp",
+    "close", "previousClose"…}}) e il grafico di un titolo ({"chart": {"result": [grafico]}})."""
+    esito: dict[str, dict] = {}
+    if not isinstance(dati, dict):
+        raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.")
+
+    def da_grafico(simbolo, g):
+        if not isinstance(g, dict):
+            return
+        meta = g.get("meta") or {}
+        q = ((g.get("indicators") or {}).get("quote") or [{}])[0] or {}
+        voce = _voce_seduta(simbolo or meta.get("symbol"), meta, g.get("timestamp"), q.get("close"))
+        if voce and voce["simbolo"]:
+            esito[voce["simbolo"]] = voce
+
+    if "spark" in dati:
+        for r in (dati["spark"] or {}).get("result") or []:
+            for g in r.get("response") or []:
+                da_grafico(r.get("symbol"), g)
+    elif "chart" in dati:
+        for g in (dati["chart"] or {}).get("result") or []:
+            da_grafico(None, g)
+    else:
+        for simbolo, v in dati.items():
+            if isinstance(v, dict) and ("close" in v or "timestamp" in v):
+                voce = _voce_seduta(v.get("symbol") or simbolo, v, v.get("timestamp"), v.get("close"))
+                if voce:
+                    esito[voce["simbolo"]] = voce
+    return esito
+
+
+def scarica_seduta_gruppo(simboli: list[str], base: str | None = None, timeout: float = 20) -> dict[str, dict]:
+    """Prezzi della seduta di più simboli con una sola richiesta (al massimo GRUPPO_MASSIMO)."""
+    dati = scarica_json(f"{base or BASE}/v7/finance/spark",
+                        {"symbols": ",".join(simboli[:GRUPPO_MASSIMO]), "range": "1d", "interval": "5m"},
+                        _INTESTAZIONI, timeout, NOME)
+    return analizza_seduta(dati)
+
+
+def scarica_seduta(simbolo: str, base: str | None = None, timeout: float = 20) -> dict[str, dict]:
+    """Prezzi della seduta di un simbolo (riserva se la richiesta di gruppo non funziona)."""
+    dati = scarica_json(f"{base or BASE}/v8/finance/chart/{quote(simbolo, safe='.-^=')}",
+                        {"range": "1d", "interval": "5m"}, _INTESTAZIONI, timeout, NOME)
+    return analizza_seduta(dati)

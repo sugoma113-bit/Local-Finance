@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 
-from . import aggiornamento, dati, db, orari_borse
+from . import aggiornamento, dati, db, intraday, orari_borse
 from .fonti import simboli
 from .fonti.http import ErroreFonte
 
@@ -405,7 +405,18 @@ def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
             r["oggi"] = float(s.iloc[-1] / s.iloc[-2] - 1)
         if len(s) >= 6 and s.iloc[-6] > 0:
             r["settimana"] = float(s.iloc[-1] / s.iloc[-6] - 1)
-    elif not dati.catena(ticker, percorso):
+    lv = intraday.prezzo(ticker, percorso)
+    if lv and (r["data"] is None or lv["seduta"] > r["data"]) \
+            and not (lv["valuta"] and r["valuta"] and lv["valuta"] != db.normalizza_valuta(r["valuta"])):
+        # seduta in corso: ultimo prezzo (ritardo ~15 min) rispetto all'ultima chiusura salvata
+        chiusura = r["prezzo"] if r["prezzo"] and r["data"] and r["data"] < lv["seduta"] else lv["precedente"]
+        r.update({"prezzo": lv["prezzo"], "data": lv["seduta"], "live": True, "motivo_vuoto": "",
+                  "etichetta": f"Alle {lv['ora']:%H:%M} · {intraday.RITARDO}",
+                  "oggi": lv["prezzo"] / chiusura - 1 if chiusura else None,
+                  "settimana": float(lv["prezzo"] / s.iloc[-5] - 1) if len(s) >= 5 and s.iloc[-5] > 0 else None})
+    if r["prezzo"] is not None:
+        return r
+    if not dati.catena(ticker, percorso):
         r["motivo_vuoto"] = f"Nessuna fonte di prezzi per {borsa.nome if borsa else 'questa borsa'}"
     else:
         r["motivo_vuoto"] = "Prezzi non ancora scaricati"

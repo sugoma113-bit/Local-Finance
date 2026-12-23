@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import chiavi, dati, macro, mercato
+from finanza import chiavi, dati, intraday, macro, mercato
 from finanza import grafici as calcoli
 
 from .cerca_strumenti import CercaStrumenti
@@ -377,6 +377,13 @@ class PaginaMercati(PaginaBase):
             self.stato_prezzi.setText("Prezzi in arrivo: l'app li sta scaricando (oppure premi «Aggiorna dati»).")
         else:
             self.stato_prezzi.setText("")
+        try:
+            seduta = intraday.descrizione()
+        except Exception:  # noqa: BLE001 — una riga informativa non deve fermare la pagina
+            seduta = ""
+        if seduta:
+            testo = self.stato_prezzi.text()
+            self.stato_prezzi.setText(f"{seduta}<br>{testo}" if testo else seduta)
 
     def aggiorna_borse(self) -> None:
         """Pallino verde = aperta, grigio = chiusa, con quando chiude o riapre (ora italiana)."""

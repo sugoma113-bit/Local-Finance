@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import aggiornamento, avvisi, db, mercato, operazioni
+from finanza import aggiornamento, avvisi, db, intraday, mercato, operazioni
 
 from . import NOME_APP, __version__
 from .connessione import ControlloConnessione
@@ -326,6 +326,7 @@ class FinestraPrincipale(QMainWindow):
         self._quotazioni_da_rifare = False
         self._preparazione: Lavoro | None = None
         self._preparazione_da_rifare = False
+        self._seduta: Lavoro | None = None
         self.pagina_impostazioni.fontiCambiate.connect(self._fonti_cambiate)
         if controllo_aggiornamenti:
             QTimer.singleShot(8000, self._controllo_automatico)
@@ -335,6 +336,8 @@ class FinestraPrincipale(QMainWindow):
             self._timer_quotazioni.setInterval(5 * 60 * 1000)
             self._timer_quotazioni.timeout.connect(self._controllo_quotazioni)
             self._timer_quotazioni.start()
+            # prezzi della seduta (borsa aperta): un primo giro poco dopo l'avvio, poi con il controllo qui sopra
+            QTimer.singleShot(30_000, self.aggiorna_seduta_se_serve)
 
     # ---------------------------------------------------------------- sezioni
     @property
@@ -691,6 +694,39 @@ class FinestraPrincipale(QMainWindow):
     def _controllo_quotazioni(self) -> None:
         if self.isVisible():
             self.aggiorna_quotazioni_se_serve()
+            self.aggiorna_seduta_se_serve()
+
+    def aggiorna_seduta_se_serve(self) -> Lavoro | None:
+        """A borsa aperta, ogni 5 minuti (o più, per non finire le richieste): prezzi della seduta di portafoglio,
+        preferiti e principali da Yahoo, con ritardo di circa 15 minuti. Mai mentre «Aggiorna dati» lavora."""
+        if self._seduta is not None or self._aggiornamento is not None or self.barra.online is False \
+                or not self.isVisible():
+            return None
+        try:
+            if not intraday.serve_aggiornare():
+                return None
+        except Exception as e:  # noqa: BLE001 — un controllo locale non deve fermare l'app
+            log.warning("Controllo dei prezzi della seduta non riuscito: %s", e)
+            return None
+        lavoro = Lavoro(intraday.aggiorna, parent=self)
+        lavoro.finito.connect(self._seduta_pronta)
+        lavoro.finished.connect(self._seduta_terminata)
+        self._seduta = lavoro
+        lavoro.start()
+        return lavoro
+
+    def _seduta_pronta(self, esito=None) -> None:
+        if not isinstance(esito, dict) or not esito.get("riusciti"):
+            self.pagina_mercati.aggiorna_home()   # la riga di stato dice cosa non è andato
+            return
+        scattati = self._controlla_senza_ridisegnare()   # gli stop si controllano anche con i prezzi della seduta
+        self.pagina_portafoglio.aggiorna()
+        self.pagina_panoramica.aggiorna()
+        self.pagina_mercati.aggiorna_home()
+        self._notifica(scattati)
+
+    def _seduta_terminata(self) -> None:
+        self._seduta = None
 
     def _forza_quotazioni_con_misura(self) -> None:
         """Tentativo immediato (fonte cambiata, connessione tornata) ma non più di uno ogni 15 minuti:

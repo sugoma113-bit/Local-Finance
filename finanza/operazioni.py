@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import db, macro
+from . import db, intraday, macro
 from .messaggi import per_utente
 from .numeri import DATA_MINIMA, VUOTI, deduci_formato, leggi_data, leggi_in_colonna, stile_colonna
 from .portafoglio import valuta_posizione
@@ -519,7 +519,7 @@ class Valutazione:
 
 
 COLONNE_VALUTAZIONE = ["ticker", "nome", "categoria", "valuta", "valuta_operazioni", "quantita", "prezzo_medio",
-                       "prezzo", "data_prezzo",
+                       "prezzo", "data_prezzo", "ora_prezzo",
                        "prezzo_da_operazione", "valore", "valore_eur", "costo_eur", "guadagno_eur", "guadagno_pct",
                        "oggi_eur", "oggi_pct", "peso", "piano", "stop_pct", "modo_stop", "prezzo_stop", "valuta_stop",
                        "livello_stop", "scarto_stop",
@@ -540,6 +540,7 @@ def valuta(percorso=None) -> Valutazione:
     for r in ops.itertuples():
         if r.tipo != "dividendo":
             ultimo_op_prezzo[r.ticker] = (r.prezzo, r.data, db.normalizza_valuta(r.valuta))
+    prezzi_seduta = intraday.tutti(percorso) if intraday.attivo(percorso) else {}
     for t, s in stato.items():
         imp = impostazioni.get(t, {})
         st = strumenti.get(t, {})
@@ -561,6 +562,14 @@ def valuta(percorso=None) -> Valutazione:
             precedente = float(prezzi.iloc[-2]) if len(prezzi) > 1 else None
             dal_primo = prezzi.loc[pd.Timestamp(s["primo"]):] if s["primo"] else prezzi
             massimo = float(dal_primo.max()) if len(dal_primo) else None
+        ora_prezzo = None
+        lv = intraday.prezzo(t, percorso, _cache=prezzi_seduta) if prezzi_seduta else None
+        if lv and not da_operazione and lv["seduta"] > giorno and \
+                (not lv["valuta"] or lv["valuta"] == valuta_quotazione(t, st, s["valuta"])):
+            # seduta in corso: ultimo prezzo (ritardo ~15 min); «oggi» rispetto all'ultima chiusura salvata
+            precedente, prezzo, giorno = prezzo, lv["prezzo"], lv["seduta"]
+            ora_prezzo = f"{lv['ora']:%H:%M}"
+            massimo = max(massimo, prezzo) if massimo is not None else prezzo
         # prezzi nella valuta della quotazione (es. AAPL in USD), costo nella valuta in cui hai pagato (es. EUR su
         # Trade Republic): il valore si converte con il cambio di oggi, il costo con quello del giorno di ogni operazione
         # senza storico il prezzo è quello dell'ultima operazione, nella sua valuta
@@ -593,6 +602,7 @@ def valuta(percorso=None) -> Valutazione:
             "ticker": t, "nome": nome, "categoria": categoria(st.get("tipo"), nome, t), "valuta": valuta_q,
             "valuta_operazioni": "/".join(sorted(s["valute"])),
             "quantita": s["quantita"], "prezzo_medio": pmc, "prezzo": prezzo, "data_prezzo": giorno,
+            "ora_prezzo": ora_prezzo,
             "prezzo_da_operazione": da_operazione, "valore": valore, "valore_eur": valore_eur,
             "costo_eur": s["costo_eur"], "guadagno_eur": valore_eur - s["costo_eur"],
             "guadagno_pct": valore_eur / s["costo_eur"] - 1 if s["costo_eur"] > EPS else None,
@@ -634,6 +644,7 @@ def valuta(percorso=None) -> Valutazione:
         "oggi": float(oggi_noti.sum()) if len(oggi_noti) else None,
         "oggi_pct": float(oggi_noti.sum()) / base_oggi if len(oggi_noti) and base_oggi > EPS else None,
         "ultimo_giorno": max((d for d in pos["data_prezzo"] if d is not None), default=None) if len(pos) else None,
+        "ora_prezzi": max((o for o in pos["ora_prezzo"] if o), default=None) if len(pos) else None,
         "posizioni": int(len(pos)), "operazioni": int(len(ops)),
         "stop": int((pos["codice_stop"] == "stop").sum()) if len(pos) else 0,
         "vicino": int((pos["codice_stop"] == "vicino").sum()) if len(pos) else 0,

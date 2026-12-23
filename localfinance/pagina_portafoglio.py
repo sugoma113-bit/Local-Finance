@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from finanza import db, fiscale, settori
+from finanza import db, fiscale, intraday, settori
 from finanza import grafici as calcoli
 from finanza import operazioni as ops
 from finanza.numeri import leggi_numero
@@ -793,7 +793,10 @@ class PaginaPortafoglio(PaginaBase):
         t = v.totali
         parziale = t.get("parziale")
         self.valore_totale.setText(euro(t["valore"]) + (" *" if parziale else ""))
-        quando = f" · prezzi al {t['ultimo_giorno']:%d/%m/%Y}" if t["ultimo_giorno"] else ""
+        if t.get("ora_prezzi"):   # seduta in corso: prezzi di Yahoo con ritardo di circa 15 minuti
+            quando = f" · prezzi delle {t['ora_prezzi']} di oggi ({intraday.RITARDO})"
+        else:
+            quando = f" · prezzi al {t['ultimo_giorno']:%d/%m/%Y}" if t["ultimo_giorno"] else ""
         if t.get("esclusi"):
             nota = f"* parziale: esclusi {', '.join(t['esclusi'])} (manca il cambio)"
         elif t.get("dividendi_esclusi"):
@@ -971,7 +974,9 @@ class PaginaPortafoglio(PaginaBase):
                 stop = {"stop": "raggiunto", "vicino": "vicino", "ok": "ok"}.get(r["codice_stop"], "—")
                 stop += f" · {prezzo(r['livello_stop'])}"
             suggerimento_prezzo = ("Prezzo dell'ultima operazione: manca lo storico dei prezzi."
-                                   if r["prezzo_da_operazione"] else f"Chiusura del {r['data_prezzo']:%d/%m/%Y}")
+                                   if r["prezzo_da_operazione"]
+                                   else f"Prezzo delle {r['ora_prezzo']} di oggi ({intraday.RITARDO})"
+                                   if r.get("ora_prezzo") else f"Chiusura del {r['data_prezzo']:%d/%m/%Y}")
             celle = [
                 _cella(titolo, suggerimento=f"{titolo}\nPrimo acquisto: {r['primo']:%d/%m/%Y}" if r["primo"] else titolo),
                 _cella(quantita(r["quantita"]), a_destra=True),

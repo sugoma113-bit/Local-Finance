@@ -58,6 +58,7 @@ def niente_quotazioni_automatiche(monkeypatch):
     if _AGGIORNA_QUOTAZIONI is None:
         _AGGIORNA_QUOTAZIONI = FinestraPrincipale.aggiorna_quotazioni_se_serve
     monkeypatch.setattr(FinestraPrincipale, "aggiorna_quotazioni_se_serve", lambda self, forza=False: None)
+    monkeypatch.setattr(FinestraPrincipale, "aggiorna_seduta_se_serve", lambda self: None)   # prezzi della seduta
 
 
 @pytest.fixture

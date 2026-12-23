@@ -79,7 +79,13 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
         "Tre schede: «Per te» (preferiti, i più mossi, titoli principali), la ricerca e il quadro economico.",
         [
             "«Per te»: i tuoi preferiti, i titoli più mossi di oggi o della settimana e circa 40 azioni ed ETF "
-            "principali. I prezzi sono le chiusure delle borse: a borsa chiusa vedi l'ultima con la sua data; quando una borsa chiude una seduta l'app scarica da sola la nuova chiusura (controllo ogni ora, o subito con «Aggiorna dati»).",
+            "principali. I prezzi sono le chiusure delle borse: a borsa chiusa vedi l'ultima con la sua data; quando "
+            "una borsa chiude una seduta l'app scarica da sola la nuova chiusura (controllo ogni ora, o subito con "
+            "«Aggiorna dati»).",
+            "Con Yahoo acceso, a borsa aperta i prezzi di portafoglio, preferiti e titoli principali si aggiornano "
+            "ogni 5 minuti durante la seduta («Alle 15:42 · ritardo ~15 min»). Se le richieste del giorno non "
+            "bastano per tutti, restano portafoglio e preferiti, e se serve l'intervallo si allunga. Alla chiusura "
+            "torna la chiusura ufficiale. Si spegne in Impostazioni.",
             "La stellina ☆ mette un titolo tra i preferiti; un clic sulla riga lo apre in Analisi. Quando importi "
             "i movimenti di Trade Republic nel Bilancio, l'app propone di aggiungere i titoli comprati.",
             "«Cerca»: scrivi un nome anche parziale («MSCI World», «Ferrari») o un ISIN. L'Europa "
@@ -129,6 +135,15 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.16.0", [
+        "Prezzi durante la seduta: con Yahoo acceso, a borsa aperta portafoglio, preferiti e titoli principali si "
+        "aggiornano ogni 5 minuti, con l'ora e la scritta «ritardo ~15 min». Il Portafoglio mostra valore e «Oggi» "
+        "con questi prezzi e controlla gli stop anche durante la seduta.",
+        "Una sola richiesta ogni 20 titoli e al massimo 120 richieste al giorno: se non bastano, prima restano "
+        "portafoglio e preferiti, poi l'intervallo si allunga. I prezzi della seduta non entrano nello storico: "
+        "la sera arriva la chiusura ufficiale e li sostituisce.",
+        "Si spegne in Impostazioni › Fonti, sotto Yahoo.",
+    ]),
     ("0.15.5", [
         "Con la finestra stretta o il testo grande i pulsanti del periodo (1G…Max) non si schiacciano più: le date "
         "«dal/al» vanno sotto. Anche i pulsanti in alto del Portafoglio vanno sotto il titolo invece di uscire.",
