@@ -187,3 +187,18 @@ def test_bitcoin_rendimento_prudente_zero(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "strumento", lambda *a, **k: {"tipo": None, "nome": None})
     r, _ = pianifica.rendimento_prudente("BTC-EUR", tmp_path / "x.db")
     assert r == pianifica.RENDIMENTI_PRUDENTI["Cripto"]
+
+
+def test_revisione_developer_tester_j2(qtbot):
+    from finanza.operazioni import categoria
+    from finanza import settori
+    from localfinance.lista_titoli import ListaTitoli
+    assert categoria("ETF", "Xtrackers II Eurozone Government Obbligazionari") == "Obbligazioni"
+    assert categoria(None, "ETF obbligazionaria breve termine") == "Obbligazioni"
+    assert settori.gruppo("NVDA", "Azione", "Nvidia").colore == "#8B9BFA"
+    l = ListaTitoli("vuoto", intestazione=False)
+    qtbot.addWidget(l)
+    righe = [{"ticker": f"T{i}.MI", "nome": f"Titolo {i}", "prezzo": 10.0, "valuta": "EUR", "oggi": -0.001,
+              "etichetta": "Chiusura del 22/12"} for i in range(4)]
+    l.mostra(righe)
+    assert l.intestazione is None

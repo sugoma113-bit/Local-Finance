@@ -634,22 +634,28 @@ class PaginaPortafoglio(PaginaBase):
                                  "Oggi", "Peso", "Stop"])
         senza_scorrimento_laterale(self.tabella, 0)
         # nomi leggibili anche con il testo grande: si nascondono prima Peso, Oggi, Prezzo medio (sono anche altrove)
-        proteggi_colonna(self.tabella, 0, 220, [8, 7, 2])
+        self.avviso_colonne = _etichetta("", "testoSecondario")
+        self.avviso_colonne.setVisible(False)
+        proteggi_colonna(self.tabella, 0, 220, [8, 7, 2], self.avviso_colonne)
         self.tabella.itemSelectionChanged.connect(self._selezione_posizione)
         self.tabella.cellDoubleClicked.connect(lambda *_: self.apri_in_analisi())
         p.addWidget(self.tabella)
+        p.addWidget(self.avviso_colonne)
         r = QHBoxLayout()
         self.pulsante_titolo = QPushButton("Stop e impostazioni…")
         self.pulsante_titolo.clicked.connect(self.imposta_titolo)
         self.pulsante_analisi = QPushButton("Vedi in Analisi")
         self.pulsante_analisi.clicked.connect(self.apri_in_analisi)
-        self.pulsante_operazione_titolo = QPushButton("Nuova operazione su questo titolo…")
+        # testi brevi: con il testo grande e la finestra stretta i cinque pulsanti devono stare in una riga
+        self.pulsante_operazione_titolo = QPushButton("Nuova operazione…")
+        self.pulsante_operazione_titolo.setToolTip("Nuova operazione su questo titolo")
         self.pulsante_operazione_titolo.clicked.connect(
             lambda: self.aggiungi_operazione(self.titolo_selezionato()))
         self.pulsante_avviso_titolo = QPushButton("Avviso…")
         self.pulsante_avviso_titolo.setToolTip("Crea un avviso su questo titolo")
         self.pulsante_avviso_titolo.clicked.connect(lambda: self.avvisi.nuovo(self.titolo_selezionato(), self))
-        self.pulsante_prova_stop = QPushButton("Prova lo stop sullo storico")
+        self.pulsante_prova_stop = QPushButton("Prova lo stop…")
+        self.pulsante_prova_stop.setToolTip("Prova lo stop sullo storico dei prezzi")
         self.pulsante_prova_stop.clicked.connect(lambda: self.provaStop.emit(self.titolo_selezionato() or ""))
         for w in (self.pulsante_titolo, self.pulsante_analisi, self.pulsante_operazione_titolo,
                   self.pulsante_avviso_titolo, self.pulsante_prova_stop):
@@ -736,13 +742,14 @@ class PaginaPortafoglio(PaginaBase):
         self._tema = t
         self.grafico.applica_tema(t)
         self.barre.applica_tema(t)
-        if getattr(self, "_tema_dati", None) != t:   # stesso tema e dati già disegnati: niente da rifare
+        # stesso tema e stessa dimensione del testo, dati già disegnati: niente da rifare
+        if getattr(self, "_tema_dati", None) != (t, base_testo()):
             self.aggiorna()
 
     # ---------------------------------------------------------- aggiornamento
     def aggiorna(self) -> None:
         """Ricalcola tutto dalle operazioni e dai prezzi salvati."""
-        self._tema_dati = self._tema   # i dati sono disegnati con questo tema
+        self._tema_dati = (self._tema, base_testo())   # i dati sono disegnati con questo tema e questo testo
         self.valutazione = ops.valuta()
         self._operazioni = ops.elenco()
         self.serie = ops.serie_valore()
@@ -932,7 +939,7 @@ class PaginaPortafoglio(PaginaBase):
         pos = self.valutazione.posizioni
         self.tabella.setRowCount(len(pos))
         colori_stop = {"stop": t.rosso, "vicino": t.giallo, "avviso": t.giallo, "ok": t.verde}
-        lato = int(round(base_testo() * 2.6))
+        lato = int(round(base_testo() * 2.9))
         self.tabella.setIconSize(QSize(lato, lato))
         grassetto = QFont(self.tabella.font())
         grassetto.setWeight(QFont.Weight.DemiBold)
@@ -943,7 +950,8 @@ class PaginaPortafoglio(PaginaBase):
             if r["demo"] and not str(r["ticker"]).upper().startswith("DEMO"):
                 titolo = "DEMO · " + titolo
             g_col = t.verde if (r["guadagno_eur"] or 0) > 0 else t.rosso if (r["guadagno_eur"] or 0) < 0 else None
-            o_col = t.verde if (r["oggi_eur"] or 0) > 0 else t.rosso if (r["oggi_eur"] or 0) < 0 else None
+            o_v = round(r["oggi_eur"] or 0, 2)   # «−0,00 €» non è una perdita
+            o_col = t.verde if o_v > 0 else t.rosso if o_v < 0 else None
             if r["piano"]:
                 stop = "piano di accumulo" if r["codice_stop"] == "ok" else "sotto soglia"
             elif r["livello_stop"] is None:
@@ -968,7 +976,7 @@ class PaginaPortafoglio(PaginaBase):
                        + (f" (stop {r['stop_pct']:.0f}% sotto il massimo)" if not r["piano"] else "")),
             ]
             tipo = {"ETF e fondi": "ETF", "Obbligazioni": "ETF", "Materie prime": "ETC"}.get(r.get("categoria"))
-            celle[0].setIcon(QIcon(icona_simbolo(r["ticker"], r["nome"], tipo, t, lato)))
+            celle[0].setIcon(QIcon(icona_simbolo(r["ticker"], r["nome"], tipo, t, lato, max_lettere=2)))
             celle[0].setFont(grassetto)
             for j, cella in enumerate(celle):
                 if j == 0:

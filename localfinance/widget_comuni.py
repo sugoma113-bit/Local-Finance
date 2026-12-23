@@ -71,9 +71,10 @@ class _ProteggiColonna(QObject):
     """Se la colonna principale (il nome) diventa più stretta del minimo, si nascondono una alla volta le colonne
     meno importanti invece di tagliare i nomi a poche lettere; tornano quando c'è spazio."""
 
-    def __init__(self, tabella, colonna: int, minimo: int, sacrificabili: list[int]):
+    def __init__(self, tabella, colonna: int, minimo: int, sacrificabili: list[int], avviso=None):
         super().__init__(tabella)
         self.t, self.colonna, self.minimo, self.sacrificabili = tabella, colonna, minimo, sacrificabili
+        self.avviso = avviso   # etichetta che dice quali colonne sono nascoste
         tabella.installEventFilter(self)
 
     def eventFilter(self, oggetto, evento) -> bool:  # noqa: N802
@@ -93,10 +94,16 @@ class _ProteggiColonna(QObject):
             if disponibile - altre >= minimo:
                 break
             self.t.setColumnHidden(c, True)
+        if self.avviso is not None:
+            nascoste = [self.t.horizontalHeaderItem(c).text() for c in reversed(self.sacrificabili)
+                        if self.t.isColumnHidden(c) and self.t.horizontalHeaderItem(c)]
+            self.avviso.setText(("Per far stare i nomi sono nascoste: " + ", ".join(nascoste) +
+                                 ". Allarga la finestra o riduci il testo per vederle.") if nascoste else "")
+            self.avviso.setVisible(bool(nascoste))
 
 
-def proteggi_colonna(tabella, colonna: int, minimo: int, sacrificabili: list[int]) -> None:
-    tabella._protezione_colonna = _ProteggiColonna(tabella, colonna, minimo, sacrificabili)
+def proteggi_colonna(tabella, colonna: int, minimo: int, sacrificabili: list[int], avviso=None) -> None:
+    tabella._protezione_colonna = _ProteggiColonna(tabella, colonna, minimo, sacrificabili, avviso)
 
 
 class Pila(QWidget):

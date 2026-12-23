@@ -444,7 +444,8 @@ def sincronizza(percorso=None) -> None:
 _PAROLE_CATEGORIA = (
     # (categoria, parole intere): prima il tipo dichiarato, poi il nome; mai pezzi di parola (Netflix non è un ETF)
     ("Cripto", ("crypto", "cripto", "criptovaluta", "bitcoin", "ethereum", "btc", "eth")),
-    ("Obbligazioni", ("obbligazioni", "obbligazionario", "obbligazione", "bond", "bonds", "govt", "government",
+    ("Obbligazioni", ("obbligazioni", "obbligazionario", "obbligazionari", "obbligazionaria",
+                      "obbligazionarie", "obbligazione", "obbligazionaire", "anleihen", "renten", "bond", "bonds", "govt", "government",
                       "treasury", "treasuries", "btp", "bund", "aggregate")),
     ("Materie prime", ("etc", "commodity", "commodities", "oro", "gold", "silver", "argento", "materie")),
     ("ETF e fondi", ("etf", "etp", "fund", "fondo", "fondi", "ucits", "index")),

@@ -46,23 +46,24 @@ def disegna_simbolo(p: QPainter, r: QRectF, lettere: str, gruppo: settori.Gruppo
         p.drawEllipse(r)
     f = QFont(font)
     f.setBold(True)
-    fattore = {1: 0.46, 2: 0.40, 3: 0.32}.get(len(lettere), 0.27)
-    f.setPixelSize(max(8, int(r.height() * fattore)))
+    fattore = {1: 0.46, 2: 0.40, 3: 0.33}.get(len(lettere), 0.29)
+    f.setPixelSize(max(10, int(r.height() * fattore)))   # mai sotto 10 px: si devono leggere
     p.setFont(f)
     p.setPen(testo)
     p.drawText(r, Qt.AlignmentFlag.AlignCenter, lettere)
 
 
 def icona_simbolo(ticker: str | None, nome: str | None, tipo: str | None, t: Tema, lato: int,
-                  font: QFont | None = None) -> QPixmap:
-    """Lo stesso simbolo come immagine, per le tabelle (Portafoglio)."""
+                  font: QFont | None = None, max_lettere: int = 4) -> QPixmap:
+    """Lo stesso simbolo come immagine, per le tabelle (Portafoglio). Nelle tabelle il ticker è scritto accanto,
+    quindi bastano poche lettere, grandi abbastanza da leggersi."""
     g = settori.gruppo(ticker, tipo, nome)
     rapporto = QApplication.instance().devicePixelRatio() if QApplication.instance() else 1.0
     pm = QPixmap(int(lato * rapporto), int(lato * rapporto))
     pm.setDevicePixelRatio(rapporto)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
-    disegna_simbolo(p, QRectF(0.75, 0.75, lato - 1.5, lato - 1.5), settori.lettere(ticker, nome), g,
+    disegna_simbolo(p, QRectF(0.75, 0.75, lato - 1.5, lato - 1.5), settori.lettere(ticker, nome)[:max_lettere], g,
                     settori.e_quadrato(g, tipo), t, font or QApplication.font())
     p.end()
     return pm
@@ -187,7 +188,8 @@ class RigaTitolo(QFrame):
 
     def applica_tema(self, t: Tema) -> None:
         x = self.r.get(self._periodo)
-        colore = t.verde if (x or 0) > 0 else t.rosso if (x or 0) < 0 else t.testo_secondario
+        v = round(x or 0, 2)   # «−0,00%» non è una perdita: si colora quello che si legge
+        colore = t.verde if v > 0 else t.rosso if v < 0 else t.testo_secondario
         base = base_testo()   # segue «Dimensione del testo» delle Impostazioni
         self.simbolo.applica_tema(t, int(round(base * 3.6)))
         self.variazione.setMinimumWidth(int(round(base * 7.5)))
@@ -215,8 +217,9 @@ class ListaTitoli(QWidget):
     apri = Signal(str)
     stella = Signal(dict)
 
-    def __init__(self, vuoto: str = "", limite: int | None = None):
+    def __init__(self, vuoto: str = "", limite: int | None = None, intestazione: bool = True):
         super().__init__()
+        self._con_intestazione = intestazione
         self._lay = QVBoxLayout(self)
         self._lay.setContentsMargins(0, 0, 0, 0)
         self._lay.setSpacing(2)
@@ -246,7 +249,7 @@ class ListaTitoli(QWidget):
         # la data della chiusura, se è la stessa per quasi tutti, si scrive una volta sola in testa
         conte = Counter(r.get("etichetta") for r in righe if r.get("etichetta"))
         comune = ""
-        if conte:
+        if conte and self._con_intestazione:
             etichetta, quante = conte.most_common(1)[0]
             if quante >= max(2, len(righe) // 2):
                 comune = etichetta

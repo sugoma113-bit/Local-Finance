@@ -264,7 +264,8 @@ class PaginaMercati(PaginaBase):
         for attr, titolo in (("lista_salita", "In salita"), ("lista_discesa", "In discesa")):
             c = QVBoxLayout()
             c.addWidget(_etichetta(titolo, "testoSecondario"))
-            lista = ListaTitoli("Compaiono quando ci sono i prezzi.")
+            # la data delle chiusure una volta sola, sopra «In salita»
+            lista = ListaTitoli("Compaiono quando ci sono i prezzi.", intestazione=attr == "lista_salita")
             self._collega(lista)
             setattr(self, attr, lista)
             c.addWidget(lista)

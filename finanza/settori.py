@@ -26,7 +26,7 @@ class Gruppo:
 
 
 GRUPPI: dict[str, Gruppo] = {g.nome: g for g in (
-    Gruppo("Tecnologia", "#93C5FD", False),
+    Gruppo("Tecnologia", "#8B9BFA", False),
     Gruppo("Finanza", "#E9D5FF", False),
     Gruppo("Industria", "#CBD5E1", False),
     Gruppo("Energia", "#D6B48A", False),
