@@ -47,7 +47,7 @@ def _sporgenza(pagina) -> int:
 def test_nessuna_pagina_esce_a_destra_a_980(qtbot, carattere_ripristinato, dimensione):
     f = _finestra(qtbot, dimensione, 980)
     f.pagina["portafoglio"].alterna_demo()   # con le posizioni e i loro pulsanti
-    for chiave in ("panoramica", "portafoglio", "bilancio", "analisi", "mercati"):
+    for chiave in ("panoramica", "portafoglio", "bilancio", "analisi", "mercati", "pianifica"):
         f.vai_a(chiave, salva=False)
         qtbot.wait(150)
         assert _sporgenza(f.pagina[chiave]) <= 0, (chiave, dimensione, _sporgenza(f.pagina[chiave]))
@@ -75,6 +75,24 @@ misure = [QFontInfo(w.font()).pixelSize() for w in (po.pulsante_aggiungi, po.sel
                                                      po.spiegazione, po.tabella.horizontalHeader())]
 print(QFontInfo(app.font()).pixelSize(), *misure)
 """
+
+
+@pytest.mark.parametrize("dimensione", ["normale", "grande"])
+def test_schede_del_portafoglio_con_importi_lunghi(qtbot, carattere_ripristinato, dimensione):
+    """Importi a 6 cifre (1.000 quote a 150 €): le quattro schede vanno 2 + 2 invece di uscire a destra."""
+    from PySide6.QtWidgets import QLabel
+    f = _finestra(qtbot, dimensione, 980)
+    po = f.pagina["portafoglio"]
+    po.alterna_demo()
+    f.vai_a("portafoglio", salva=False)
+    qtbot.wait(150)
+    for etichetta, testo in ((po.valore_totale, "1.234.567,89 €"), (po.valore_guadagno, "+987.654,32 €"),
+                             (po.valore_oggi, "+12.345,67 €"), (po.valore_periodo, "+123,4%")):
+        assert isinstance(etichetta, QLabel)
+        etichetta.setText(testo)
+    qtbot.wait(150)
+    assert _sporgenza(po) <= 0, (dimensione, _sporgenza(po), po.schede_numeri.colonne)
+    f.close()
 
 
 def test_avvio_con_testo_grande_salvato():

@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -29,6 +28,7 @@ from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
 from .widget_comuni import (
     CasellaImporto,
+    GrigliaAdattabile,
     Pila,
     colora,
     euro,
@@ -65,17 +65,21 @@ def _percento(minimo: float, massimo: float, valore: float, decimali: int = 1) -
     return c
 
 
-def _griglia(campi: list[tuple[str, QWidget]], colonne: int = 3) -> QGridLayout:
-    g = QGridLayout()
-    g.setHorizontalSpacing(16)
-    g.setVerticalSpacing(6)
-    for i, (etichetta, campo) in enumerate(campi):
-        r, c = divmod(i, colonne)
-        g.addWidget(_etichetta(etichetta, "testoSecondario"), r * 2, c)
-        g.addWidget(campo, r * 2 + 1, c)
-    for c in range(colonne):
-        g.setColumnStretch(c, 1)
-    return g
+def _griglia(campi: list[tuple[str, QWidget]], colonne: int = 3) -> QWidget:
+    """Campi con l'etichetta sopra; con la finestra stretta o il testo grande le colonne si riducono."""
+    celle = []
+    for etichetta, campo in campi:
+        if isinstance(campo, QComboBox):   # le voci lunghe si leggono intere nella tendina, non allargano la griglia
+            campo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            campo.setMinimumContentsLength(14)
+        cella = QWidget()
+        v = QVBoxLayout(cella)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+        v.addWidget(_etichetta(etichetta, "testoSecondario"))
+        v.addWidget(campo)
+        celle.append(cella)
+    return GrigliaAdattabile(celle, colonne=colonne, spazio=16, spazio_verticale=10, minimo=170)
 
 
 def _frasi(etichetta: QLabel, frasi: list[str]) -> None:
@@ -176,7 +180,7 @@ class PaginaPianifica(PaginaBase):
         self.fonte_futuro.currentIndexChanged.connect(self._proponi_rendimento)
         self.obiettivo = _soldi(100_000_000, 1000)
         self.obiettivo.setSpecialValueText("nessuno")
-        r.addLayout(_griglia([("Su cosa", self.fonte_futuro), ("Capitale di partenza", self.capitale),
+        r.addWidget(_griglia([("Su cosa", self.fonte_futuro), ("Capitale di partenza", self.capitale),
                               ("Versamento al mese", self.versamento), ("Per quanto tempo", self.anni),
                               ("Oscillazioni", self.casualita), ("Rendimento", self.modo_rendimento),
                               ("Rendimento annuo", self.rendimento_scelto),
@@ -358,7 +362,7 @@ class PaginaPianifica(PaginaBase):
                                      "per le obbligazioni tra l'1 e il 3%.")
         self._campi_piano = {"capitale": self.p_capitale, "versamento": self.p_versamento,
                              "obiettivo": self.p_obiettivo, "anni": self.p_anni}
-        r.addLayout(_griglia([("Domanda", self.domanda), ("Capitale di partenza", self.p_capitale),
+        r.addWidget(_griglia([("Domanda", self.domanda), ("Capitale di partenza", self.p_capitale),
                               ("Versamento al mese", self.p_versamento), ("Obiettivo", self.p_obiettivo),
                               ("Anni", self.p_anni), ("Rendimento annuo", self.p_rendimento)], colonne=3))
         for c in (self.p_capitale, self.p_versamento, self.p_obiettivo, self.p_rendimento):
@@ -527,7 +531,7 @@ class PaginaPianifica(PaginaBase):
         self.obiettivo_azioni.setRange(0, 1_000_000)
         self.obiettivo_azioni.setDecimals(2)
         self.obiettivo_azioni.setSpecialValueText("nessuno")
-        r.addLayout(_griglia([("Titolo (facoltativo)", self.titolo_azioni), ("Capitale", self.capitale_azioni),
+        r.addWidget(_griglia([("Titolo (facoltativo)", self.titolo_azioni), ("Capitale", self.capitale_azioni),
                               ("Perdita massima accettata", self.rischio), ("Prezzo d'acquisto (€)", self.prezzo_azioni),
                               ("Stop sotto il prezzo", self.stop_azioni), ("Commissione per ordine", self.commissione),
                               ("Prezzo obiettivo (facoltativo)", self.obiettivo_azioni), ("", self.frazioni),
@@ -615,7 +619,7 @@ class PaginaPianifica(PaginaBase):
         for g, testo in ((126, "6 mesi"), (252, "1 anno"), (504, "2 anni")):
             self.orizzonte.addItem(testo, g)
         self.orizzonte.setCurrentIndex(1)
-        r.addLayout(_griglia([("Strumento", self.fonte_stop), ("Stop da evidenziare", self.stop_scelto),
+        r.addWidget(_griglia([("Strumento", self.fonte_stop), ("Stop da evidenziare", self.stop_scelto),
                               ("Tenendo il titolo per", self.orizzonte), ("", self.segue)], colonne=4))
         b = QHBoxLayout()
         self.pulsante_stop = QPushButton("Prova sullo storico")

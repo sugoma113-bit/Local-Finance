@@ -42,6 +42,7 @@ from .temi import Tema, tema_iniziale
 from .widget_comuni import (
     proteggi_colonna,
     DueParti,
+    GrigliaAdattabile,
     BarreRipartizione,
     SelettorePeriodo,
     colora,
@@ -583,8 +584,6 @@ class PaginaPortafoglio(PaginaBase):
         c = QVBoxLayout(self.contenuto)
         c.setContentsMargins(0, 0, 0, 0)
         c.setSpacing(14)
-        numeri = QHBoxLayout()
-        numeri.setSpacing(14)
         f1, self.valore_totale, self.sotto_totale = riquadro_numero("Valore attuale")
         f2, self.valore_guadagno, self.sotto_guadagno = riquadro_numero("Guadagno totale")
         f3, self.valore_oggi, self.sotto_oggi = riquadro_numero("Oggi")
@@ -596,9 +595,9 @@ class PaginaPortafoglio(PaginaBase):
         self.netto_guadagno.setTextFormat(Qt.TextFormat.RichText)
         f2.layout().addWidget(self.netto_guadagno)
         f4.setToolTip("Rendimento ponderato per il tempo: non conta i soldi aggiunti o tolti nel periodo.")
-        for f in (f1, f2, f3, f4):
-            numeri.addWidget(f, 1)
-        c.addLayout(numeri)
+        # quattro schede in riga; con importi lunghi, testo grande o finestra stretta diventano 2 + 2
+        self.schede_numeri = GrigliaAdattabile([f1, f2, f3, f4], colonne=4, spazio=14)
+        c.addWidget(self.schede_numeri)
         self.note = _etichetta("", "notaAttenzione")
         c.addWidget(self.note)
 

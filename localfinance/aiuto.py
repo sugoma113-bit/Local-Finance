@@ -142,6 +142,8 @@ NOVITA: list[tuple[str, list[str]]] = [
         "normali).",
         "Anche il Bilancio e i pulsanti sotto le Posizioni vanno a capo con la finestra stretta; «BRK.B» e «BRK-B» "
         "sono riconosciuti come titolo americano in dollari.",
+        "Le quattro schede in cima al Portafoglio diventano 2 + 2 con importi lunghi o testo grande, e i campi di "
+        "Pianifica si dispongono su meno colonne invece di uscire dalla finestra.",
     ]),
     ("0.15.4", [
         "Righe dei titoli più leggibili: nome e prezzo più grandi, righe più alte, nomi lunghi accorciati con «…»; "

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QDateEdit,
     QDoubleSpinBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -211,6 +212,75 @@ class DueParti(QWidget):
             self._lay.setDirection(nuova)
             self._lay.setAlignment(self.seconda, Qt.AlignmentFlag.AlignLeft if colonna else Qt.AlignmentFlag(0))
             self.updateGeometry()
+
+    def resizeEvent(self, evento) -> None:  # noqa: N802
+        super().resizeEvent(evento)
+        self._sistema()
+
+    def event(self, evento) -> bool:
+        if evento.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange, QEvent.Type.LayoutRequest):
+            QTimer.singleShot(0, self, self._sistema)
+        return super().event(evento)
+
+
+class GrigliaAdattabile(QWidget):
+    """Elementi in una griglia che passa da «colonne» a 2 e a 1 colonna quando lo spazio non basta (finestra stretta,
+    testo grande, importi lunghi), invece di uscire a destra. Dipende solo dalla larghezza: niente oscillazioni."""
+
+    def __init__(self, elementi: list[QWidget], colonne: int = 4, spazio: int = 14, spazio_verticale: int | None = None,
+                 parent=None, minimo: int = 180):
+        super().__init__(parent)
+        self.elementi, self.massimo, self.spazio = elementi, colonne, spazio
+        self.minimo = minimo   # larghezza minima di una cella con il testo normale (cresce col testo)
+        self._g = QGridLayout(self)
+        self._g.setContentsMargins(0, 0, 0, 0)
+        self._g.setHorizontalSpacing(spazio)
+        self._g.setVerticalSpacing(spazio if spazio_verticale is None else spazio_verticale)
+        self._g.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
+        self.colonne = 0
+        self._disponi(colonne)
+
+    def _cella(self) -> int:
+        """Larghezza minima di una cella: quella che serve al contenuto che non va a capo (importi, campi),
+        mai meno di «minimo» (i testi lunghi vanno a capo, non allargano la cella)."""
+        scala = max(1.0, QApplication.font().pointSizeF() / 10.0)
+        contenuto = max((e.minimumSizeHint().width() for e in self.elementi if not e.isHidden()), default=0)
+        return max(contenuto, int(self.minimo * scala))
+
+    def _colonne_per(self, larghezza: int) -> int:
+        cella = max(1, self._cella())
+        # con un numero pari di colonne 4 → 2 → 1, così le righe restano piene; altrimenti 3 → 2 → 1
+        possibili = [n for n in range(self.massimo, 0, -1) if self.massimo % 2 or self.massimo % n == 0]
+        for n in possibili:
+            if n * cella + (n - 1) * self.spazio <= larghezza:
+                return n
+        return 1
+
+    def _disponi(self, n: int) -> None:
+        if n == self.colonne:
+            return
+        for e in self.elementi:
+            self._g.removeWidget(e)
+        for c in range(max(self.colonne, n, self.massimo)):
+            self._g.setColumnStretch(c, 0)
+        for i, e in enumerate(self.elementi):
+            r, c = divmod(i, n)
+            self._g.addWidget(e, r, c)
+        for c in range(n):
+            self._g.setColumnStretch(c, 1)
+        self.colonne = n
+        self.updateGeometry()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        larghe = max((e.minimumSizeHint().width() for e in self.elementi), default=0)
+        return QSize(larghe, super().minimumSizeHint().height())
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        n = self.colonne or self.massimo
+        return QSize(n * self._cella() + (n - 1) * self.spazio, super().sizeHint().height())
+
+    def _sistema(self) -> None:
+        self._disponi(self._colonne_per(self.width()))
 
     def resizeEvent(self, evento) -> None:  # noqa: N802
         super().resizeEvent(evento)
