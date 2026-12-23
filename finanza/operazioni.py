@@ -15,6 +15,8 @@ Regole:
 
 from __future__ import annotations
 
+import re
+
 import io
 import math
 from collections import Counter
@@ -439,19 +441,39 @@ def sincronizza(percorso=None) -> None:
                       (s["quantita"], pmc, s["valuta"], ultimo[0] if ultimo else None, t))
 
 
-def categoria(tipo: str | None, nome: str | None = "") -> str:
-    """Tipo di strumento in parole semplici, per la ripartizione."""
-    testo = f"{tipo or ''} {nome or ''}".lower()
-    if any(k in testo for k in ("obblig", "bond", "govt", "treasury", "btp")):
-        return "Obbligazioni"
-    if any(k in testo for k in ("etc", "commodit", "oro", "gold", "materie")):
-        return "Materie prime"
-    if any(k in testo for k in ("etf", "etp", "fund", "fondo", "ucits")):
-        return "ETF e fondi"
-    if any(k in testo for k in ("azion", "stock", "equity", "share", "adr")):
-        return "Azioni"
-    if any(k in testo for k in ("crypto", "bitcoin")):
+_PAROLE_CATEGORIA = (
+    # (categoria, parole intere): prima il tipo dichiarato, poi il nome; mai pezzi di parola (Netflix non è un ETF)
+    ("Cripto", ("crypto", "cripto", "criptovaluta", "bitcoin", "ethereum", "btc", "eth")),
+    ("Obbligazioni", ("obbligazioni", "obbligazionario", "obbligazione", "bond", "bonds", "govt", "government",
+                      "treasury", "treasuries", "btp", "bund", "aggregate")),
+    ("Materie prime", ("etc", "commodity", "commodities", "oro", "gold", "silver", "argento", "materie")),
+    ("ETF e fondi", ("etf", "etp", "fund", "fondo", "fondi", "ucits", "index")),
+    ("Azioni", ("azione", "azioni", "stock", "stocks", "equity", "share", "shares", "adr")),
+)
+_CRIPTO_SIMBOLO = re.compile(r"^[A-Z0-9]{2,10}-(EUR|USD|USDT|GBP|CHF)$")
+
+
+def categoria(tipo: str | None, nome: str | None = "", ticker: str | None = None) -> str:
+    """Tipo di strumento in parole semplici, per la ripartizione e per le ipotesi di Pianifica.
+
+    Conta prima il tipo dichiarato («Azione», «ETF»…), poi il nome, cercando solo parole intere. Un'azione resta
+    un'azione anche se nel nome c'è «Gold» (Goldman Sachs) o «etf» dentro un'altra parola (Netflix). I simboli come
+    «BTC-EUR» sono cripto. Nel dubbio «Altro», mai indovinato."""
+    if ticker and _CRIPTO_SIMBOLO.match(str(ticker).strip().upper()):
         return "Cripto"
+    parole_tipo = set(re.findall(r"[a-zà-ù]+", (tipo or "").lower()))
+    parole_nome = set(re.findall(r"[a-zà-ù]+", (nome or "").lower()))
+    for parole in (parole_tipo, parole_nome):
+        trovate = [c for c, chiavi in _PAROLE_CATEGORIA if parole & set(chiavi)]
+        if not trovate:
+            continue
+        if parole is parole_tipo and "Azioni" in trovate:
+            return "Azioni"            # il tipo dichiarato «Azione» vince sul resto del nome
+        if parole is parole_tipo and trovate == ["ETF e fondi"]:
+            # ETF: obbligazionario, oro o cripto lo dice il nome
+            dal_nome = [c for c, chiavi in _PAROLE_CATEGORIA if parole_nome & set(chiavi)]
+            return next((c for c in dal_nome if c in ("Cripto", "Obbligazioni", "Materie prime")), "ETF e fondi")
+        return trovate[0]
     return "Altro"
 
 
@@ -549,7 +571,7 @@ def valuta(percorso=None) -> Valutazione:
         oggi = s["quantita"] * (prezzo - precedente) / fx if precedente and fx == fx else None
         valore_eur = valore / fx
         righe.append({
-            "ticker": t, "nome": nome, "categoria": categoria(st.get("tipo"), nome), "valuta": valuta_q,
+            "ticker": t, "nome": nome, "categoria": categoria(st.get("tipo"), nome, t), "valuta": valuta_q,
             "valuta_operazioni": "/".join(sorted(s["valute"])),
             "quantita": s["quantita"], "prezzo_medio": pmc, "prezzo": prezzo, "data_prezzo": giorno,
             "prezzo_da_operazione": da_operazione, "valore": valore, "valore_eur": valore_eur,

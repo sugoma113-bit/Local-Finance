@@ -32,7 +32,7 @@ def _categoria(chiave: str | None, percorso=None) -> str:
     if not chiave or chiave == PORTAFOGLIO:
         return "ETF e fondi"
     info = db.strumento(chiave, percorso) or {}
-    return operazioni.categoria(info.get("tipo"), info.get("nome"))
+    return operazioni.categoria(info.get("tipo"), info.get("nome"), chiave)
 ALIQUOTA = 0.26
 BOLLO = 0.002
 INFLAZIONE_PREDEFINITA = 2.0  # % annuo se manca il dato BCE

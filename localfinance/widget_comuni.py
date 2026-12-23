@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import date
 
-from PySide6.QtCore import QDate, QRectF, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QDateEdit,
     QDoubleSpinBox,
@@ -64,6 +65,38 @@ def senza_scorrimento_laterale(tabella, colonna_elastica: int = 0) -> None:
     h.setMinimumSectionSize(60)
     tabella.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     tabella.setTextElideMode(Qt.TextElideMode.ElideRight)
+
+
+class _ProteggiColonna(QObject):
+    """Se la colonna principale (il nome) diventa più stretta del minimo, si nascondono una alla volta le colonne
+    meno importanti invece di tagliare i nomi a poche lettere; tornano quando c'è spazio."""
+
+    def __init__(self, tabella, colonna: int, minimo: int, sacrificabili: list[int]):
+        super().__init__(tabella)
+        self.t, self.colonna, self.minimo, self.sacrificabili = tabella, colonna, minimo, sacrificabili
+        tabella.installEventFilter(self)
+
+    def eventFilter(self, oggetto, evento) -> bool:  # noqa: N802
+        if evento.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            QTimer.singleShot(0, self, self.sistema)
+        return False
+
+    def sistema(self) -> None:
+        h = self.t.horizontalHeader()
+        minimo = int(self.minimo * max(1.0, QApplication.font().pointSizeF() / 10.0))
+        for c in self.sacrificabili:
+            self.t.setColumnHidden(c, False)
+        disponibile = self.t.viewport().width()
+        for c in self.sacrificabili:
+            altre = sum(max(h.sectionSizeHint(i), self.t.sizeHintForColumn(i)) for i in range(self.t.columnCount())
+                        if i != self.colonna and not self.t.isColumnHidden(i))
+            if disponibile - altre >= minimo:
+                break
+            self.t.setColumnHidden(c, True)
+
+
+def proteggi_colonna(tabella, colonna: int, minimo: int, sacrificabili: list[int]) -> None:
+    tabella._protezione_colonna = _ProteggiColonna(tabella, colonna, minimo, sacrificabili)
 
 
 class Pila(QWidget):

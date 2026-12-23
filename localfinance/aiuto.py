@@ -129,6 +129,20 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.15.4", [
+        "Righe dei titoli più leggibili: nome e prezzo più grandi, righe più alte, nomi lunghi accorciati con «…»; "
+        "tutto cresce con «Dimensione del testo» delle Impostazioni.",
+        "Ogni titolo ha un simbolo con le lettere del ticker (ENI, ENEL, ISP): tondo per le azioni, quadrato per "
+        "ETF ed ETC. Il colore dice il settore delle azioni principali (Tecnologia, Finanza, Energia, Industria, "
+        "Consumi, Salute) o la classe dello strumento (ETF azionario, obbligazionario, oro, cripto); il gruppo è "
+        "scritto anche sotto il nome. Niente loghi: sono marchi delle società.",
+        "La data della chiusura compare una volta sola in testa alla lista; i preferiti oltre 10 si aprono con "
+        "«Mostra tutti».",
+        "Portafoglio: simbolo colorato e nome in grassetto; se la finestra è stretta si nascondono prima Peso, Oggi "
+        "e Prezzo medio, non i nomi.",
+        "Corretta la classificazione degli strumenti: Netflix non risulta più un ETF né Goldman Sachs una materia "
+        "prima, e BTC-EUR è riconosciuto come cripto (in Pianifica scenari prudenti come previsto).",
+    ]),
     ("0.15.3", [
         "Mercati come nelle app di trading: in alto lo stato delle borse (Milano, Xetra, Parigi, Amsterdam, Londra, "
         "New York), aperta o chiusa e quando riapre, aggiornato ogni secondo e calcolato sul tuo PC.",

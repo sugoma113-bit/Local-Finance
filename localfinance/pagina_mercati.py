@@ -246,7 +246,7 @@ class PaginaMercati(PaginaBase):
         f, v = _riquadro()
         v.addWidget(_etichetta("I miei preferiti", "titoloRiquadro"))
         self.lista_preferiti = ListaTitoli("Nessun preferito ancora: tocca ☆ accanto a un titolo qui sotto o nella "
-                                           "ricerca, e lo ritrovi qui con prezzo e variazione.")
+                                           "ricerca, e lo ritrovi qui con prezzo e variazione.", limite=10)
         self._collega(self.lista_preferiti)
         v.addWidget(self.lista_preferiti)
         lay.addWidget(f)

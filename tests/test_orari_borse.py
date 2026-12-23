@@ -147,7 +147,7 @@ def test_pagina_mai_vuota_e_attiva_yahoo(qtbot, tmp_path, monkeypatch):
     pm = f.pagina_mercati
     pm.scegli_scheda("home")
     assert not pm.riquadro_fonti.isHidden()
-    assert "Nessuna fonte" in pm.lista_principali.righe[0].sotto.text()
+    assert "Nessuna fonte" in pm.lista_principali.righe[0].sotto.testo_pieno()
     forzati = []
     monkeypatch.setattr(type(f), "aggiorna_quotazioni_se_serve", lambda self, forza=False: forzati.append(forza))
     pm.pulsante_yahoo.click()
@@ -173,7 +173,7 @@ def test_righe_con_la_data_della_chiusura(qtbot, tmp_path):
     pm = f.pagina_mercati
     pm.aggiorna_home()
     riga = next(r for r in pm.lista_principali.righe if r.r["ticker"] == "ENI.MI")
-    assert "Chiusura del 22/12" in riga.sotto.text()
+    assert "Chiusura del 22/12" in riga.sotto.testo_pieno()
     f.close()
 
 

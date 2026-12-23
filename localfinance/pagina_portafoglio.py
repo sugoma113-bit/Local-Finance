@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
-from PySide6.QtCore import QDate, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QDate, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -34,10 +34,12 @@ from finanza import operazioni as ops
 from finanza.numeri import leggi_numero
 
 from .grafici_widget import GraficoSemplice
+from .lista_titoli import base_testo, icona_simbolo
 from .pagina_dati import _tabella, adatta_altezza
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import Tema, tema_iniziale
 from .widget_comuni import (
+    proteggi_colonna,
     BarreRipartizione,
     SelettorePeriodo,
     colora,
@@ -631,6 +633,8 @@ class PaginaPortafoglio(PaginaBase):
         self.tabella = _tabella(["Titolo", "Quantità", "Prezzo medio", "Prezzo", "Valore", "Guadagno", "Guadagno %",
                                  "Oggi", "Peso", "Stop"])
         senza_scorrimento_laterale(self.tabella, 0)
+        # nomi leggibili anche con il testo grande: si nascondono prima Peso, Oggi, Prezzo medio (sono anche altrove)
+        proteggi_colonna(self.tabella, 0, 220, [8, 7, 2])
         self.tabella.itemSelectionChanged.connect(self._selezione_posizione)
         self.tabella.cellDoubleClicked.connect(lambda *_: self.apri_in_analisi())
         p.addWidget(self.tabella)
@@ -928,10 +932,15 @@ class PaginaPortafoglio(PaginaBase):
         pos = self.valutazione.posizioni
         self.tabella.setRowCount(len(pos))
         colori_stop = {"stop": t.rosso, "vicino": t.giallo, "avviso": t.giallo, "ok": t.verde}
+        lato = int(round(base_testo() * 2.6))
+        self.tabella.setIconSize(QSize(lato, lato))
+        grassetto = QFont(self.tabella.font())
+        grassetto.setWeight(QFont.Weight.DemiBold)
         for i, r in enumerate(pos.to_dict("records")):
             nome = r["nome"] or r["ticker"]
-            titolo = f"{nome} ({r['ticker']})" if r["nome"] else r["ticker"]
-            if r["demo"]:
+            # il simbolo prima del nome: se la colonna si stringe si accorcia il nome, non il simbolo
+            titolo = f"{r['ticker']} · {nome}" if r["nome"] else r["ticker"]
+            if r["demo"] and not str(r["ticker"]).upper().startswith("DEMO"):
                 titolo = "DEMO · " + titolo
             g_col = t.verde if (r["guadagno_eur"] or 0) > 0 else t.rosso if (r["guadagno_eur"] or 0) < 0 else None
             o_col = t.verde if (r["oggi_eur"] or 0) > 0 else t.rosso if (r["oggi_eur"] or 0) < 0 else None
@@ -958,6 +967,9 @@ class PaginaPortafoglio(PaginaBase):
                 _cella(stop, colori_stop.get(r["codice_stop"]), suggerimento=r["stato_stop"]
                        + (f" (stop {r['stop_pct']:.0f}% sotto il massimo)" if not r["piano"] else "")),
             ]
+            tipo = {"ETF e fondi": "ETF", "Obbligazioni": "ETF", "Materie prime": "ETC"}.get(r.get("categoria"))
+            celle[0].setIcon(QIcon(icona_simbolo(r["ticker"], r["nome"], tipo, t, lato)))
+            celle[0].setFont(grassetto)
             for j, cella in enumerate(celle):
                 if j == 0:
                     cella.setData(Qt.ItemDataRole.UserRole, r["ticker"])
