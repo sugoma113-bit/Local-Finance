@@ -35,7 +35,7 @@ ESEMPI = (
 def _esegui(messaggi: list[dict], modello: str, tre_ruoli: bool, avanzamento=None, annullato=None):
     passo = (lambda t: avanzamento(0, 0, t)) if avanzamento else None
     if tre_ruoli:
-        return assistente.chiedi_con_verifica(messaggi, modello, su_passo=passo)
+        return assistente.chiedi_con_verifica(messaggi, modello, su_passo=passo, annullato=annullato)
     return assistente.chiedi(messaggi, modello, su_passo=passo)
 
 
@@ -49,6 +49,7 @@ class PaginaAssistente(PaginaBase):
         self.messaggi: list[dict] = []
         self.voci: list[tuple[str, str, dict]] = []   # (chi, testo, controlli) per ridisegnare la chat
         self._lavoro: Lavoro | None = None
+        self._abbandonati: list[Lavoro] = []   # risposte interrotte: finiscono da sole, senza mostrare nulla
         self._modelli: Lavoro | None = None
         self._costruisci()
 
@@ -110,6 +111,11 @@ class PaginaAssistente(PaginaBase):
         riga = QHBoxLayout()
         self.passo = _etichetta("", "testoSecondario")
         riga.addWidget(self.passo, 1)
+        self.pulsante_interrompi = QPushButton("Interrompi")
+        self.pulsante_interrompi.setToolTip("Lascia perdere questa risposta: puoi subito fare un'altra domanda")
+        self.pulsante_interrompi.clicked.connect(self.interrompi)
+        self.pulsante_interrompi.setVisible(False)
+        riga.addWidget(self.pulsante_interrompi)
         self.pulsante_nuova = QPushButton("Nuova conversazione")
         self.pulsante_nuova.clicked.connect(self.nuova)
         riga.addWidget(self.pulsante_nuova)
@@ -148,7 +154,8 @@ class PaginaAssistente(PaginaBase):
             self.scelta_modello.setCurrentText(scelto)
         self.scelta_modello.blockSignals(False)
         if utili:
-            self.stato_ollama.setText(f"Ollama è attivo sul tuo PC: {len(utili)} modelli disponibili.")
+            quanti = "1 modello disponibile" if len(utili) == 1 else f"{len(utili)} modelli disponibili"
+            self.stato_ollama.setText(f"Ollama è attivo sul tuo PC: {quanti}.")
         else:
             self.stato_ollama.setText(
                 "Ollama è attivo ma non ha modelli di testo. Scaricane uno, per esempio con "
@@ -167,11 +174,14 @@ class PaginaAssistente(PaginaBase):
             self.preferenze.scrivi("assistente/modello", nome)
 
     def _abilita(self) -> None:
-        pronto = self._lavoro is None and bool(self.scelta_modello.currentText())
+        occupato = self._lavoro is not None
+        pronto = not occupato and bool(self.scelta_modello.currentText())
         self.pulsante_invia.setEnabled(pronto)
         for b in self.pulsanti_esempio:
             b.setEnabled(pronto)
-        self.domanda.setReadOnly(self._lavoro is not None)
+        self.domanda.setReadOnly(occupato)
+        self.pulsante_nuova.setEnabled(not occupato)
+        self.pulsante_interrompi.setVisible(occupato)
 
     # -------------------------------------------------------------------- chat
     def invia(self, testo: str | None = None) -> Lavoro | None:
@@ -188,15 +198,40 @@ class PaginaAssistente(PaginaBase):
         lavoro.avanzamento.connect(lambda _a, _b, t: self.passo.setText(t + "…"))
         lavoro.finito.connect(self._risposta)
         lavoro.errore.connect(self._errore)
-        lavoro.finished.connect(self._terminato)
+        lavoro.finished.connect(lambda l=lavoro: self._terminato(l))
         self._lavoro = lavoro
         self.passo.setText("Analista: preparo la risposta…")
         self._abilita()
         lavoro.start()
         return lavoro
 
+    def interrompi(self) -> None:
+        """La risposta in corso si lascia finire in sottofondo (non si può fermare una richiesta a Ollama già
+        partita) ma non si mostra: la pagina è subito libera."""
+        lavoro = self._lavoro
+        if lavoro is None:
+            return
+        lavoro.annulla()
+        for segnale in (lavoro.finito, lavoro.errore, lavoro.avanzamento):
+            try:
+                segnale.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+        self._abbandonati.append(lavoro)
+        lavoro.finished.connect(lambda l=lavoro: self._abbandonati.remove(l) if l in self._abbandonati else None)
+        if self.messaggi and self.messaggi[-1].get("role") == "user":
+            self.messaggi.pop()
+        self.voci.append(("errore", "Risposta interrotta.", {}))
+        self._lavoro = None
+        self.passo.setText("")
+        self._abilita()
+        self._ridisegna()
+
     def _risposta(self, r) -> None:
-        self.messaggi = [m for m in r.messaggi if m.get("role") in ("user", "assistant", "tool")]
+        # nella conversazione restano domande e risposte, non i dati degli strumenti: una chat lunga non deve
+        # superare la memoria del modello (gli strumenti si richiamano quando servono)
+        self.messaggi = [{"role": m["role"], "content": m.get("content") or ""} for m in r.messaggi
+                         if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
         self.voci.append(("assistente", r.testo, dict(getattr(r, "controlli", {}) or {}), ))
         self._ridisegna()
 
@@ -206,7 +241,9 @@ class PaginaAssistente(PaginaBase):
         self.voci.append(("errore", messaggio, {}))
         self._ridisegna()
 
-    def _terminato(self) -> None:
+    def _terminato(self, lavoro=None) -> None:
+        if lavoro is not None and lavoro is not self._lavoro:
+            return   # una risposta interrotta che finisce adesso: non tocca quella nuova
         self._lavoro = None
         self.passo.setText("")
         self._abilita()
@@ -224,17 +261,23 @@ class PaginaAssistente(PaginaBase):
         t = self._tema
         n = c.get("numeri") or {}
         parti = []
-        if "verificatore" in c.get("ruoli", []):
-            if c.get("esito") == "ok":
-                testo = (f"✓ Controllato: {n.get('trovati', 0)} numeri su {n.get('totale', 0)} trovati nei dati"
-                         if n.get("totale") else "✓ Controllato dal verificatore")
-                if c.get("corretta"):
-                    testo += " · corretta dal critico"
-                parti.append(f"<span style='color:{t.verde}'>{html.escape(testo)}</span>")
-            else:
-                mancano = ", ".join(n.get("non_trovati") or [])
-                parti.append(f"<span style='color:{t.giallo}'>⚠ Da controllare: "
-                             f"{html.escape(mancano or 'il verificatore ha dubbi')}</span>")
+        esito = c.get("esito")
+        if n.get("totale"):
+            # solo un controllo di presenza: il numero c'è nei dati con lo stesso verso e la stessa unità,
+            # non che sia usato per il titolo giusto (quello lo guarda il verificatore)
+            parti.append(f"Numeri presenti nei dati dell'app: {n.get('trovati', 0)} su {n.get('totale', 0)}")
+        if esito == "ok" and "verificatore" in c.get("ruoli", []):
+            testo = "✓ Verificata: il verificatore non ha trovato problemi"
+            if c.get("corretta"):
+                testo = "✓ Corretta dal critico dopo il controllo del verificatore"
+            parti.append(f"<span style='color:{t.verde}'>{html.escape(testo)}</span>")
+        elif esito == "da_controllare":
+            mancano = ", ".join(n.get("non_trovati") or [])
+            parti.append(f"<span style='color:{t.giallo}'>⚠ Da controllare"
+                         + (f": numeri non trovati nei dati {html.escape(mancano)}" if mancano else "")
+                         + (f" ({html.escape(c['nota'])})" if c.get("nota") else "") + "</span>")
+        elif esito == "non_verificato":
+            parti.append(f"Non verificata: {html.escape(c.get('nota') or 'controllo non completato')}")
         if c.get("fonti"):
             parti.append("Fonti: " + html.escape(", ".join(c["fonti"])) + " (calcoli dell'app sul tuo PC)")
         elif "verificatore" in c.get("ruoli", []):

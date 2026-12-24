@@ -250,6 +250,7 @@ QPushButton:hover {{ border-color: {t.principale}; }}
 QPushButton:pressed {{ background: {selezione}; }}
 QPushButton#principale {{ background: {t.principale}; color: {t.su_principale}; border: 1px solid {t.principale}; font-weight: 600; }}
 QPushButton#principale:hover {{ background: {con_trasparenza(t.principale, 0.85)}; }}
+QPushButton#principale:disabled {{ background: {t.superficie}; color: {t.testo_secondario}; border: 1px solid {t.bordo}; }}
 QToolButton#pulsanteAiuto {{ padding: 0px; border: none; border-radius: 15px; background: transparent; }}
 QToolButton#pulsanteAiuto:hover {{ background: {passaggio}; }}
 

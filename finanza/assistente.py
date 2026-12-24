@@ -43,7 +43,9 @@ SISTEMA = (
     "3) Non dire cosa comprare o vendere e non dare consigli personalizzati: presenta dati, confronti, "
     "rischi e punti di attenzione. La decisione è dell'utente.\n"
     "4) Simulazioni e verifiche storiche descrivono scenari e passato, non il futuro: ricordalo in una frase.\n"
-    "5) Se i dati sono fittizi (serie DEMO) dillo.\n"
+    "5) Se i dati sono fittizi (serie DEMO) dillo. Se un prezzo è provvisorio (seduta in corso) dillo.\n"
+    "7) Indica sempre la valuta degli importi; guadagni e rendimenti sono lordi, senza tasse e costi. "
+    "Scrivi i numeri in cifre.\n"
     "6) Se la domanda è generica o manca un'informazione necessaria, chiedi un chiarimento invece di tirare a indovinare."
 )
 
@@ -71,8 +73,32 @@ def url_base() -> str:
 _APRI = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+_LOCALI = {"127.0.0.1", "localhost", "::1"}
+
+
+def indirizzo_permesso(url: str) -> bool:
+    """I dati del portafoglio vanno solo a Ollama su questo computer. Un computer della rete di casa (192.168…,
+    10…, 172.16–31…) solo se l'hai chiesto con LOCALFINANCE_OLLAMA_RETE_LOCALE=1; un indirizzo su internet mai."""
+    import ipaddress
+    host = (urlparse(url).hostname or "").lower()
+    if host in _LOCALI:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False   # un nome (ollama.example.com) potrebbe essere ovunque
+    if ip.is_loopback:
+        return True
+    return ip.is_private and os.environ.get("LOCALFINANCE_OLLAMA_RETE_LOCALE", "") == "1"
+
+
 def _richiesta(percorso: str, corpo: dict | None = None, url: str | None = None, timeout: float = 10):
-    indirizzo = (url or url_base()) + percorso
+    base = url or url_base()
+    if not indirizzo_permesso(base):
+        raise ErroreOllama(
+            f"Per proteggere i tuoi dati l'assistente parla solo con Ollama su questo computer, non con {base}. "
+            "Togli la variabile OLLAMA_HOST (o usa 127.0.0.1).")
+    indirizzo = base + percorso
     intestazioni = {}
     dati_ = None
     if corpo is not None:
@@ -93,7 +119,12 @@ def _richiesta(percorso: str, corpo: dict | None = None, url: str | None = None,
                 "Questo modello non sa usare gli strumenti dell'app. Scegline un altro dal menu "
                 "(per esempio qwen3:8b o llama3.1:8b)."
             ) from e
-        raise ErroreOllama(f"Ollama ha risposto con un errore ({e.code}). {dettaglio}".strip()) from e
+        spiegazione = ""
+        if "memory" in str(dettaglio).lower():
+            spiegazione = "Il PC non ha abbastanza memoria per questo modello: scegline uno più piccolo. "
+        elif "not found" in str(dettaglio).lower():
+            spiegazione = "Il modello non è installato: scaricalo con «ollama pull» o scegline un altro. "
+        raise ErroreOllama(f"{spiegazione}Ollama ha risposto con un errore ({e.code}). {dettaglio}".strip()) from e
     except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
         raise ErroreOllama(
             "Non riesco a contattare Ollama. Controlla che sia avviato "
@@ -318,7 +349,9 @@ SISTEMA_VERIFICATORE = (
     "strumenti dell'app (l'unica fonte valida) e la BOZZA di risposta dell'analista. Il programma ha già "
     "controllato i numeri e ti dice quali non ha trovato nei dati. Controlla: 1) che ogni affermazione sia "
     "sostenuta dai dati; 2) che non ci siano consigli di comprare o vendere; 3) che ipotesi e limiti importanti "
-    "siano detti (simulazioni e passato non sono il futuro; dati DEMO). Rispondi SOLO con JSON nella forma "
+    "siano detti (simulazioni e passato non sono il futuro; dati DEMO; prezzi provvisori); 4) che ogni numero sia "
+    "riferito al titolo giusto, con il segno giusto (guadagno o perdita, salita o discesa), la valuta giusta e "
+    "l'unità giusta (euro, percentuale, punti). Rispondi SOLO con JSON nella forma "
     '{"esito": "ok" oppure "da_correggere", "problemi": ["frase breve", ...]}. Se è tutto corretto: '
     '{"esito": "ok", "problemi": []}.'
 )
@@ -326,17 +359,36 @@ SISTEMA_VERIFICATORE = (
 SISTEMA_CRITICO = (
     "Sei il REVISORE CRITICO di un'app di finanza personale. Scrivi in italiano la risposta finale per "
     "l'utente partendo dalla BOZZA e correggendo i PROBLEMI segnalati. Regole: usa solo numeri presenti nei DATI "
-    "(togli quelli non trovati, non inventarne); non dire cosa comprare o vendere; aggiungi in una frase il rischio "
+    "(togli quelli non trovati, non inventarne) e non cambiarne segno, valuta o unità; non dire cosa comprare o "
+    "vendere; aggiungi in una frase il rischio "
     "o il limite principale; resta sotto le 200 parole; non scrivere la riga delle fonti (la aggiunge l'app). "
     "Scrivi solo la risposta, senza premesse."
 )
 
-_DATA = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}\b")
-_NUMERO = re.compile(r"(?<![\w.,])([-+−]?)(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)(\s?%)?")
+_MESI = ("gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre|"
+         "gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic")
+_DATA = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}\b"
+                   rf"|\b\d{{1,2}}\s+(?:{_MESI})\b\.?(?:\s+\d{{4}})?", re.I)
+_NOMI_CON_NUMERI = re.compile(r"S&P\s*500|Stoxx\s*\d+|FTSE\s+(?:MIB|100|250)|DAX\s*\d*|Nasdaq[\s-]*\d+|"
+                              r"Russell\s*\d+|CAC\s*40|IBEX\s*35|Nikkei\s*225|MSCI\s+\w+|\b[A-Z]{2,5}\d+\b", re.I)
+_NUMERO = re.compile(r"(?<![\w.,])([-+−]?)(\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
+                     r"(\s?%|\s?punti(?: percentuali)?)?(\s*(?:mila|milioni|miliardi|mln|mld)\b)?"
+                     r"(\s*(?:€|euro|\$|usd|dollari|eur|gbp|chf|sterline|franchi))?", re.I)
+_SEGNO_MENO = re.compile(r"(perd|pers|cal[oa]|sces|ribass|negativ|in rosso|diminu|crollat|giù)\w*\s+(?:\w+\s+){0,3}$",
+                         re.I)
+_SEGNO_PIU = re.compile(r"(guadagn|salit|sale\b|rialz|positiv|in verde|aument|crescit|cresciut|su di)\w*\s+"
+                        r"(?:\w+\s+){0,3}$", re.I)
+_MOLTIPLICATORI = {"mila": 1e3, "milioni": 1e6, "mln": 1e6, "miliardi": 1e9, "mld": 1e9}
+_CHIAVI_PERCENTUALI = ("pct", "percent", "rendimento", "volatil", "prob", "peso", "variazione", "drawdown",
+                       "perdita_massima", "tasso", "inflazione", "cagr")
 
 
 def _valore(testo: str) -> tuple[float, int]:
-    """«1.234,5» → (1234.5, 1 decimale). «12.5» (punto decimale) → 12.5. Ritorna anche i decimali scritti."""
+    """«1.234,5» → (1234.5, 1 decimale). «12.5» (punto decimale) → 12.5. «1,234.56» (all'inglese) → 1234.56.
+    Ritorna anche i decimali scritti."""
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d+", testo):
+        intero, dec = testo.replace(",", "").split(".", 1)
+        return float(f"{intero}.{dec}"), len(dec)
     if "," in testo:
         intero, dec = testo.replace(".", "").split(",", 1)
         return float(f"{intero}.{dec}"), len(dec)
@@ -346,57 +398,80 @@ def _valore(testo: str) -> tuple[float, int]:
 
 
 def numeri_nel_testo(testo: str) -> list[dict]:
-    """Numeri scritti nella risposta (formato italiano), senza date, orari, anni e numeri di elenco."""
+    """Numeri scritti nella risposta (formato italiano o inglese), senza date, orari, anni, nomi di indici e
+    numeri di elenco. Per ogni numero: valore, se è una percentuale o un importo, e il verso atteso (+1 se la
+    frase dice guadagno/salita, -1 se perdita/discesa o se c'è il segno meno, None se non si sa)."""
     pulito = _DATA.sub(" ", testo or "")
+    pulito = _NOMI_CON_NUMERI.sub(" ", pulito)
     pulito = re.sub(r"(?m)^\s*\d+[.)]\s", " ", pulito)   # «1. » «2) » all'inizio di una riga
     trovati = []
     for m in _NUMERO.finditer(pulito):
-        segno, corpo, perc = m.group(1), m.group(2), bool(m.group(3))
+        segno, corpo = m.group(1), m.group(2)
+        perc = bool(m.group(3)) and "%" in m.group(3)
+        punti = bool(m.group(3)) and "punti" in m.group(3).lower()
+        importo = bool(m.group(5))
         try:
             v, decimali = _valore(corpo)
         except ValueError:
             continue
-        if not perc and decimali == 0 and (1900 <= v <= 2100 or v <= 12):
-            continue   # anni e numeri piccoli (anni di durata, mesi, quante voci): non sono dati da verificare
+        if m.group(4):
+            v *= _MOLTIPLICATORI.get(m.group(4).strip().lower(), 1)
+            decimali = -int(round(__import__("math").log10(_MOLTIPLICATORI.get(m.group(4).strip().lower(), 1))))
+        anno = decimali == 0 and re.fullmatch(r"\d{4}", corpo) and 1900 <= v <= 2100
+        if not (perc or punti or importo) and (anno or (decimali == 0 and v <= 12)):
+            continue   # anni e numeri piccoli senza unità (anni di durata, mesi, quante voci)
+        prima = pulito[max(0, m.start() - 40):m.start()]
+        verso = -1 if segno in ("-", "−") else 1 if segno == "+" else \
+            (-1 if _SEGNO_MENO.search(prima) else 1 if _SEGNO_PIU.search(prima) else None)
         trovati.append({"testo": (segno + corpo + ("%" if perc else "")).replace("−", "-"),
-                        "valore": -v if segno in ("-", "−") else v, "percento": perc, "decimali": decimali})
+                        "valore": -v if segno in ("-", "−") else v, "percento": perc or punti,
+                        "importo": importo, "decimali": max(decimali, -9), "verso": verso})
     return trovati
 
 
-def numeri_nei_dati(valore, raccolti: list[float] | None = None) -> list[float]:
-    """Tutti i numeri presenti nei risultati e negli argomenti degli strumenti (anche dentro i testi)."""
+def numeri_nei_dati(valore, raccolti: list | None = None, chiave: str = "") -> list:
+    """Tutti i numeri presenti nei risultati e negli argomenti degli strumenti (anche dentro i testi), come
+    (valore, è una percentuale?). Una percentuale è un campo con «pct», «rendimento», «volatilità»… nel nome o un
+    testo con «%»: in quel caso 0,123 vale anche 12,3%."""
     raccolti = [] if raccolti is None else raccolti
+    perc_chiave = any(k in chiave.lower() for k in _CHIAVI_PERCENTUALI)
     if isinstance(valore, bool) or valore is None:
         return raccolti
     if isinstance(valore, (int, float)):
         if valore == valore:
-            raccolti.append(float(valore))
+            raccolti.append((float(valore), perc_chiave))
     elif isinstance(valore, dict):
-        for v in valore.values():
-            numeri_nei_dati(v, raccolti)
+        for k, v in valore.items():
+            numeri_nei_dati(v, raccolti, str(k))
     elif isinstance(valore, (list, tuple)):
         for v in valore:
-            numeri_nei_dati(v, raccolti)
+            numeri_nei_dati(v, raccolti, chiave)
     elif isinstance(valore, str) and any(c.isdigit() for c in valore):
-        raccolti.extend(n["valore"] for n in numeri_nel_testo(valore))
+        raccolti.extend((n["valore"], n["percento"] or perc_chiave) for n in numeri_nel_testo(valore))
         for m in re.finditer(r"-?\d+(?:\.\d+)?", valore):   # numeri scritti all'inglese nei testi degli strumenti
             try:
-                raccolti.append(float(m.group()))
+                raccolti.append((float(m.group()), perc_chiave))
             except ValueError:
                 pass
     return raccolti
 
 
-def _corrisponde(n: dict, dati_: list[float]) -> bool:
+def _corrisponde(n: dict, dati_: list) -> bool:
+    """Il numero della risposta c'è nei dati con lo stesso verso e la stessa unità (a meno dell'arrotondamento)."""
     v, dec = abs(n["valore"]), n["decimali"]
     tolleranza = 0.5 * 10 ** -dec + 1e-9   # «12,3» va bene per 12,25…12,35
-    candidati = []
-    for c in dati_:
-        c = abs(c)
-        candidati.append(c)
-        if n["percento"] or c < 1.5:
-            candidati.append(c * 100)        # 0,123 nei dati = 12,3% nella risposta
-    return any(abs(v - c) <= tolleranza or (c > 0 and abs(v - c) / c <= 0.005) for c in candidati)
+    for c, e_perc in dati_:
+        if n["verso"] is not None and c != 0 and (c > 0) != (n["verso"] > 0):
+            continue   # «guadagna il 5%» non corrisponde a −5% nei dati
+        candidati = []
+        if n["percento"]:
+            if e_perc:
+                candidati += [abs(c), abs(c) * 100]   # 12,3 o 0,123 in un campo percentuale
+        elif not e_perc or n["importo"]:
+            candidati.append(abs(c))                  # importi e numeri semplici: solo dati che non sono percentuali
+        if any(abs(v - x) <= tolleranza or (x > 0 and abs(v - x) / x <= 0.002) for x in candidati):
+            return True
+    return False
 
 
 def controlla_numeri(testo: str, traccia: list[dict]) -> dict:
@@ -464,42 +539,72 @@ def chiedi_con_verifica(
     percorso=None,
     su_passo: Callable[[str], None] | None = None,
     modello_verifica: str | None = None,
+    annullato: Callable[[], bool] | None = None,
 ) -> Risposta:
-    """Come chiedi, più verificatore e critico. In risposta.controlli: numeri controllati, problemi, fonti e
-    quali ruoli hanno lavorato. modello_verifica: un secondo modello per verificatore e critico (facoltativo)."""
+    """Come chiedi, più verificatore e critico. In risposta.controlli: numeri controllati, problemi, fonti, ruoli
+    ed esito («ok» verificata, «da_controllare», «non_verificato»). modello_verifica: un secondo modello per
+    verificatore e critico (facoltativo). Se un ruolo dopo l'analista non risponde, o se si interrompe, resta la
+    risposta dell'analista con la nota «non verificata»: non si perde mai."""
     avvisa = su_passo or (lambda _t: None)
+    fermo = annullato or (lambda: False)
     avvisa("Analista: preparo la risposta")
     bozza = chiedi(messaggi, modello, url, timeout=timeout, percorso=percorso,
                    su_passo=lambda t: avvisa(f"Analista: uso «{t}»"))
     domanda = next((m.get("content", "") for m in reversed(messaggi) if m.get("role") == "user"), "")
     numeri = controlla_numeri(bozza.testo, bozza.traccia)
     controlli = {"ruoli": ["analista"], "numeri": numeri, "problemi": [], "corretta": False,
-                 "fonti": fonti(bozza.traccia), "esito": "ok"}
+                 "fonti": fonti(bozza.traccia), "esito": "ok", "nota": ""}
     bozza.controlli = controlli
     if numeri["totale"] == 0 and not bozza.traccia:
+        controlli["esito"] = "senza_numeri"
         return bozza   # saluto o domanda di chiarimento: niente da verificare
+
+    def non_verificata(nota: str) -> Risposta:
+        controlli.update({"esito": "non_verificato", "nota": nota})
+        return bozza
+
+    if fermo():
+        return non_verificata("interrotta prima del controllo")
     secondo = modello_verifica or modello
     dati_testo = _dati_per_ruoli(bozza.traccia)
-    avvisa("Verificatore: controllo numeri e affermazioni")
     richiesta = (f"DOMANDA:\n{domanda}\n\nDATI:\n{dati_testo}\n\nBOZZA:\n{bozza.testo}\n\n"
                  f"NUMERI DELLA BOZZA NON TROVATI NEI DATI (controllo del programma): "
                  f"{', '.join(numeri['non_trovati']) or 'nessuno'}")
-    giudizio = _json_dal_testo(_parla(SISTEMA_VERIFICATORE, richiesta, secondo, url, timeout, True))
+    giudizio: dict = {}
+    try:
+        for tentativo in range(2):   # una risposta illeggibile si richiede una volta
+            avvisa("Verificatore: controllo numeri e affermazioni" + (" (di nuovo)" if tentativo else ""))
+            giudizio = _json_dal_testo(_parla(SISTEMA_VERIFICATORE, richiesta, secondo, url, timeout, True))
+            if "esito" in giudizio or fermo():
+                break
+    except ErroreOllama as e:
+        return non_verificata(f"il verificatore non ha risposto ({e})")
     controlli["ruoli"].append("verificatore")
+    leggibile = "esito" in giudizio
     problemi = [str(p).strip() for p in (giudizio.get("problemi") or []) if str(p).strip()][:6]
     if numeri["non_trovati"]:
         problemi.insert(0, "Numeri non trovati nei dati: " + ", ".join(numeri["non_trovati"]))
     controlli["problemi"] = problemi
-    da_correggere = bool(problemi) or str(giudizio.get("esito", "ok")).lower() != "ok"
-    if not da_correggere:
+    if not problemi and not leggibile:
+        return non_verificata("il verificatore non ha dato una risposta leggibile")
+    if not problemi and str(giudizio.get("esito", "")).lower() == "ok":
+        return bozza
+    if fermo():
+        controlli["esito"] = "da_controllare"
         return bozza
     avvisa("Critico: correggo la risposta")
-    finale = _pulisci(_parla(SISTEMA_CRITICO, richiesta + "\n\nPROBLEMI:\n- " + "\n- ".join(problemi or ["vedi sopra"]),
-                             secondo, url, timeout, False))
+    try:
+        finale = _pulisci(_parla(SISTEMA_CRITICO,
+                                 richiesta + "\n\nPROBLEMI:\n- " + "\n- ".join(problemi or ["vedi sopra"]),
+                                 secondo, url, timeout, False))
+    except ErroreOllama as e:
+        controlli.update({"esito": "da_controllare", "nota": f"il critico non ha risposto ({e})"})
+        return bozza
     controlli["ruoli"].append("critico")
     dopo = controlla_numeri(finale, bozza.traccia)
-    if not finale or len(dopo["non_trovati"]) > len(numeri["non_trovati"]):
-        # il critico ha peggiorato le cose: resta la bozza, con l'avviso dei numeri da controllare
+    migliora = bool(finale) and (not dopo["non_trovati"] or len(dopo["non_trovati"]) < len(numeri["non_trovati"]))
+    if not migliora:
+        # il critico non ha migliorato i numeri: resta la bozza, con l'avviso dei numeri da controllare
         controlli["esito"] = "da_controllare"
         return bozza
     controlli.update({"numeri": dopo, "corretta": True, "esito": "ok" if not dopo["non_trovati"] else "da_controllare"})

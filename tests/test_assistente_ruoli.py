@@ -40,7 +40,7 @@ def test_numeri_italiani_date_anni_e_percentuali():
 
 
 def test_arrotondamenti_accettati():
-    traccia = [{"risultato": {"v": 0.12345, "w": 1234.5678}, "argomenti": {}}]
+    traccia = [{"risultato": {"rendimento": 0.12345, "w": 1234.5678}, "argomenti": {}}]
     assert assistente.controlla_numeri("Rende il 12,3% e vale 1.234,57 €, circa 1.235 €.", traccia)["non_trovati"] \
         == []
     assert assistente.controlla_numeri("Rende il 12,9%.", traccia)["non_trovati"] == ["12,9%"]
@@ -151,7 +151,8 @@ def test_pagina_assistente(qtbot, ollama_finto, skill_fissa):
     assert not p.pulsante_invia.isEnabled()
     qtbot.waitUntil(lambda: p._lavoro is None, timeout=10000)
     testo = p.chat.toPlainText()
-    assert "Simula la crescita" in testo and "12.345,67" in testo and "Controllato: 1 numeri su 1" in testo
+    assert "Simula la crescita" in testo and "12.345,67" in testo and "presenti nei dati dell'app: 1 su 1" in testo
+    assert "Verificata" in testo
     assert "Fonti:" in testo and p.pulsante_invia.isEnabled()
     # Ollama spento: messaggio chiaro, la domanda si può rifare
     ollama_finto.copione = [(500, {"error": "guasto"})]
@@ -172,3 +173,92 @@ def test_pagina_senza_ollama(qtbot, monkeypatch):
     p.show()
     qtbot.waitUntil(lambda: "ollama.com" in p.stato_ollama.text(), timeout=8000)
     assert not p.pulsante_invia.isEnabled() and p.invia("ciao") is None
+
+
+def test_segno_unita_e_formati():
+    dati_ = [{"risultato": {"ENI": {"variazione_pct": -5.2, "prezzo": 14.2, "volatilita_annua_pct": 27.0},
+                            "utile_eur": 500.0, "valore_eur": 1950.0, "capitale": 2500000.0}, "argomenti": {}}]
+    c = assistente.controlla_numeri
+    assert c("ENI è salito del 5,2%.", dati_)["non_trovati"] == ["5,2%"]            # verso sbagliato
+    assert c("ENI è sceso del 5,2%.", dati_)["non_trovati"] == []
+    assert c("Hai perso −500 €.", dati_)["non_trovati"] == ["-500"]
+    assert c("La volatilità è il 14,2%.", dati_)["non_trovati"] == ["14,2%"]        # 14,2 è un prezzo
+    assert c("La volatilità è il 27%.", dati_)["non_trovati"] == []
+    assert c("Il portafoglio vale 1.950 €.", dati_)["totale"] == 1                  # non è un anno
+    assert c("Capitale di 2,5 milioni.", dati_)["non_trovati"] == []
+    assert c("Vale 1,950.00 euro.", dati_)["non_trovati"] == []                     # all'inglese
+    assert c("Il 22 dicembre l'S&P 500 e il FTSE MIB erano aperti.", dati_)["totale"] == 0
+    assert c("Lo stop è a 9 € e il prezzo a 11 €.", dati_)["totale"] == 2           # piccoli con unità: controllati
+
+
+def test_solo_ollama_su_questo_computer(monkeypatch):
+    assert assistente.indirizzo_permesso("http://127.0.0.1:11434")
+    assert assistente.indirizzo_permesso("http://localhost:11434")
+    assert not assistente.indirizzo_permesso("http://ollama.example.com:11434")
+    assert not assistente.indirizzo_permesso("http://8.8.8.8:11434")
+    assert not assistente.indirizzo_permesso("http://192.168.1.5:11434")
+    monkeypatch.setenv("LOCALFINANCE_OLLAMA_RETE_LOCALE", "1")
+    assert assistente.indirizzo_permesso("http://192.168.1.5:11434")
+    assert not assistente.indirizzo_permesso("http://8.8.8.8:11434")
+    monkeypatch.setenv("OLLAMA_HOST", "http://ollama.example.com")
+    with pytest.raises(assistente.ErroreOllama, match="solo con Ollama su questo computer"):
+        assistente.modelli_disponibili()
+
+
+def test_verificatore_illeggibile_o_spento_resta_la_bozza(ollama_finto, skill_fissa):
+    ollama_finto.copione = [
+        _chiamata("simula_scenari", {"strumento": "DEMO · Crescita"}),
+        _risposta("Il valore tipico è 12.345,67 €."),
+        _risposta("boh"), _risposta("{}"),
+    ]
+    r = assistente.chiedi_con_verifica([{"role": "user", "content": "x"}], "qwen3:8b")
+    assert r.controlli["esito"] == "non_verificato" and "leggibile" in r.controlli["nota"]
+    ollama_finto.copione = [
+        _chiamata("simula_scenari", {"strumento": "DEMO · Crescita"}),
+        _risposta("Il valore tipico è 12.345,67 €."),
+        (500, {"error": "out of memory"}),
+    ]
+    r = assistente.chiedi_con_verifica([{"role": "user", "content": "x"}], "qwen3:8b")
+    assert r.testo == "Il valore tipico è 12.345,67 €." and r.controlli["esito"] == "non_verificato"
+
+
+def test_critico_che_sostituisce_un_errore_con_un_altro_scartato(ollama_finto, skill_fissa):
+    ollama_finto.copione = [
+        _chiamata("simula_scenari", {"strumento": "DEMO · Crescita"}),
+        _risposta("Il valore tipico è 15.000 €."),
+        _risposta(json.dumps({"esito": "da_correggere", "problemi": ["numero sbagliato"]})),
+        _risposta("Il valore tipico è 16.000 €."),
+    ]
+    r = assistente.chiedi_con_verifica([{"role": "user", "content": "x"}], "qwen3:8b")
+    assert r.testo == "Il valore tipico è 15.000 €." and r.controlli["esito"] == "da_controllare"
+
+
+def test_interrotta_resta_la_bozza(ollama_finto, skill_fissa):
+    ollama_finto.copione = [
+        _chiamata("simula_scenari", {"strumento": "DEMO · Crescita"}),
+        _risposta("Il valore tipico è 12.345,67 €."),
+    ]
+    r = assistente.chiedi_con_verifica([{"role": "user", "content": "x"}], "qwen3:8b", annullato=lambda: True)
+    assert r.controlli["esito"] == "non_verificato" and len(ollama_finto.richieste) == 2
+
+
+def test_pagina_interrompi(qtbot, ollama_finto, skill_fissa, monkeypatch):
+    import threading
+    from localfinance.pagina_assistente import PaginaAssistente
+    from localfinance.preferenze import Preferenze
+    p = PaginaAssistente(Preferenze())
+    qtbot.addWidget(p)
+    p.show()
+    qtbot.waitUntil(lambda: p.scelta_modello.count() == 2, timeout=5000)
+    via = threading.Event()
+    vero = assistente.chiedi_con_verifica
+    monkeypatch.setattr(assistente, "chiedi_con_verifica", lambda *a, **k: (via.wait(5), vero(*a, **k))[1])
+    ollama_finto.copione = [_risposta("Ciao!")]
+    p.invia("prima")
+    assert p.pulsante_interrompi.isVisible() and not p.pulsante_nuova.isEnabled()
+    p.interrompi()
+    assert p._lavoro is None and p.pulsante_invia.isEnabled() and "interrotta" in p.chat.toPlainText()
+    assert p.messaggi == []
+    via.set()
+    qtbot.waitUntil(lambda: not p._abbandonati, timeout=8000)
+    assert "Ciao!" not in p.chat.toPlainText()               # la risposta abbandonata non compare
