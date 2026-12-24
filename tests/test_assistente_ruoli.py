@@ -262,3 +262,12 @@ def test_pagina_interrompi(qtbot, ollama_finto, skill_fissa, monkeypatch):
     via.set()
     qtbot.waitUntil(lambda: not p._abbandonati, timeout=8000)
     assert "Ciao!" not in p.chat.toPlainText()               # la risposta abbandonata non compare
+
+
+def test_ollama_host_zero_e_ipv6(monkeypatch):
+    monkeypatch.setenv("OLLAMA_HOST", "0.0.0.0")
+    assert assistente.url_base() == "http://127.0.0.1:11434"
+    monkeypatch.setenv("OLLAMA_HOST", "0.0.0.0:12345")
+    assert assistente.url_base() == "http://127.0.0.1:12345"
+    monkeypatch.setenv("OLLAMA_HOST", "::1")
+    assert assistente.url_base() == "http://[::1]:11434" and assistente.indirizzo_permesso(assistente.url_base())

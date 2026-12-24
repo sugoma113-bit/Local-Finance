@@ -284,7 +284,8 @@ def _stato_dalle_operazioni(percorso) -> dict | None:
             "prezzo": _num(r["prezzo"]), "prezzo_medio": _num(r["prezzo_medio"]),
             "prezzo_provvisorio": f"prezzo {ora}, provvisorio" if isinstance(ora, str) and ora else None,
             "valore_eur": _num(r["valore_eur"]), "guadagno_eur": _num(r["guadagno_eur"]),
-            "guadagno_pct": _pct(r["guadagno_pct"]), "oggi_pct": _pct(r["oggi_pct"]), "peso_pct": _pct(r["peso"]),
+            "guadagno_pct": _pct(r["guadagno_pct"], 2), "oggi_pct": _pct(r["oggi_pct"], 2),
+            "peso_pct": _pct(r["peso"]),
             "stato_stop": r["codice_stop"], "livello_stop": _num(r["livello_stop"]),
             "distanza_dallo_stop_pct": _pct(r["scarto_stop"]),
         })
@@ -295,7 +296,7 @@ def _stato_dalle_operazioni(percorso) -> dict | None:
             "guadagno_totale_eur": _num(t["guadagno_totale"]), "guadagno_totale_pct": _pct(t["guadagno_totale_pct"]),
             "guadagno_posizioni_aperte_eur": _num(t["guadagno_aperto"]),
             "guadagno_realizzato_eur": _num(t["realizzato"]), "dividendi_eur": _num(t["dividendi"]),
-            "oggi_eur": _num(t["oggi"]), "oggi_pct": _pct(t["oggi_pct"]),
+            "oggi_eur": _num(t["oggi"]), "oggi_pct": _pct(t["oggi_pct"], 2),
             "stop_raggiunti": t["stop"], "vicine_allo_stop": t["vicino"],
             "prezzi": (f"prezzi {t['ora_prezzi']}, provvisori" if t.get("ora_prezzi")
                        else f"chiusure al {t['ultimo_giorno']:%d/%m/%Y}" if t.get("ultimo_giorno") else None),

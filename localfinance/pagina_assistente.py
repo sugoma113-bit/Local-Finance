@@ -195,6 +195,7 @@ class PaginaAssistente(PaginaBase):
         self._ridisegna()
         lavoro = Lavoro(_esegui, list(self.messaggi), modello, self.casella_tre.isChecked(),
                         con_avanzamento=True, parent=self)
+        lavoro.solo_lettura = True   # alla chiusura dell'app non si aspetta Ollama
         lavoro.avanzamento.connect(lambda _a, _b, t: self.passo.setText(t + "…"))
         lavoro.finito.connect(self._risposta)
         lavoro.errore.connect(self._errore)
@@ -221,7 +222,7 @@ class PaginaAssistente(PaginaBase):
         lavoro.finished.connect(lambda l=lavoro: self._abbandonati.remove(l) if l in self._abbandonati else None)
         if self.messaggi and self.messaggi[-1].get("role") == "user":
             self.messaggi.pop()
-        self.voci.append(("errore", "Risposta interrotta.", {}))
+        self.voci.append(("nota", "Risposta interrotta.", {}))
         self._lavoro = None
         self.passo.setText("")
         self._abilita()
@@ -296,6 +297,8 @@ class PaginaAssistente(PaginaBase):
             corpo = html.escape(testo).replace("\n", "<br>")
             if chi == "tu":
                 blocchi.append(f"<p style='margin-top:14px'><b>Tu</b><br>{corpo}</p>")
+            elif chi == "nota":
+                blocchi.append(f"<p style='color:{t.testo_secondario}'>{corpo}</p>")
             elif chi == "errore":
                 blocchi.append(f"<p style='color:{t.rosso}'><b>Non riuscito</b><br>{corpo}</p>")
             else:

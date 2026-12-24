@@ -42,7 +42,7 @@ def test_ollama_non_raggiungibile():
 
 def test_errori_http(ollama_finto):
     ollama_finto.copione = [(404, {"error": "model 'x' not found"})]
-    with pytest.raises(assistente.ErroreOllama, match="not found"):
+    with pytest.raises(assistente.ErroreOllama, match="non è installato"):
         assistente.chiedi([{"role": "user", "content": "ciao"}], "x")
     ollama_finto.copione = [(400, {"error": "registry.ollama.ai/library/gemma3:4b does not support tools"})]
     with pytest.raises(assistente.ErroreOllama, match="non sa usare gli strumenti"):

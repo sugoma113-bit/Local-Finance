@@ -61,7 +61,9 @@ class Lavoro(QThread):
         scadenza = time.monotonic() + attesa_ms / 1000
         tutti = True
         for lavoro in lavori:
-            resta = max(0, int((scadenza - time.monotonic()) * 1000))
+            # i lavori che leggono soltanto (l'Assistente che aspetta Ollama) si staccano subito: nessun dato da
+            # salvare, inutile far aspettare la chiusura
+            resta = 0 if getattr(lavoro, "solo_lettura", False) else max(0, int((scadenza - time.monotonic()) * 1000))
             if not lavoro.wait(resta):
                 tutti = False
                 lavoro.setParent(None)

@@ -63,9 +63,17 @@ def url_base() -> str:
     v = os.environ.get("OLLAMA_HOST", "").strip() or "http://127.0.0.1:11434"
     if "://" not in v:
         v = "http://" + v
+    resto = v.split("://", 1)[1]
+    if resto.startswith("::1") or resto == "::" or resto.startswith(":::"):   # IPv6 senza parentesi quadre
+        porta = resto[4:] if resto.startswith("::1:") else ""
+        v = v.split("://", 1)[0] + "://[::1]" + (f":{porta}" if porta else "")
+    p = urlparse(v)
+    if p.hostname in ("0.0.0.0", "::"):   # «tutte le schede di rete» sul server = questo computer per chi chiede
+        v = f"{p.scheme}://127.0.0.1" + (f":{p.port}" if p.port else "")
     p = urlparse(v)
     if p.port is None:
-        v = f"{p.scheme}://{p.hostname}:11434"
+        host = f"[{p.hostname}]" if ":" in (p.hostname or "") else p.hostname
+        v = f"{p.scheme}://{host}:11434"
     return v.rstrip("/")
 
 
@@ -124,7 +132,9 @@ def _richiesta(percorso: str, corpo: dict | None = None, url: str | None = None,
             spiegazione = "Il PC non ha abbastanza memoria per questo modello: scegline uno più piccolo. "
         elif "not found" in str(dettaglio).lower():
             spiegazione = "Il modello non è installato: scaricalo con «ollama pull» o scegline un altro. "
-        raise ErroreOllama(f"{spiegazione}Ollama ha risposto con un errore ({e.code}). {dettaglio}".strip()) from e
+        if spiegazione:   # spiegato in italiano: il testo tecnico di Ollama finisce solo nel registro
+            raise ErroreOllama(spiegazione.strip()) from e
+        raise ErroreOllama(f"Ollama ha risposto con un errore ({e.code}). {dettaglio}".strip()) from e
     except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
         raise ErroreOllama(
             "Non riesco a contattare Ollama. Controlla che sia avviato "
