@@ -44,6 +44,9 @@ SEZIONI: tuple[Sezione, ...] = (
     Sezione("mercati", "Mercati", "world",
             "Preferiti, i più mossi e i titoli principali; ricerca di azioni ed ETF nei registri ufficiali (ESMA "
             "e SEC) e quadro economico: tassi, inflazione, rendimenti e cambi.", 7),
+    Sezione("assistente", "Assistente", "message-chatbot",
+            "Domande sui tuoi dati a un modello che gira sul tuo PC (Ollama), con tre ruoli che si controllano: "
+            "analista, verificatore e critico. Le fonti sono gli strumenti dell'app.", 11),
     Sezione("dati", "Dati", "database",
             "Strumenti salvati con fonte e stato, aggiunta di strumenti, importazione di file e verifica delle fonti.", 3),
     Sezione("impostazioni", "Impostazioni", "settings",

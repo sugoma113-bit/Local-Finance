@@ -636,6 +636,8 @@ def valuta(percorso=None) -> Valutazione:
     oggi_noti = con_cambio["oggi_eur"].dropna() if len(con_cambio) else pd.Series(dtype=float)
     base_oggi = float(con_cambio.loc[con_cambio["oggi_eur"].notna(), "valore_eur"].sum()) - float(oggi_noti.sum()) \
         if len(oggi_noti) else 0.0
+    if len(oggi_noti) and any(r["ora_prezzo"] for r in righe):
+        base_oggi = totale - float(oggi_noti.sum())   # seduta in corso: la percentuale è sull'intero portafoglio
     validi = {t: s for t, s in stato.items() if t not in esclusi and t not in esclusi_chiusi}
     dividendi_esclusi = sorted(t for t, s in validi.items() if s.get("dividendi_senza_cambio"))
     realizzato = sum(s["realizzato_eur"] for s in validi.values())

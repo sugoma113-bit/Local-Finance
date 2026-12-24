@@ -75,6 +75,20 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
             "«Prova dello stop» verifica uno stop-loss sullo storico di uno strumento.",
         ],
     ),
+    "assistente": (
+        "Domande sui tuoi dati a un modello che gira sul tuo PC con Ollama: nessun dato esce dal computer.",
+        [
+            "Serve Ollama (gratuito, ollama.com) con un modello di testo, per esempio «ollama pull qwen3:8b». "
+            "L'app lo trova da sola; «Aggiorna elenco» lo cerca di nuovo.",
+            "Controllo a tre ruoli: l'analista risponde usando gli strumenti dell'app (portafoglio, scenari, "
+            "schede); il programma controlla che ogni numero della risposta sia nei dati; il verificatore segnala "
+            "affermazioni non sostenute, consigli e ipotesi mancanti; il critico corregge la risposta solo se serve. "
+            "I modelli lavorano uno dopo l'altro, mai insieme: il PC regge, ma la risposta richiede più tempo.",
+            "Sotto ogni risposta: «Controllato: 5 numeri su 5 trovati nei dati» oppure «Da controllare» con i numeri "
+            "non trovati, e le fonti, cioè gli strumenti dell'app usati.",
+            "Non è consulenza finanziaria: l'assistente non dice cosa comprare o vendere.",
+        ],
+    ),
     "mercati": (
         "Tre schede: «Per te» (preferiti, i più mossi, titoli principali), la ricerca e il quadro economico.",
         [
@@ -143,6 +157,9 @@ NOVITA: list[tuple[str, list[str]]] = [
         "portafoglio e preferiti, poi l'intervallo si allunga. I prezzi della seduta non entrano nello storico: "
         "la sera arriva la chiusura ufficiale e li sostituisce.",
         "Si spegne in Impostazioni › Fonti, sotto Yahoo.",
+        "Nuova sezione Assistente: domande sui tuoi dati a un modello locale (Ollama). Con il controllo a tre ruoli "
+        "un verificatore ricontrolla numeri e affermazioni e un critico corregge la risposta se serve; sotto ogni "
+        "risposta vedi quanti numeri sono stati trovati nei dati e quali strumenti dell'app sono le fonti.",
     ]),
     ("0.15.5", [
         "Con la finestra stretta o il testo grande i pulsanti del periodo (1G…Max) non si schiacciano più: le date "

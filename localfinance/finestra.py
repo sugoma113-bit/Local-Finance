@@ -27,6 +27,7 @@ from .connessione import ControlloConnessione
 from .dialoghi import Dialoghi
 from .impostazioni import PaginaImpostazioni
 from .lavori import Lavoro
+from .pagina_assistente import PaginaAssistente
 from .pagina_analisi import PaginaAnalisi
 from .pagina_dati import PaginaDati, quando_leggibile, riadatta_tabelle
 from .avvisi_ui import PREFERENZA_NOTIFICHE, Notifiche, testo_notifica
@@ -237,6 +238,9 @@ class FinestraPrincipale(QMainWindow):
             elif s.chiave == "pianifica":
                 p = PaginaPianifica(self.preferenze)
                 self.pagina_pianifica = p
+            elif s.chiave == "assistente":
+                p = PaginaAssistente(self.preferenze)
+                self.pagina_assistente = p
             elif s.chiave == "mercati":
                 p = PaginaMercati(self.preferenze)
                 p.analizzaStrumento.connect(self.analizza_da_catalogo)

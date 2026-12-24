@@ -193,7 +193,7 @@ def _con_seduta(ticker: str, prezzi: pd.Series, percorso=None) -> tuple[pd.Serie
     if lv["precedente"]:
         s.loc[pd.Timestamp(lv["seduta"]) - pd.Timedelta(seconds=1)] = lv["precedente"]
     s.loc[pd.Timestamp(lv["seduta"])] = lv["prezzo"]
-    return s.sort_index(), f"(prezzo delle {lv['ora']:%H:%M} di oggi, provvisorio: seduta in corso)"
+    return s.sort_index(), f"(ultimo prezzo {lv['quando']}, provvisorio)"
 
 
 def controlla(percorso=None, oggi: date | None = None, segnali: dict[str, list[dict]] | None = None) -> list[dict]:
@@ -219,7 +219,9 @@ def controlla(percorso=None, oggi: date | None = None, segnali: dict[str, list[d
             prezzi = db.carica_prezzi(a["ticker"], percorso)
             prezzi, quando_seduta = _con_seduta(a["ticker"], prezzi[prezzi > 0], percorso)
             vero, testo = _stato(a, prezzi, posizioni.get(a["ticker"]), segnali.get(a["ticker"]), quando_seduta)
-            if vero and a["armato"]:
+            stesso_giorno = str(a.get("scattato_il") or "")[:10] == oggi.isoformat()
+            if vero and a["armato"] and not (quando_seduta and stesso_giorno):
+                # con i prezzi provvisori della seduta un avviso che si ripete scatta al massimo una volta al giorno
                 scattati.append({"uuid": a["uuid"], "ticker": a["ticker"], "testo": testo, "nota": a["nota"] or "",
                                  "condizione": descrivi(a)})
                 c.execute("UPDATE avvisi SET armato = 0, attivo = ?, scattato_il = ?, scattato_testo = ?, "
