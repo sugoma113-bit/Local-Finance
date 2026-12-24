@@ -362,7 +362,7 @@ class PaginaMercati(PaginaBase):
         ultimo = mercato.ultimo_aggiornamento()
         esito = mercato.ultimo_esito()
         if con_prezzo:
-            date_ = [r["data"] for r in principali if r.get("data")]
+            date_ = [r["data"] for r in principali if r.get("data") and not r.get("live")]
             recente = max(date_) if date_ else None
             quando = f"{ultimo[8:10]}/{ultimo[5:7]} alle {ultimo[11:16]}" if len(ultimo) >= 16 else "—"
             self.stato_prezzi.setText(

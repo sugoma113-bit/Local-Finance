@@ -570,7 +570,7 @@ def valuta(percorso=None) -> Valutazione:
             # Yahoo (l'ultima salvata può essere di qualche seduta fa). Il massimo per lo stop che lo segue resta
             # quello delle chiusure: un prezzo provvisorio non lo alza (il giorno dopo non potrebbe riscendere)
             precedente, prezzo, giorno = lv["precedente"] or prezzo, lv["prezzo"], lv["seduta"]
-            ora_prezzo = f"{lv['ora']:%H:%M}"
+            ora_prezzo = lv["quando"]   # «delle 15:42 di oggi» o «del 23/12 alle 17:45»
         # prezzi nella valuta della quotazione (es. AAPL in USD), costo nella valuta in cui hai pagato (es. EUR su
         # Trade Republic): il valore si converte con il cambio di oggi, il costo con quello del giorno di ogni operazione
         # senza storico il prezzo è quello dell'ultima operazione, nella sua valuta

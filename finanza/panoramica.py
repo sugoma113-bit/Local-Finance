@@ -71,7 +71,7 @@ def avvisi(v: Valutazione, oggi: date | None = None, segnali: dict[str, list[dic
     pos = v.posizioni
     for r in pos.to_dict("records"):
         ora = r.get("ora_prezzo")
-        provvisorio = (f" (prezzo delle {ora}, provvisorio: la seduta è in corso, verifica sul broker)"
+        provvisorio = (f" (prezzo {ora}, provvisorio: verifica sul broker)"
                        if isinstance(ora, str) and ora else "")
         if r["codice_stop"] == "stop":
             esito.append({"tipo": "stop", "livello": "rosso", "ticker": r["ticker"],

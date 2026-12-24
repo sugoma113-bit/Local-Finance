@@ -184,6 +184,11 @@ def serve_aggiornare(percorso=None, adesso: datetime | None = None) -> bool:
 
 # ----------------------------------------------------------------------------- scarico e lettura
 
+def _formato_rotto(e: ErroreFonte) -> bool:
+    testo = str(e).lower()
+    return e.codice in (400, 404, 410, 422) or "formato" in testo or "non valida" in testo
+
+
 def _conta(percorso, quante: int = 1) -> None:
     db.conta_richiesta(FONTE, percorso, quante=quante)
     db.conta_richiesta(PREFISSO_QUOTA + FONTE, percorso, quante=quante)
@@ -213,8 +218,13 @@ def aggiorna(percorso=None, adesso: datetime | None = None, scarica_gruppo=None,
                 trovati.update(scarica_gruppo(blocco))
             except ErroreFonte as e:
                 errore = str(e)
-                if not trovati:   # la richiesta di gruppo non va: da qui in poi una per titolo
+                # solo se la richiesta di gruppo non esiste più (formato cambiato, 400/404) si passa a una per
+                # titolo; con troppe richieste, server in difficoltà o rete assente si salta il giro e basta
+                if not trovati and _formato_rotto(e):
                     gruppo_ok = False
+                break
+            except Exception as e:  # noqa: BLE001 — una risposta strana non deve fermare l'app
+                errore = f"risposta inattesa di Yahoo ({type(e).__name__})"
                 break
     if not gruppo_ok:
         for s in simboli_:
@@ -227,6 +237,9 @@ def aggiorna(percorso=None, adesso: datetime | None = None, scarica_gruppo=None,
             try:
                 trovati.update(scarica_uno(s))
                 errore = ""
+            except (TypeError, ValueError, KeyError, AttributeError) as e:
+                errore = f"risposta inattesa di Yahoo ({type(e).__name__})"
+                continue
             except ErroreFonte as e:
                 errore = str(e)
                 if e.codice in (None, 429) or e.temporaneo:
@@ -267,11 +280,15 @@ def prezzo(ticker: str, percorso=None, adesso: datetime | None = None, _cache: d
     except (KeyError, TypeError, ValueError):
         return None
     oggi_it = orari_borse.ora_italiana(_adesso(adesso)).date()
-    if quando.date() != oggi_it or not p > 0:
-        return None   # vale solo per la seduta di oggi
+    if not p > 0 or quando.date() > oggi_it or quando.date() < oggi_it - timedelta(days=4):
+        return None
+    # dopo mezzanotte l'ultimo prezzo della seduta di ieri resta valido come chiusura provvisoria, finché non
+    # arriva la chiusura ufficiale (chi legge lo usa solo se è più recente dell'ultima chiusura salvata)
     prec = v.get("precedente")
     return {"prezzo": p, "precedente": float(prec) if prec else None, "valuta": v.get("valuta"),
-            "ora": quando, "seduta": quando.date()}
+            "ora": quando, "seduta": quando.date(), "di_oggi": quando.date() == oggi_it,
+            "quando": (f"delle {quando:%H:%M} di oggi" if quando.date() == oggi_it
+                       else f"del {quando:%d/%m} alle {quando:%H:%M}")}
 
 
 def tutti(percorso=None) -> dict:
@@ -303,4 +320,7 @@ def descrizione(percorso=None, adesso: datetime | None = None) -> str:
         return f"Prezzi della seduta fermi: richieste di oggi finite, riprendo domani{ultimo}."
     minuti = int(intervallo(percorso, ora, tickers).total_seconds() // 60)
     errore = f" · ultimo tentativo non riuscito: {e['errore']}" if e.get("errore") and not e.get("riusciti") else ""
-    return f"Prezzi della seduta ogni {minuti} min (Yahoo, {RITARDO}){ultimo}{errore}."
+    tutti_aperti = _aperti(seguiti(percorso), ora)
+    solo_tuoi = (" Per non finire le richieste di oggi si aggiornano portafoglio e preferiti; i titoli principali "
+                 "restano alla chiusura." if len(tickers) < len(tutti_aperti) else "")
+    return f"Prezzi della seduta ogni {minuti} min (Yahoo, {RITARDO}){ultimo}{errore}.{solo_tuoi}"

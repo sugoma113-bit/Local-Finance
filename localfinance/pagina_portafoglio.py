@@ -794,7 +794,10 @@ class PaginaPortafoglio(PaginaBase):
         parziale = t.get("parziale")
         self.valore_totale.setText(euro(t["valore"]) + (" *" if parziale else ""))
         if t.get("ora_prezzi"):   # seduta in corso: prezzi di Yahoo con ritardo di circa 15 minuti
-            quando = f" · prezzi delle {t['ora_prezzi']} di oggi ({intraday.RITARDO})"
+            ore = v.posizioni["ora_prezzo"] if len(v.posizioni) else []
+            altri = sum(1 for o in ore if not (isinstance(o, str) and o))
+            quando = (f" · prezzi {t['ora_prezzi']} ({intraday.RITARDO})"
+                      + (f"; {altri} alla chiusura (borsa non ancora aperta)" if altri else ""))
         else:
             quando = f" · prezzi al {t['ultimo_giorno']:%d/%m/%Y}" if t["ultimo_giorno"] else ""
         if t.get("esclusi"):
@@ -975,7 +978,7 @@ class PaginaPortafoglio(PaginaBase):
                 stop += f" · {prezzo(r['livello_stop'])}"
             suggerimento_prezzo = ("Prezzo dell'ultima operazione: manca lo storico dei prezzi."
                                    if r["prezzo_da_operazione"]
-                                   else f"Prezzo delle {r['ora_prezzo']} di oggi ({intraday.RITARDO})"
+                                   else f"Prezzo {r['ora_prezzo']} ({intraday.RITARDO})"
                                    if isinstance(r.get("ora_prezzo"), str) and r["ora_prezzo"]
                                    else f"Chiusura del {r['data_prezzo']:%d/%m/%Y}")
             celle = [

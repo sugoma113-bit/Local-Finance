@@ -427,7 +427,8 @@ def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
                                         else None)
         prima = s[s.index <= pd.Timestamp(lv["seduta"] - timedelta(days=7))] if len(s) else s
         r.update({"prezzo": lv["prezzo"], "data": lv["seduta"], "live": True, "motivo_vuoto": "",
-                  "etichetta": f"Alle {lv['ora']:%H:%M} · {intraday.RITARDO}",
+                  "etichetta": (f"Alle {lv['ora']:%H:%M} · {intraday.RITARDO}" if lv["di_oggi"]
+                                else f"Ultimo prezzo del {lv['seduta']:%d/%m} (provvisorio)"),
                   "oggi": lv["prezzo"] / chiusura - 1 if chiusura else None,
                   "settimana": float(lv["prezzo"] / prima.iloc[-1] - 1) if len(prima) and prima.iloc[-1] > 0
                   else None})

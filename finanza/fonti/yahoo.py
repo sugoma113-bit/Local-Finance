@@ -6,7 +6,8 @@ qualsiasi momento: per questo è sempre l'ultima riserva.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+import math
+from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import quote
 
 import pandas as pd
@@ -91,23 +92,46 @@ def _numero(x) -> float | None:
         v = float(x)
     except (TypeError, ValueError):
         return None
-    return v if v == v and v > 0 else None
+    return v if math.isfinite(v) and v > 0 else None
+
+
+def _istante(x) -> datetime | None:
+    """Ora UTC da un timestamp in secondi (o millisecondi); None se assurda (prima del 2000 o fra più di un giorno)."""
+    try:
+        t = float(x)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(t):
+        return None
+    if t > 1e11:   # millisecondi
+        t /= 1000
+    try:
+        quando = datetime.fromtimestamp(int(t), tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    if quando.year < 2000 or quando > datetime.now(timezone.utc) + timedelta(days=1):
+        return None
+    return quando
 
 
 def _ultimo_valido(tempi, valori) -> tuple[int | None, float | None]:
-    for t, v in zip(reversed(list(tempi or [])), reversed(list(valori or []))):
+    if not isinstance(tempi, list) or not isinstance(valori, list):
+        return None, None
+    for t, v in zip(reversed(tempi), reversed(valori)):
         n = _numero(v)
-        if n is not None and t is not None:
-            return int(t), n
+        if n is not None and _istante(t) is not None:
+            return t, n
     return None, None
 
 
 def _voce_seduta(simbolo: str, meta: dict, tempi, chiusure_) -> dict | None:
     """Un prezzo della seduta: ultimo scambio, ora (UTC), chiusura precedente e valuta, in unità intere."""
+    if not isinstance(meta, dict) or not simbolo or not isinstance(simbolo, str):
+        return None
     t, ultimo = _ultimo_valido(tempi, chiusure_)
     prezzo = _numero(meta.get("regularMarketPrice")) or ultimo
-    quando = meta.get("regularMarketTime") or t
-    if prezzo is None or not quando:
+    quando = _istante(meta.get("regularMarketTime")) or _istante(t)
+    if prezzo is None or quando is None:
         return None
     precedente = _numero(meta.get("previousClose")) or _numero(meta.get("chartPreviousClose"))
     valuta = str(meta.get("currency") or "").strip()
@@ -116,7 +140,7 @@ def _voce_seduta(simbolo: str, meta: dict, tempi, chiusure_) -> dict | None:
         precedente = precedente / 100 if precedente else None
         valuta = CENTESIMI[valuta.upper()]
     return {"simbolo": simbolo, "prezzo": prezzo, "precedente": precedente, "valuta": valuta.upper() or None,
-            "ora": datetime.fromtimestamp(int(quando), tz=timezone.utc)}
+            "ora": quando}
 
 
 def analizza_seduta(dati) -> dict[str, dict]:
@@ -127,26 +151,41 @@ def analizza_seduta(dati) -> dict[str, dict]:
     if not isinstance(dati, dict):
         raise ErroreFonte(f"{NOME} ha restituito un formato inatteso.")
 
+    def elenco(x) -> list:
+        return x if isinstance(x, list) else []
+
     def da_grafico(simbolo, g):
-        if not isinstance(g, dict):
+        # una voce rotta si salta: le altre restano buone
+        try:
+            meta = g.get("meta") if isinstance(g, dict) else None
+            if not isinstance(meta, dict):
+                return
+            ind = g.get("indicators") if isinstance(g.get("indicators"), dict) else {}
+            q = elenco(ind.get("quote"))
+            q = q[0] if q and isinstance(q[0], dict) else {}
+            voce = _voce_seduta(simbolo or meta.get("symbol"), meta, g.get("timestamp"), q.get("close"))
+        except (AttributeError, TypeError, ValueError, KeyError, IndexError):
             return
-        meta = g.get("meta") or {}
-        q = ((g.get("indicators") or {}).get("quote") or [{}])[0] or {}
-        voce = _voce_seduta(simbolo or meta.get("symbol"), meta, g.get("timestamp"), q.get("close"))
-        if voce and voce["simbolo"]:
+        if voce:
             esito[voce["simbolo"]] = voce
 
     if "spark" in dati:
-        for r in (dati["spark"] or {}).get("result") or []:
-            for g in r.get("response") or []:
-                da_grafico(r.get("symbol"), g)
+        spark = dati["spark"] if isinstance(dati["spark"], dict) else {}
+        for r in elenco(spark.get("result")):
+            if isinstance(r, dict):
+                for g in elenco(r.get("response")):
+                    da_grafico(r.get("symbol"), g)
     elif "chart" in dati:
-        for g in (dati["chart"] or {}).get("result") or []:
+        grafico = dati["chart"] if isinstance(dati["chart"], dict) else {}
+        for g in elenco(grafico.get("result")):
             da_grafico(None, g)
     else:
         for simbolo, v in dati.items():
             if isinstance(v, dict) and ("close" in v or "timestamp" in v):
-                voce = _voce_seduta(v.get("symbol") or simbolo, v, v.get("timestamp"), v.get("close"))
+                try:
+                    voce = _voce_seduta(v.get("symbol") or simbolo, v, v.get("timestamp"), v.get("close"))
+                except (TypeError, ValueError, KeyError):
+                    voce = None
                 if voce:
                     esito[voce["simbolo"]] = voce
     return esito

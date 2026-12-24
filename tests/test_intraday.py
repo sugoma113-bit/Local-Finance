@@ -321,3 +321,52 @@ def test_avvisi_usano_il_prezzo_della_seduta(yahoo_acceso):
     _scrivi_live("ENI.MI", 13.2, precedente=14.0)
     scattati = avvisi.controlla()
     assert len(scattati) == 1 and "provvisorio" in scattati[0]["testo"] and "13,20" in scattati[0]["testo"]
+
+
+def test_risposte_rotte_si_saltano_senza_fermare_il_giro():
+    t = _ts(APERTA)
+    buono = {"symbol": "ENI.MI", "response": [{"meta": {"currency": "EUR", "regularMarketPrice": 14.0,
+                                                        "regularMarketTime": t}}]}
+    rotti = [
+        {"symbol": "A.MI", "response": "testo"},
+        {"symbol": "B.MI", "response": [{"meta": "testo"}]},
+        {"symbol": "C.MI", "response": [{"meta": {"regularMarketPrice": 5, "regularMarketTime": "ieri"}}]},
+        {"symbol": "D.MI", "response": [{"meta": {"regularMarketPrice": float("inf"), "regularMarketTime": t}}]},
+        {"symbol": "E.MI", "response": [{"meta": {"regularMarketPrice": 5, "regularMarketTime": 10 ** 15}}]},
+        "non un dizionario",
+    ]
+    r = yahoo.analizza_seduta({"spark": {"result": [buono, *rotti]}})
+    assert list(r) == ["ENI.MI"]
+    ms = yahoo.analizza_seduta({"spark": {"result": [{"symbol": "F.MI", "response": [
+        {"meta": {"regularMarketPrice": 5, "regularMarketTime": t * 1000}}]}]}})
+    assert ms["F.MI"]["ora"] == APERTA                       # millisecondi riconosciuti
+    assert yahoo.analizza_seduta({"spark": {"result": "x"}}) == {}
+
+
+def test_troppe_richieste_non_spengono_il_gruppo(yahoo_acceso):
+    def occupato(s):
+        raise ErroreFonte("troppe richieste", 429)
+    uno = []
+    esito = intraday.aggiorna(adesso=APERTA, scarica_gruppo=occupato, scarica_uno=lambda s: uno.append(s) or {})
+    assert esito["gruppo"] is True and uno == []             # giro saltato, niente richieste una per titolo
+
+
+def test_eccezione_inattesa_non_ferma_e_salva_l_esito(yahoo_acceso):
+    def strano(s):
+        raise KeyError("x")
+    esito = intraday.aggiorna(adesso=APERTA, scarica_gruppo=strano)
+    assert esito["riusciti"] == 0 and "inattesa" in intraday.esito()["errore"]
+
+
+def test_dopo_mezzanotte_resta_come_chiusura_provvisoria(yahoo_acceso):
+    _chiusure_fino_a_ieri("ENI.MI", [10.0, 10.0])
+    ieri_sera = datetime.combine(_oggi_it() - timedelta(days=1), datetime.min.time()).replace(
+        hour=17, minute=45, tzinfo=timezone.utc) - timedelta(days=1)   # seduta di due giorni fa…
+    _scrivi_live("ENI.MI", 11.0, ora=ieri_sera)
+    assert not mercato.riga("ENI.MI").get("live")            # …più vecchia della chiusura salvata: ignorata
+    mercato.salva_quotazioni("ENI.MI", pd.Series([9.0], index=[pd.Timestamp(_oggi_it() - timedelta(days=3))]), "yahoo")
+    with db.connessione() as c:
+        c.execute("DELETE FROM quotazioni_brevi WHERE ticker = 'ENI.MI' AND data >= ?",
+                  ((_oggi_it() - timedelta(days=2)).isoformat(),))
+    r = mercato.riga("ENI.MI")
+    assert r.get("live") and "provvisorio" in r["etichetta"] and r["prezzo"] == 11.0
