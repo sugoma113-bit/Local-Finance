@@ -1,0 +1,15 @@
+OK
+cassaforte: ok
+esportazione Excel e CSV: ok
+copia con password e ripristino: ok
+BCE dal vivo: ok (cambio euro-dollaro 1.0678 del 23/12/2026)
+BCE BCE_DFR: 70 valori, ultimo 23/12/2026 (FM.B.U2.EUR.4F.KR.DFR.LEV)
+BCE BCE_ESTR: 1853 valori, ultimo 23/12/2026 (EST.B.EU000A2X2A25.WT)
+BCE BCE_EURIBOR3M: 335 valori, ultimo 30/11/2026 (FM.M.U2.EUR.RT.MM.EURIBOR3MD_.HSTA)
+BCE BCE_HICP: 335 valori, ultimo 30/11/2026 (HICP.M.U2.N.000000.4D0.ANR)
+BCE BCE_REND10: 5701 valori, ultimo 22/12/2026 (YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y)
+BCE BCE_BTP10: 335 valori, ultimo 30/11/2026 (IRS.M.IT.L.L40.CI.0000.EUR.N.Z)
+ESMA «Vanguard FTSE»: 40 risultati in 35.7 s; primo Vanguard FTSE Emerging Markets UCITS ETF (IE00B3VVMM84, CEOIES, 36 sedi) [Trovati 44 strumenti: ti mostro i 40 più…]
+ESMA «Ferrari»: 3 risultati in 2.9 s; primo Ferrari NV (NL0011585146, ESVUFN, 46 sedi)
+ESMA «IE00BK5BQT80»: 1 risultati in 0.7 s; primo Vanguard FTSE All-World UCITS ETF (IE00BK5BQT80, CEOGES, 40 sedi)
+ESMA «MSCI World»: 40 risultati in 16.5 s; primo HSBC MSCI World UCITS ETF EUR Hedged (Acc) (IE000QMIHY81, CEOGES, 33 sedi) [Trovati 330 strumenti: ti mostro i 40 pi…]
