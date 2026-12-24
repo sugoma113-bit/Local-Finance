@@ -10,7 +10,7 @@ from localfinance.sezioni import SEZIONI
 
 def test_ordine_del_menu():
     assert [s.chiave for s in SEZIONI][:7] == ["panoramica", "portafoglio", "bilancio", "analisi", "pianifica",
-                                               "mercati", "dati"]
+                                               "mercati", "assistente"]
 
 
 def test_panoramica_dove_vanno_i_soldi(qtbot, tmp_path):
