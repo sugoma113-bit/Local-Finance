@@ -78,9 +78,15 @@ _DA_CATEGORIA = {"ETF e fondi": "ETF azionario", "Obbligazioni": "ETF obbligazio
                  "Materie prime": "Oro e materie prime", "Cripto": "Cripto"}
 
 
+def _testo(x) -> str:
+    """Dalle tabelle possono arrivare NaN o None al posto di un testo vuoto."""
+    return x if isinstance(x, str) else ""
+
+
 def gruppo(ticker: str | None, tipo: str | None = None, nome: str | None = None) -> Gruppo | None:
     """Settore (azioni principali) o classe dello strumento; None se non si sa (simbolo neutro)."""
-    t = (ticker or "").strip().upper()
+    ticker, tipo, nome = _testo(ticker), _testo(tipo), _testo(nome)
+    t = ticker.strip().upper()
     if t not in PRINCIPALI and "-" in t and "." not in t:
         t_punto = t.replace("-", ".")   # classi di azioni USA scritte col trattino (BRK-B = BRK.B)
         if t_punto in PRINCIPALI:
@@ -127,12 +133,13 @@ def e_quadrato(g: Gruppo | None, tipo: str | None) -> bool:
     """ETF ed ETC quadrati, azioni tonde (anche senza settore)."""
     if g is not None:
         return g.quadrato
-    return (tipo or "").strip().upper() in ("ETF", "ETC", "ETP", "FONDO")
+    return _testo(tipo).strip().upper() in ("ETF", "ETC", "ETP", "FONDO")
 
 
 def lettere(ticker: str | None, nome: str | None = None) -> str:
     """Lettere del simbolo: la radice del ticker (ENI, ENEL, ISP; STLAM → STL); senza ticker le iniziali del nome."""
-    parti = (ticker or "").strip().upper().split(".")
+    ticker, nome = _testo(ticker), _testo(nome)
+    parti = ticker.strip().upper().split(".")
     radice = (parti[1] if parti[0] == "DEMO" and len(parti) > 1 else parti[0]).split("-")[0]   # DEMO.MONDO → MON
     radice = "".join(c for c in radice if c.isalnum())
     if radice and not (len(radice) == 12 and radice[:2].isalpha() and radice[2:].isalnum() and any(

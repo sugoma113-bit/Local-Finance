@@ -962,6 +962,8 @@ class PaginaPortafoglio(PaginaBase):
         grassetto = QFont(QApplication.font())
         grassetto.setWeight(QFont.Weight.DemiBold)
         for i, r in enumerate(pos.to_dict("records")):
+            if not isinstance(r.get("nome"), str):   # ISIN senza nome: pandas lo trasforma in NaN
+                r["nome"] = None
             nome = r["nome"] or r["ticker"]
             # il simbolo prima del nome: se la colonna si stringe si accorcia il nome, non il simbolo
             titolo = f"{r['ticker']} · {nome}" if r["nome"] else r["ticker"]

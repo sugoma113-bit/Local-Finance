@@ -627,6 +627,9 @@ def valuta(percorso=None) -> Valutazione:
             if not r["ora_prezzo"] and r["data_prezzo"] is not None and r["data_prezzo"] < oggi_it:
                 r["oggi_eur"] = r["oggi_pct"] = None
     pos = pd.DataFrame(righe, columns=COLONNE_VALUTAZIONE)
+    # un titolo senza nome (solo ISIN) resta None, non NaN: chi legge fa «nome or ticker»
+    pos["nome"] = pd.Series([x if isinstance(x, str) and x.strip() else None for x in pos["nome"]],
+                            index=pos.index, dtype=object)
     # i titoli senza nessun cambio (valore o costo NaN) restano fuori dai totali, che diventano «parziali»
     incompleti = {t for t, s in stato.items() if s.get("senza_cambio")}
     con_cambio = pos[pos["valore_eur"].notna() & pos["costo_eur"].notna() & ~pos["ticker"].isin(incompleti)] \

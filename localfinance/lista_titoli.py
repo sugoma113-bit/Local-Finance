@@ -74,7 +74,8 @@ class SimboloTitolo(QWidget):
         super().__init__()
         self.gruppo = settori.gruppo(r.get("ticker"), r.get("tipo"), r.get("nome"))
         self.quadrato = settori.e_quadrato(self.gruppo, r.get("tipo"))
-        self.lettere = settori.lettere(r.get("ticker") or r.get("codice"), r.get("nome"))
+        self.lettere = settori.lettere(r.get("ticker") if isinstance(r.get("ticker"), str) and r.get("ticker")
+                                       else r.get("codice"), r.get("nome"))
         self._tema = TEMI["B"]
         tipo = "ETF/ETC" if self.quadrato else "Azione"
         self.setToolTip(f"{tipo} · {settori.spiegazione(self.gruppo)}")

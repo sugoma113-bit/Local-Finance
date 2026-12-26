@@ -121,3 +121,22 @@ def test_titolo_di_londra_in_pence_non_scrive_nell_archivio():
     esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
     assert "VOD.L" in esiti["Prezzi di Londra in pence"].voci
     assert db.percorso_db().read_bytes() == prima
+
+
+def test_isin_senza_nome_con_altri_titoli_non_blocca_l_app(qtbot):
+    """K1: un ISIN senza nome accanto a titoli con nome (dati demo) faceva cadere la finestra."""
+    from localfinance.finestra import FinestraPrincipale
+    from tests.test_impostazioni import DialoghiFinti
+    _op("ENI.MI", "acquisto", 30, 10)
+    db.registra_strumento("ENI.MI", nome="Eni", fonte="stooq", valuta="EUR")
+    _op("IE00B4L5Y983", "acquisto", 20, 3, 90.0)
+    v = operazioni.valuta()
+    nomi = {r["ticker"]: r["nome"] for r in v.posizioni.to_dict("records")}
+    assert nomi["IE00B4L5Y983"] is None
+    f = FinestraPrincipale(controllo_connessione=False, dialoghi=DialoghiFinti(), copie_automatiche=False,
+                           controllo_aggiornamenti=False)
+    qtbot.addWidget(f)
+    f.vai_a("portafoglio", salva=False)
+    testi = [f.pagina_portafoglio.tabella.item(i, 0).text() for i in range(f.pagina_portafoglio.tabella.rowCount())]
+    assert "IE00B4L5Y983" in testi and not any("nan" in x for x in testi)
+    f.close()
