@@ -112,7 +112,7 @@ def _rilascio_da(dati: dict) -> Rilascio:
     if not isinstance(dati, dict):
         raise ValueError("non è un oggetto")
     if dati.get("prerelease") or dati.get("draft"):
-        raise ErroreAggiornamento("Non ci sono ancora versioni pubblicate.")
+        raise ErroreAggiornamento("Nessuna versione definitiva nuova.")
     assets = [a for a in (dati.get("assets") or []) if isinstance(a, dict)]
     setup = next((a for a in assets if re.match(r"LocalFinance-Setup-.*\.exe$", str(a.get("name", "")))), None)
     if setup is None or not str(setup.get("browser_download_url", "")).startswith(("https://", "http://")):

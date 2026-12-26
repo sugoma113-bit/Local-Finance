@@ -501,7 +501,7 @@ def test_versioni_di_prova_e_risposte_rotte_non_proposte(github):
         try:
             assert agg.controlla(timeout=5) is None
         except agg.ErroreAggiornamento as e:
-            assert "Non ci sono ancora" in str(e)
+            assert "Non ci sono ancora" in str(e) or "definitiva" in str(e)
     for rotta in ([1, 2], {**voce, "assets": [{"name": voce["assets"][0]["name"]}]},
                   {**voce, "assets": [{**voce["assets"][0], "size": "tanti"}]}):
         github.rotte[f"/repos/{agg.REPOSITORY}/releases/latest"] = (200, rotta)

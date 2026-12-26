@@ -158,17 +158,20 @@ def _prezzi(ops: pd.DataFrame, oggi: date, percorso=None) -> list[Esito]:
 
 def _valuta_senza_scrivere(percorso=None):
     from . import operazioni
-    operazioni.SOLO_LETTURA["attivo"] = True
+    operazioni.SOLO_LETTURA.attivo = True
     try:
         return operazioni.valuta(percorso)
     finally:
-        operazioni.SOLO_LETTURA["attivo"] = False
+        operazioni.SOLO_LETTURA.attivo = False
 
 
 def _cambi(v) -> list[Esito]:
     esiti = []
     if v.senza_cambio:
-        esclusi = list(v.totali.get("esclusi") or [])
+        mancanti = {db.normalizza_valuta(x) for x in v.senza_cambio}
+        esclusi = [r["ticker"] for r in v.posizioni.to_dict("records")
+                   if db.normalizza_valuta(r.get("valuta") or "") in mancanti
+                   or db.normalizza_valuta(r.get("valuta_operazioni") or "") in mancanti]
         esiti.append(Esito(ATTENZIONE, "Cambi mancanti",
                            f"Per {', '.join(v.senza_cambio)} non c'è un cambio in euro: questi titoli restano fuori "
                            "dai totali, che sono parziali. Premi «Aggiorna dati».", esclusi))
@@ -201,7 +204,8 @@ def _prezzi_delle_operazioni(ops: pd.DataFrame, percorso=None) -> list[Esito]:
     """Il prezzo di ogni acquisto o vendita confrontato con la chiusura salvata dello stesso giorno (stessa
     valuta). Trova frazionamenti (lo storico delle fonti è già rettificato), pence, valute e virgole sbagliate."""
     from . import operazioni
-    sospetti, frazionati = [], []
+    cambi = operazioni.Cambi(percorso)
+    sospetti, frazionati, prima_dei_cambi = [], [], []
     compravendite = ops[ops["tipo"].isin(["acquisto", "iniziale", "vendita"]) & (ops["prezzo"].fillna(0) > 0)]
     for t, g in compravendite.groupby("ticker"):
         if str(t).upper().startswith("DEMO"):
@@ -212,12 +216,22 @@ def _prezzi_delle_operazioni(ops: pd.DataFrame, percorso=None) -> list[Esito]:
             continue
         valuta_q = operazioni.valuta_titolo(t, percorso)
         for r in g.itertuples():
-            if (r.valuta or "EUR") != valuta_q:
-                continue
+            prezzo = float(r.prezzo)
+            valuta_op = r.valuta or "EUR"
+            if valuta_op != valuta_q:
+                # operazione in euro (Trade Republic) su un titolo in dollari: si porta il prezzo nella valuta del
+                # titolo al cambio di quel giorno; senza cambio di quel periodo la riga si salta
+                serie_c = [cambi.serie(v) for v in (valuta_op, valuta_q) if db.normalizza_valuta(v) != "EUR"]
+                if any(not len(x) for x in serie_c):
+                    continue
+                if any(pd.Timestamp(r.data) < x.index[0] for x in serie_c):
+                    prima_dei_cambi.append(f"{t} ({r.data:%d/%m/%Y})")
+                    continue
+                prezzo = prezzo * cambi.al(valuta_q, r.data) / cambi.al(valuta_op, r.data)
             prima = s[s.index <= pd.Timestamp(r.data)]
             if not len(prima) or (pd.Timestamp(r.data) - prima.index[-1]).days > 5:
                 continue
-            k = float(r.prezzo) / float(prima.iloc[-1])
+            k = prezzo / float(prima.iloc[-1])
             if RAPPORTO_PREZZO[0] <= k <= RAPPORTO_PREZZO[1]:
                 continue
             fattore = next((f for f in FRAZIONAMENTI if abs(k / f - 1) < 0.12), None)
@@ -228,6 +242,11 @@ def _prezzi_delle_operazioni(ops: pd.DataFrame, percorso=None) -> list[Esito]:
             else:
                 sospetti.append(f"{t} ({r.data:%d/%m/%Y}, {k:.2f} volte la chiusura)".replace(".", ","))
     esiti = []
+    if prima_dei_cambi:
+        esiti.append(Esito(ATTENZIONE, "Operazioni più vecchie dei cambi salvati",
+                           "Per queste date non c'è il cambio: l'app usa il primo disponibile, quindi il costo in euro "
+                           "è approssimato. «Aggiorna dati» scarica lo storico completo della BCE.",
+                           sorted(set(prima_dei_cambi))[:30]))
     if frazionati:
         esiti.append(Esito(PROBLEMA, "Possibili frazionamenti non registrati",
                            "Il prezzo pagato è un multiplo esatto della chiusura di quel giorno: le fonti mostrano "

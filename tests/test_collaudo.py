@@ -189,3 +189,24 @@ def test_una_verifica_che_si_blocca_non_ferma_le_altre(monkeypatch):
     monkeypatch.setattr(collaudo, "_prezzi_delle_operazioni", lambda *a: 1 / 0)
     esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
     assert "Verifica non riuscita: prezzi delle operazioni" in esiti and "Archivio integro" in esiti
+
+
+def test_frazionamento_con_operazione_in_euro_su_titolo_in_dollari():
+    db.salva_serie_macro("FX_USD", pd.Series([1.10] * 60, index=pd.date_range(
+        end=pd.Timestamp(OGGI), periods=60)))
+    _op("NVDA", "acquisto", 30, 1, 1090.0, "EUR")            # 1.090 € ≈ 1.200 $, prima del frazionamento 10:1
+    db.salva_prezzi("NVDA", pd.Series([120.0] * 40, index=pd.date_range(
+        end=pd.Timestamp(OGGI - timedelta(days=1)), periods=40)), sostituisci=True, fonte="tiingo")
+    db.registra_strumento("NVDA", nome="Nvidia", fonte="tiingo", valuta="EUR")
+    esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
+    assert any("NVDA" in v and "10:1" in v for v in esiti["Possibili frazionamenti non registrati"].voci)
+
+
+def test_operazione_piu_vecchia_dei_cambi():
+    db.salva_serie_macro("FX_USD", pd.Series([1.10] * 5, index=pd.date_range(end=pd.Timestamp(OGGI), periods=5)))
+    _op("AAPL", "acquisto", 60, 1, 140.0, "EUR")
+    db.salva_prezzi("AAPL", pd.Series([150.0] * 80, index=pd.date_range(
+        end=pd.Timestamp(OGGI - timedelta(days=1)), periods=80)), sostituisci=True, fonte="tiingo")
+    db.registra_strumento("AAPL", nome="Apple", fonte="tiingo", valuta="EUR")
+    esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
+    assert any("AAPL" in v for v in esiti["Operazioni più vecchie dei cambi salvati"].voci)
