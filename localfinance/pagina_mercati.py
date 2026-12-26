@@ -301,6 +301,7 @@ class PaginaMercati(PaginaBase):
     def _collega(self, lista: ListaTitoli) -> None:
         lista.apri.connect(lambda codice: codice and self.analizzaStrumento.emit(codice))
         lista.stella.connect(self.cambia_preferito)
+        lista.valutaLondra.connect(self.scegli_valuta_londra)
 
     # ---------------------------------------------------------------- per te
     def scegli_periodo_mossi(self, periodo: str) -> None:
@@ -330,6 +331,10 @@ class PaginaMercati(PaginaBase):
         self.aggiorna_home()
         if ora:
             self.preferitoAggiunto.emit(codice)
+
+    def scegli_valuta_londra(self, ticker: str, unita: str) -> None:
+        mercato.imposta_unita_londra(ticker, unita or None)
+        self.aggiorna_home()
 
     def _preferito_da_ricerca(self, codice: str) -> None:
         self.aggiorna_home()

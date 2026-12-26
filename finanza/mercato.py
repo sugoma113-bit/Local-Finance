@@ -398,19 +398,67 @@ def _valuta_quotazione(ticker: str, info: dict, borsa, percorso=None) -> str:
     return borsa.valuta if borsa else ""
 
 
+UNITA_LONDRA = db.UNITA_LONDRA
+unita_londra = db.unita_londra
+imposta_unita_londra = db.imposta_unita_londra
+
+
+def _fonte_brevi(ticker: str, percorso=None) -> str | None:
+    with db.connessione(percorso) as c:
+        r = c.execute("SELECT fonte FROM quotazioni_brevi WHERE ticker = ? ORDER BY data DESC LIMIT 1",
+                      (ticker,)).fetchone()
+    return r[0] if r else None
+
+
+def _unita_di_londra(ticker: str, s: pd.Series, info: dict, lv: dict | None, percorso=None) -> tuple[str | None, bool]:
+    """(valuta, da dividere per 100?) per un titolo di Londra, o (None, False) se non si sa. In ordine: la tua
+    scelta; Yahoo (dice la valuta); il prezzo della seduta di Yahoo a confronto; la valuta salvata della fonte;
+    le tue operazioni (il Portafoglio corregge da solo i pence)."""
+    scelta = unita_londra(ticker, percorso)
+    if scelta:   # i dati salvati sono già stati convertiti quando hai scelto (vedi db.imposta_unita_londra)
+        return ("GBP" if scelta == "GBX" else scelta), False
+    if lv and len(s) and lv.get("valuta"):
+        rapporto = float(s.iloc[-1]) / lv["prezzo"]
+        if 50 <= rapporto <= 200:
+            return lv["valuta"], True
+        if 0.5 <= rapporto <= 2:
+            return lv["valuta"], False
+    if info.get("valuta_fonte"):
+        return info["valuta_fonte"], False
+    if info.get("fonte") == "yahoo" or (not info and _fonte_brevi(ticker, percorso) == "yahoo"):
+        return "GBP", False   # Yahoo converte già i pence in sterline
+    with db.connessione(percorso) as c:
+        if c.execute("SELECT 1 FROM operazioni WHERE ticker = ? AND eliminato IS NULL LIMIT 1", (ticker,)).fetchone():
+            return None, False   # ci pensa il Portafoglio, che confronta con i prezzi delle tue operazioni
+    return None, False
+
+
 def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
     """Prezzo, data e variazioni (seduta precedente e 5 sedute) di un titolo; None dove manca il dato."""
     s = quotazioni(ticker, percorso)
     t = titolo(ticker)
     info = db.strumento(ticker, percorso) or {}
     lv = intraday.prezzo(ticker, percorso)
-    if len(s) and ticker.upper().endswith(".L") and lv and 50 <= float(s.iloc[-1]) / lv["prezzo"] <= 200:
-        s = s / 100   # chiusure di Londra in pence (fonti diverse da Yahoo): Yahoo dice il prezzo in sterline
+    londra = ticker.upper().endswith(".L")
+    valuta_londra, dividi = _unita_di_londra(ticker, s, info, lv, percorso) if londra else (None, False)
+    if dividi and len(s):
+        s = s / 100   # chiusure in pence (fonti diverse da Yahoo): si mostrano in sterline
     borsa = simboli.separa(ticker)[1]
     r = {"ticker": ticker, "nome": nome or (t.nome if t else "") or info.get("nome") or ticker,
          "tipo": tipo or (t.tipo if t else "") or info.get("tipo") or "",
          "area": t.area if t else "", "valuta": _valuta_quotazione(ticker, info, borsa, percorso),
-         "prezzo": None, "data": None, "oggi": None, "settimana": None, "etichetta": "", "motivo_vuoto": ""}
+         "prezzo": None, "data": None, "oggi": None, "settimana": None, "etichetta": "", "motivo_vuoto": "",
+         "londra": londra}
+    if londra and valuta_londra:
+        r["valuta"] = valuta_londra
+    elif londra and len(s):
+        with db.connessione(percorso) as c:
+            ha_operazioni = c.execute("SELECT 1 FROM operazioni WHERE ticker = ? AND eliminato IS NULL LIMIT 1",
+                                      (ticker,)).fetchone()
+        if not ha_operazioni:
+            # la fonte non dice se sono pence, sterline o dollari: meglio dirlo che indovinare
+            r["valuta"] = ""
+            r["valuta_da_confermare"] = True
     if len(s):
         r["prezzo"] = float(s.iloc[-1])
         r["data"] = s.index[-1].date()

@@ -142,7 +142,7 @@ def _prezzi(ops: pd.DataFrame, oggi: date, percorso=None) -> list[Esito]:
     if da_file:
         esiti.append(Esito(PROBLEMA, "Prezzi di Londra importati in pence",
                            "Questi prezzi vengono da un file e sembrano in pence: l'app non li corregge e il valore "
-                           "risulta 100 volte più alto. Reimporta il file con i prezzi in sterline (dividi per 100).",
+                           "risulta 100 volte più alto. Reimporta il file scegliendo la valuta «GBp – pence di sterlina».",
                            da_file))
     altri_pence = [t for t in pence if t not in da_file]
     if altri_pence:

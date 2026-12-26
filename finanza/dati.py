@@ -314,7 +314,11 @@ def _scarica(fonte: str, ticker: str, inizio: date | None, oggi: date, percorso,
     df = df[~df.index.duplicated(keep="last")].sort_index()
     df.index.name = "data"
     df = _ohlc.sistema(df)
-    if valuta_fonte is None and len(df) and _in_pence(ticker, float(df["chiusura"].iloc[-1]), percorso):
+    scelta = db.unita_londra(ticker, percorso) if str(ticker).upper().endswith(".L") else None
+    if valuta_fonte is None and scelta and scelta != "GBX":
+        valuta_fonte = scelta   # hai detto tu in che valuta sono i prezzi di questo titolo di Londra
+    if valuta_fonte is None and len(df) and (scelta == "GBX" or (
+            scelta is None and _in_pence(ticker, float(df["chiusura"].iloc[-1]), percorso))):
         for col in ("apertura", "massimo", "minimo", "chiusura"):
             df[col] = df[col] / 100
         valuta_fonte = "GBP"
@@ -567,7 +571,11 @@ def importa_csv_prezzi(
     if t in {n.upper() for n in SERIE_DEMO} or t == PORTAFOGLIO.upper():
         raise ErroreDati("Questo nome è riservato.")
     serie = leggi_csv_prezzi(file_o_percorso, str(file_o_percorso) if isinstance(file_o_percorso, (str,)) else "")
+    in_pence = str(valuta or "").strip().upper() in ("GBX", "GBP_PENCE", "GBPENCE") or str(valuta).strip() == "GBp"
+    if in_pence:   # prezzi di Londra in pence: si salvano in sterline, come quelli delle fonti
+        serie = serie / 100
+        valuta = "GBP"
     n = db.salva_prezzi(t, serie, percorso, sostituisci=True, fonte="csv")
     db.registra_strumento(t, nome=nome, valuta=valuta, fonte="csv", tipo=tipo, aggiornato=db.adesso(),
-                          percorso=percorso)
+                          valuta_fonte="GBP" if in_pence else None, percorso=percorso)
     return {"ticker": t, "stato": "importato", "nuovi": n, "ultimo": serie.index[-1].date(), "fonte": "csv"}

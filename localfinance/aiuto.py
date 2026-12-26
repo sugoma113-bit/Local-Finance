@@ -153,6 +153,13 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.17.1", [
+        "Titoli di Londra in Mercati: se la fonte non dice se i prezzi sono in pence, sterline o dollari (succede "
+        "con Yahoo spento) la riga mostra «valuta da confermare»; con il clic destro scegli tu la valuta, e la "
+        "scelta vale anche per lo storico e per gli scaricamenti successivi.",
+        "Importazione da file: nuova valuta «GBp – pence di sterlina» (i prezzi si dividono per 100); per un "
+        "titolo di Londra con prezzi alti l'app la propone da sola.",
+    ]),
     ("0.17.0", [
         "Dati › «Controlla i miei dati»: un collaudo dell'archivio sul tuo PC, senza rete e senza cambiare nulla. "
         "Trova vendite oltre le quote possedute, operazioni doppie o con data futura, titoli senza prezzi o fermi, "

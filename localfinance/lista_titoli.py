@@ -128,6 +128,7 @@ class TestoAccorciato(QLabel):
 class RigaTitolo(QFrame):
     apri = Signal(str)           # ticker (o ISIN se il simbolo non è ancora noto)
     stella = Signal(dict)        # la riga di cui cambiare il preferito
+    valutaLondra = Signal(str, str)   # ticker di Londra, unità dei prezzi scelta ("" = decide l'app)
 
     def __init__(self, r: dict, periodo: str = "oggi", preferito: bool = False, tema: Tema | None = None,
                  etichetta_comune: str = ""):
@@ -156,7 +157,9 @@ class RigaTitolo(QFrame):
                                         settori.etichetta(self.simbolo.gruppo)
                                         or ("ETF" if self.simbolo.quadrato else ""),
                                         "" if etichetta and etichetta == etichetta_comune else etichetta,
-                                        r.get("motivo_vuoto") or "") if x)
+                                        r.get("motivo_vuoto") or "",
+                                        "valuta da confermare (clic destro)" if r.get("valuta_da_confermare")
+                                        else "") if x)
         self.sotto = TestoAccorciato(sotto)
         self.sotto.setObjectName("dettaglioTitolo")
         nomi.addWidget(self.nome)
@@ -165,7 +168,8 @@ class RigaTitolo(QFrame):
         destra = QVBoxLayout()
         destra.setSpacing(3)
         p = r.get("prezzo")
-        self.prezzo = QLabel(f"{prezzo(p)} {r.get('valuta') or ''}".strip() if p is not None else "—")
+        valuta = "?" if r.get("valuta_da_confermare") else (r.get("valuta") or "")
+        self.prezzo = QLabel(f"{prezzo(p)} {valuta}".strip() if p is not None else "—")
         self.prezzo.setObjectName("prezzoTitolo")
         self.prezzo.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.variazione = QLabel(_variazione(r.get(periodo)))
@@ -174,8 +178,12 @@ class RigaTitolo(QFrame):
         destra.addWidget(self.prezzo)
         destra.addWidget(self.variazione, 0, Qt.AlignmentFlag.AlignRight)
         lay.addLayout(destra)
-        if r.get("data"):
-            self.setToolTip(f"Ultima chiusura del {r['data']:%d/%m/%Y}. Clic per aprirlo in Analisi.")
+        if r.get("valuta_da_confermare"):
+            self.setToolTip("La fonte non dice se questi prezzi di Londra sono in pence, sterline o dollari: clic "
+                            "destro per sceglierlo. Clic per aprirlo in Analisi.")
+        elif r.get("data"):
+            self.setToolTip(f"Ultima chiusura del {r['data']:%d/%m/%Y}. Clic per aprirlo in Analisi."
+                            + (" Clic destro per la valuta dei prezzi." if r.get("londra") else ""))
         else:
             self.setToolTip((r.get("motivo_vuoto") or "Prezzo non ancora scaricato") + ". Clic per aprirlo in Analisi.")
         self._periodo = periodo
@@ -205,6 +213,25 @@ class RigaTitolo(QFrame):
             f"QLabel#pillola {{ font-size: {base * 1.05:.1f}pt; color: {colore}; background: {t.sfondo};"
             f" border-radius: 6px; padding: 2px 8px; font-weight: 700; }}")
 
+    def contextMenuEvent(self, e) -> None:  # noqa: N802
+        """Per i titoli di Londra: in quale valuta sono scritti i prezzi, quando la fonte non lo dice."""
+        if not self.r.get("londra") or not self.r.get("ticker"):
+            return
+        from PySide6.QtWidgets import QMenu
+
+        from finanza import mercato
+        menu = QMenu(self)
+        menu.addSection("Prezzi di questo titolo in…")
+        scelta_ora = mercato.unita_londra(self.r["ticker"])
+        for codice, testo in mercato.UNITA_LONDRA.items():
+            a = menu.addAction(testo)
+            a.setCheckable(True)
+            a.setChecked(codice == scelta_ora)
+            a.triggered.connect(lambda _=False, c=codice: self.valutaLondra.emit(self.r["ticker"], c))
+        a = menu.addAction("Lascia decidere all'app")
+        a.triggered.connect(lambda: self.valutaLondra.emit(self.r["ticker"], ""))
+        menu.exec(e.globalPos())
+
     def mouseReleaseEvent(self, e) -> None:  # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
             self.apri.emit(self.r.get("ticker") or self.r.get("codice") or "")
@@ -217,6 +244,7 @@ class ListaTitoli(QWidget):
 
     apri = Signal(str)
     stella = Signal(dict)
+    valutaLondra = Signal(str, str)
 
     def __init__(self, vuoto: str = "", limite: int | None = None, intestazione: bool = True):
         super().__init__()
@@ -264,6 +292,7 @@ class ListaTitoli(QWidget):
             w = RigaTitolo(r, periodo, bool(chiavi & preferiti), self._tema, comune)
             w.apri.connect(self.apri.emit)
             w.stella.connect(self.stella.emit)
+            w.valutaLondra.connect(self.valutaLondra.emit)
             self._lay.addWidget(w)
             self.righe.append(w)
         if self._limite and len(righe) > self._limite:

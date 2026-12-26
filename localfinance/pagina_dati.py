@@ -428,7 +428,7 @@ class PaginaDati(PaginaBase):
             return False
         try:
             esito = dati.importa_csv_prezzi(d.simbolo(), str(file), nome=d.campo_nome.text().strip() or None,
-                                            valuta=d.campo_valuta.currentText())
+                                            valuta=d.valuta())
         except dati.ErroreDati as e:
             self.dialoghi.errore(self, "Importazione non riuscita", str(e))
             return False
@@ -633,11 +633,19 @@ class DialogoImporta(QDialog):
         self.campo_simbolo = QLineEdit(file.stem.split(" ")[0].upper()[:20])
         self.campo_nome = QLineEdit()
         self.campo_valuta = QComboBox()
-        self.campo_valuta.addItems(list(db.VALUTE))
+        for v in db.VALUTE:
+            self.campo_valuta.addItem(v, v)
+            if v == "GBP":   # i titoli di Londra sono spesso quotati in pence
+                self.campo_valuta.addItem("GBp – pence di sterlina (divido per 100)", "GBX")
         form.addRow("Simbolo o nome breve", self.campo_simbolo)
         form.addRow("Nome", self.campo_nome)
         form.addRow("Valuta", self.campo_valuta)
         lay.addLayout(form)
+        self._ultimo = float(serie.iloc[-1])
+        self.nota_pence = _etichetta("", "testoSecondario")
+        lay.addWidget(self.nota_pence)
+        self.campo_simbolo.textChanged.connect(self._proponi_pence)
+        self._proponi_pence()
         lay.addWidget(_etichetta("Se lo strumento esiste già, il suo storico viene sostituito da quello del file. "
                                  "Per aggiornarlo in futuro, importa un file più recente.", "testoSecondario"))
         self.errore = _etichetta("", "notaErrore")
@@ -651,6 +659,19 @@ class DialogoImporta(QDialog):
 
     def simbolo(self) -> str:
         return self.campo_simbolo.text().strip().upper()
+
+    def valuta(self) -> str:
+        return self.campo_valuta.currentData() or self.campo_valuta.currentText()
+
+    def _proponi_pence(self) -> None:
+        """Un titolo di Londra (.L) con prezzi alti è quasi sempre in pence: lo si propone, l'utente decide."""
+        sembra = self.simbolo().endswith(".L") and (
+            self._ultimo >= 50 or db.sembra_in_pence(self.simbolo(), self._ultimo))
+        if sembra and self.campo_valuta.currentData() in ("EUR", "GBP"):
+            self.campo_valuta.setCurrentIndex(self.campo_valuta.findData("GBX"))
+        self.nota_pence.setText(
+            "Titolo di Londra con prezzi alti: sembrano in pence. Se nel file sono già in sterline, scegli GBP."
+            if sembra else "")
 
     def _conferma(self) -> None:
         if not self.simbolo():

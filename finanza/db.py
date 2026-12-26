@@ -741,6 +741,55 @@ def sembra_in_pence(ticker: str, ultimo: float, percorso=None) -> bool:
     return 30 <= ultimo / mediano <= 300
 
 
+UNITA_LONDRA = {"GBX": "pence di sterlina (GBp)", "GBP": "sterline (GBP)", "USD": "dollari (USD)",
+                "EUR": "euro (EUR)"}
+IMPOSTAZIONE_UNITA_LONDRA = "mercato_unita_londra"   # JSON {ticker: unità} scelta da te per i titoli di Londra
+
+
+def _unita_salvate(percorso=None) -> dict:
+    import json
+    try:
+        v = json.loads(str(leggi_impostazione(IMPOSTAZIONE_UNITA_LONDRA, "{}", percorso) or "{}"))
+    except ValueError:
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def unita_londra(ticker: str, percorso=None) -> str | None:
+    """In che valuta sono scritti i prezzi di un titolo di Londra secondo te (None: decide l'app)."""
+    u = _unita_salvate(percorso).get(normalizza_ticker(ticker))
+    return u if u in UNITA_LONDRA else None
+
+
+def imposta_unita_londra(ticker: str, unita: str | None, percorso=None) -> None:
+    """Salva la tua scelta e converte una volta i prezzi già salvati (storico e quotazioni di Mercati): con
+    «pence» si dividono per 100, tornando da «pence» a un'altra scelta si rimoltiplicano. Gli scaricamenti
+    successivi seguono la scelta (dati._scarica)."""
+    import json
+    t = normalizza_ticker(ticker)
+    prima = unita_londra(t, percorso)
+    unita = unita if unita in UNITA_LONDRA else None
+    divisore = 1.0
+    if unita == "GBX" and prima != "GBX":
+        divisore = 100.0
+    elif prima == "GBX" and unita != "GBX":
+        divisore = 0.01
+    v = _unita_salvate(percorso)
+    if unita:
+        v[t] = unita
+    else:
+        v.pop(t, None)
+    with connessione(percorso) as c:
+        if divisore != 1.0:
+            c.execute("UPDATE prezzi SET chiusura = chiusura / ?, apertura = apertura / ?, massimo = massimo / ?, "
+                      "minimo = minimo / ? WHERE ticker = ?", (divisore, divisore, divisore, divisore, t))
+            c.execute("UPDATE quotazioni_brevi SET chiusura = chiusura / ? WHERE ticker = ?", (divisore, t))
+        c.execute("UPDATE strumenti SET valuta_fonte = ? WHERE ticker = ?",
+                  ("GBP" if unita == "GBX" else unita, t))
+        c.execute("INSERT OR REPLACE INTO impostazioni (chiave, valore) VALUES (?, ?)",
+                  (IMPOSTAZIONE_UNITA_LONDRA, json.dumps(v)))
+
+
 def correggi_pence(ticker: str, percorso=None) -> None:
     """Divide per 100 i prezzi salvati di un titolo di Londra riconosciuto in pence e segna la valuta GBP:
     così grafici, rendimenti e Analisi li vedono giusti anche senza riscaricarli."""
