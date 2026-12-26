@@ -218,6 +218,9 @@ def _prezzi_delle_operazioni(ops: pd.DataFrame, percorso=None) -> list[Esito]:
         for r in g.itertuples():
             prezzo = float(r.prezzo)
             valuta_op = r.valuta or "EUR"
+            serie_op = cambi.serie(valuta_op) if db.normalizza_valuta(valuta_op) != "EUR" else None
+            if serie_op is not None and len(serie_op) and pd.Timestamp(r.data) < serie_op.index[0]:
+                prima_dei_cambi.append(f"{t} ({r.data:%d/%m/%Y})")   # costo in euro con un cambio successivo
             if valuta_op != valuta_q:
                 # operazione in euro (Trade Republic) su un titolo in dollari: si porta il prezzo nella valuta del
                 # titolo al cambio di quel giorno; senza cambio di quel periodo la riga si salta
@@ -225,7 +228,8 @@ def _prezzi_delle_operazioni(ops: pd.DataFrame, percorso=None) -> list[Esito]:
                 if any(not len(x) for x in serie_c):
                     continue
                 if any(pd.Timestamp(r.data) < x.index[0] for x in serie_c):
-                    prima_dei_cambi.append(f"{t} ({r.data:%d/%m/%Y})")
+                    if f"{t} ({r.data:%d/%m/%Y})" not in prima_dei_cambi:
+                        prima_dei_cambi.append(f"{t} ({r.data:%d/%m/%Y})")
                     continue
                 prezzo = prezzo * cambi.al(valuta_q, r.data) / cambi.al(valuta_op, r.data)
             prima = s[s.index <= pd.Timestamp(r.data)]
@@ -237,10 +241,13 @@ def _prezzi_delle_operazioni(ops: pd.DataFrame, percorso=None) -> list[Esito]:
             fattore = next((f for f in FRAZIONAMENTI if abs(k / f - 1) < 0.12), None)
             if fattore and fattore not in (100,):
                 frazionati.append(f"{t} ({r.data:%d/%m/%Y}, circa {fattore}:1)")
-            elif 85 <= k <= 115 or 0.0085 <= k <= 0.0115:
+            elif (85 <= k <= 115 or 0.0085 <= k <= 0.0115) and str(t).upper().endswith(".L"):
                 sospetti.append(f"{t} ({r.data:%d/%m/%Y}, pence/sterline)")
+            elif 85 <= k <= 115 or 0.0085 <= k <= 0.0115:
+                sospetti.append(f"{t} ({r.data:%d/%m/%Y}, 100 volte diverso: virgola fuori posto?)")
             else:
-                sospetti.append(f"{t} ({r.data:%d/%m/%Y}, {k:.2f} volte la chiusura)".replace(".", ","))
+                volte = f"{k:.2f}".replace(".", ",")   # formato italiano solo sul numero, non sul simbolo
+                sospetti.append(f"{t} ({r.data:%d/%m/%Y}, {volte} volte la chiusura)")
     esiti = []
     if prima_dei_cambi:
         esiti.append(Esito(ATTENZIONE, "Operazioni più vecchie dei cambi salvati",

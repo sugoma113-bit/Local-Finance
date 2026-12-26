@@ -210,3 +210,17 @@ def test_operazione_piu_vecchia_dei_cambi():
     db.registra_strumento("AAPL", nome="Apple", fonte="tiingo", valuta="EUR")
     esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
     assert any("AAPL" in v for v in esiti["Operazioni più vecchie dei cambi salvati"].voci)
+
+
+def test_simbolo_col_punto_e_cambi_vecchi_nella_stessa_valuta():
+    db.salva_serie_macro("FX_USD", pd.Series([1.10] * 5, index=pd.date_range(end=pd.Timestamp(OGGI), periods=5)))
+    _op("KO", "acquisto", 60, 1, 60.0, "USD")
+    db.salva_prezzi("KO", pd.Series([60.0] * 80, index=pd.date_range(
+        end=pd.Timestamp(OGGI - timedelta(days=1)), periods=80)), sostituisci=True, fonte="tiingo")
+    db.registra_strumento("KO", nome="Coca-Cola", fonte="tiingo", valuta="USD")
+    _op("VWCE.DE", "acquisto", 20, 1, 50.0)
+    _prezzi("VWCE.DE", [100.0] * 40)
+    esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
+    assert any("KO" in v for v in esiti["Operazioni più vecchie dei cambi salvati"].voci)
+    voci = esiti["Prezzi delle operazioni lontani dalla chiusura"].voci
+    assert any("VWCE.DE" in v and "0,50 volte" in v for v in voci)
