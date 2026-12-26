@@ -491,3 +491,22 @@ def test_se_il_repository_e_privato_usa_quello_dei_rilasci(github):
         raise AssertionError("doveva dire che non ci sono versioni")
     except agg.ErroreAggiornamento as e:
         assert "Non ci sono ancora" in str(e)
+
+
+def test_versioni_di_prova_e_risposte_rotte_non_proposte(github):
+    github.pubblica("0.99.0")
+    voce = github.rotte[f"/repos/{agg.REPOSITORY}/releases/latest"][1]
+    for cambio in ({"tag_name": "v0.99.0-prova"}, {"prerelease": True}, {"draft": True}):
+        github.rotte[f"/repos/{agg.REPOSITORY}/releases/latest"] = (200, {**voce, **cambio})
+        try:
+            assert agg.controlla(timeout=5) is None
+        except agg.ErroreAggiornamento as e:
+            assert "Non ci sono ancora" in str(e)
+    for rotta in ([1, 2], {**voce, "assets": [{"name": voce["assets"][0]["name"]}]},
+                  {**voce, "assets": [{**voce["assets"][0], "size": "tanti"}]}):
+        github.rotte[f"/repos/{agg.REPOSITORY}/releases/latest"] = (200, rotta)
+        try:
+            agg.ultimo_rilascio(timeout=5)
+            raise AssertionError("doveva rifiutare la risposta")
+        except agg.ErroreAggiornamento as e:
+            assert "GitHub" in str(e) or "Setup" in str(e)

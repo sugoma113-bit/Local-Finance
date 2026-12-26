@@ -18,7 +18,11 @@ import pandas as pd
 from . import db
 
 OK, ATTENZIONE, PROBLEMA = "ok", "attenzione", "problema"
-SALTO_SOSPETTO = 0.5          # variazione di un giorno oltre il ±50%: probabile errore della fonte o frazionamento
+CALO_SOSPETTO = -0.3          # un giorno sotto il −30% (frazionamento 3:2 o 2:1) o sopra il +50% (raggruppamento,
+SALITA_SOSPETTA = 0.5         # errore della fonte): da guardare
+RAPPORTO_PREZZO = (0.8, 1.25)  # prezzo dell'operazione / chiusura dello stesso giorno: fuori è sospetto
+FRAZIONAMENTI = (2, 3, 4, 5, 8, 10, 15, 20, 25, 50)
+IMPORTO_ASSURDO = 1e9         # un'operazione da più di un miliardo è quasi sempre una virgola fuori posto
 PREZZI_VECCHI_GIORNI = 7      # posizione aperta senza prezzi da più di una settimana
 COPIA_VECCHIA_GIORNI = 14
 
@@ -104,7 +108,7 @@ def _prezzi(ops: pd.DataFrame, oggi: date, percorso=None) -> list[Esito]:
         q = sum((r.quantita or 0) * (-1 if r.tipo == "vendita" else 1) for r in g.itertuples())
         if q > 1e-9:
             aperti.append(t)
-    senza, vecchi, salti, pence = [], [], [], []
+    senza, vecchi, salti, pence, da_file = [], [], [], [], []
     for t in aperti:
         s = db.carica_prezzi(t, percorso)
         s = s[s > 0] if len(s) else s
@@ -116,11 +120,13 @@ def _prezzi(ops: pd.DataFrame, oggi: date, percorso=None) -> list[Esito]:
         if (oggi - ultimo).days > PREZZI_VECCHI_GIORNI and not str(t).upper().startswith("DEMO"):
             vecchi.append(f"{t} (ultimo {ultimo:%d/%m/%Y})")
         rend = s.pct_change().dropna()
-        strani = rend[rend.abs() > SALTO_SOSPETTO]
+        strani = rend[(rend < CALO_SOSPETTO) | (rend > SALITA_SOSPETTA)]
         if len(strani):
             salti.append(f"{t} ({strani.index[-1]:%d/%m/%Y}, {strani.iloc[-1]:+.0%})")
         if str(t).upper().endswith(".L") and db.sembra_in_pence(t, float(s.iloc[-1]), percorso):
             pence.append(t)
+            if (db.strumento(t, percorso) or {}).get("fonte") == "csv":
+                da_file.append(t)
     if senza:
         esiti.append(Esito(PROBLEMA, "Titoli posseduti senza prezzi",
                            "Valgono al prezzo dell'ultima operazione. Premi «Aggiorna dati» o, in Impostazioni › "
@@ -130,14 +136,20 @@ def _prezzi(ops: pd.DataFrame, oggi: date, percorso=None) -> list[Esito]:
                            "giorni: la fonte potrebbe non avere più il titolo, o il simbolo è cambiato.", vecchi))
     if salti:
         esiti.append(Esito(ATTENZIONE, "Salti di prezzo sospetti",
-                           f"Variazioni di un giorno oltre il ±{SALTO_SOSPETTO:.0%}: spesso un frazionamento delle "
-                           "azioni o un errore della fonte. Se è un frazionamento, le quantità vanno corrette.",
-                           salti))
-    if pence:
+                           f"Un giorno sotto il {CALO_SOSPETTO:.0%} o sopra il +{SALITA_SOSPETTA:.0%}: spesso un "
+                           "frazionamento delle azioni o un errore della fonte. Se è un frazionamento, le quantità "
+                           "vanno corrette.", salti))
+    if da_file:
+        esiti.append(Esito(PROBLEMA, "Prezzi di Londra importati in pence",
+                           "Questi prezzi vengono da un file e sembrano in pence: l'app non li corregge e il valore "
+                           "risulta 100 volte più alto. Reimporta il file con i prezzi in sterline (dividi per 100).",
+                           da_file))
+    altri_pence = [t for t in pence if t not in da_file]
+    if altri_pence:
         esiti.append(Esito(ATTENZIONE, "Prezzi di Londra in pence",
-                           "I prezzi salvati sembrano in pence rispetto alle tue operazioni: l'app li corregge "
-                           "quando valuta il portafoglio; se le tue operazioni sono in pence, scrivile in sterline.",
-                           pence))
+                           "I prezzi scaricati sembrano in pence rispetto alle tue operazioni: l'app li divide per "
+                           "100 quando valuta il portafoglio. Se invece sono le tue operazioni a essere in pence, "
+                           "scrivile in sterline.", altri_pence))
     if not esiti:
         esiti.append(Esito(OK, "Prezzi in ordine", f"{len(aperti)} titoli posseduti, tutti con prezzi recenti e "
                            "senza salti sospetti."))
@@ -153,29 +165,119 @@ def _valuta_senza_scrivere(percorso=None):
         operazioni.SOLO_LETTURA["attivo"] = False
 
 
-def _cambi(percorso=None) -> Esito:
-    try:
-        v = _valuta_senza_scrivere(percorso)
-    except Exception as e:  # noqa: BLE001 — il controllo deve dire cosa non va, non fermarsi
-        return Esito(PROBLEMA, "Il portafoglio non si calcola", f"Errore: {type(e).__name__}: {e}")
-    mancanti = list(v.totali.get("valute_senza_cambio") or [])
-    if mancanti:
-        return Esito(ATTENZIONE, "Cambi mancanti", "Per queste valute non c'è un cambio in euro: i totali sono "
-                     "parziali. Premi «Aggiorna dati».", mancanti)
-    return Esito(OK, "Portafoglio calcolato", f"{len(v.posizioni)} posizioni aperte, cambi presenti.")
+def _cambi(v) -> list[Esito]:
+    esiti = []
+    if v.senza_cambio:
+        esclusi = list(v.totali.get("esclusi") or [])
+        esiti.append(Esito(ATTENZIONE, "Cambi mancanti",
+                           f"Per {', '.join(v.senza_cambio)} non c'è un cambio in euro: questi titoli restano fuori "
+                           "dai totali, che sono parziali. Premi «Aggiorna dati».", esclusi))
+    if v.totali.get("dividendi_esclusi"):
+        esiti.append(Esito(ATTENZIONE, "Dividendi senza cambio",
+                           "Alcuni dividendi in valuta non hanno il cambio del loro giorno e restano fuori.",
+                           list(v.totali["dividendi_esclusi"])[:30]))
+    vecchi = v.totali.get("cambi_vecchi") or {}
+    if vecchi:
+        voci = [f"{k} ({d:%d/%m/%Y})" if hasattr(d, "strftime") else str(k)
+                for k, d in (vecchi.items() if isinstance(vecchi, dict) else [(x, None) for x in vecchi])]
+        esiti.append(Esito(ATTENZIONE, "Cambi vecchi", "L'ultimo cambio salvato ha più di qualche giorno: premi "
+                           "«Aggiorna dati».", voci))
+    if not esiti:
+        esiti.append(Esito(OK, "Portafoglio calcolato", f"{len(v.posizioni)} posizioni aperte, cambi presenti."))
+    return esiti
 
 
-def _stop(percorso=None) -> Esito:
-    try:
-        v = _valuta_senza_scrivere(percorso)
-    except Exception:  # noqa: BLE001
-        return Esito(OK, "Stop", "Non controllati: il portafoglio non si calcola (vedi sopra).")
+def _stop(v) -> Esito:
     sopra = [r["ticker"] for r in v.posizioni.to_dict("records")
              if r.get("livello_stop") and r.get("prezzo") and r["livello_stop"] > r["prezzo"] * 1.5]
     if sopra:
         return Esito(ATTENZIONE, "Stop molto sopra il prezzo", "Lo stop è oltre il 50% sopra il prezzo attuale: "
-                     "forse è scritto in un'altra valuta o con una virgola fuori posto.", sopra)
+                     "forse è scritto in un'altra valuta, con una virgola fuori posto, o c'è stato un frazionamento.",
+                     sopra)
     return Esito(OK, "Stop", "Nessuno stop fuori scala.")
+
+
+def _prezzi_delle_operazioni(ops: pd.DataFrame, percorso=None) -> list[Esito]:
+    """Il prezzo di ogni acquisto o vendita confrontato con la chiusura salvata dello stesso giorno (stessa
+    valuta). Trova frazionamenti (lo storico delle fonti è già rettificato), pence, valute e virgole sbagliate."""
+    from . import operazioni
+    sospetti, frazionati = [], []
+    compravendite = ops[ops["tipo"].isin(["acquisto", "iniziale", "vendita"]) & (ops["prezzo"].fillna(0) > 0)]
+    for t, g in compravendite.groupby("ticker"):
+        if str(t).upper().startswith("DEMO"):
+            continue
+        s = db.carica_prezzi(t, percorso)
+        s = s[s > 0] if len(s) else s
+        if not len(s):
+            continue
+        valuta_q = operazioni.valuta_titolo(t, percorso)
+        for r in g.itertuples():
+            if (r.valuta or "EUR") != valuta_q:
+                continue
+            prima = s[s.index <= pd.Timestamp(r.data)]
+            if not len(prima) or (pd.Timestamp(r.data) - prima.index[-1]).days > 5:
+                continue
+            k = float(r.prezzo) / float(prima.iloc[-1])
+            if RAPPORTO_PREZZO[0] <= k <= RAPPORTO_PREZZO[1]:
+                continue
+            fattore = next((f for f in FRAZIONAMENTI if abs(k / f - 1) < 0.12), None)
+            if fattore and fattore not in (100,):
+                frazionati.append(f"{t} ({r.data:%d/%m/%Y}, circa {fattore}:1)")
+            elif 85 <= k <= 115 or 0.0085 <= k <= 0.0115:
+                sospetti.append(f"{t} ({r.data:%d/%m/%Y}, pence/sterline)")
+            else:
+                sospetti.append(f"{t} ({r.data:%d/%m/%Y}, {k:.2f} volte la chiusura)".replace(".", ","))
+    esiti = []
+    if frazionati:
+        esiti.append(Esito(PROBLEMA, "Possibili frazionamenti non registrati",
+                           "Il prezzo pagato è un multiplo esatto della chiusura di quel giorno: le fonti mostrano "
+                           "lo storico già diviso per il frazionamento. Moltiplica la quantità e dividi il prezzo "
+                           "delle operazioni precedenti per lo stesso numero, altrimenti guadagno e stop sono "
+                           "sbagliati.", sorted(set(frazionati))))
+    if sospetti:
+        esiti.append(Esito(PROBLEMA, "Prezzi delle operazioni lontani dalla chiusura",
+                           "Il prezzo scritto nell'operazione è molto diverso dalla chiusura di quel giorno: "
+                           "controlla valuta, virgola e simbolo del titolo.", sorted(set(sospetti))[:30]))
+    if not esiti:
+        esiti.append(Esito(OK, "Prezzi delle operazioni", "Coerenti con le chiusure dei loro giorni."))
+    return esiti
+
+
+def _valute_e_tipi(ops: pd.DataFrame, percorso=None) -> list[Esito]:
+    from . import operazioni
+    esiti = []
+    diverse = sorted({f"{t} (operazioni in {v}, prezzi in {operazioni.valuta_titolo(t, percorso)})"
+                      for t, v in ops[["ticker", "valuta"]].drop_duplicates().itertuples(index=False)
+                      if v not in ("EUR", operazioni.valuta_titolo(t, percorso)) and not str(t).startswith("DEMO")})
+    if diverse:
+        esiti.append(Esito(ATTENZIONE, "Valuta da confermare",
+                           "Le operazioni sono in una valuta diversa da quella dei prezzi (succede con gli ETF di "
+                           "Londra quotati in dollari): controlla in quale valuta è quotato il titolo.", diverse))
+    solo_dividendi = sorted(set(ops.loc[ops["tipo"] == "dividendo", "ticker"]) -
+                            set(ops.loc[ops["tipo"].isin(["acquisto", "iniziale"]), "ticker"]))
+    if solo_dividendi:
+        esiti.append(Esito(ATTENZIONE, "Dividendi di titoli mai comprati",
+                           "Entrano nei totali, ma di solito manca l'acquisto o il simbolo è scritto in modo diverso.",
+                           solo_dividendi))
+    sconosciuti = sorted(set(ops.loc[~ops["tipo"].isin(list(operazioni.TIPI)), "tipo"].astype(str)))
+    if sconosciuti:
+        esiti.append(Esito(PROBLEMA, "Tipi di operazione sconosciuti", "Queste righe non vengono contate.",
+                           sconosciuti))
+    enormi = ops[(ops["quantita"].fillna(0) * ops["prezzo"].fillna(0)).abs() > IMPORTO_ASSURDO]
+    if len(enormi):
+        esiti.append(Esito(PROBLEMA, "Operazioni con importi enormi",
+                           "Più di un miliardo: quasi sempre una virgola fuori posto.",
+                           sorted({f"{r.ticker} ({r.data:%d/%m/%Y})" for r in enormi.itertuples()})))
+    return esiti
+
+
+def _date_illeggibili(percorso=None) -> Esito | None:
+    with _con(percorso) as c:
+        n = c.execute("SELECT COUNT(*) FROM operazioni WHERE eliminato IS NULL AND date(data) IS NULL").fetchone()[0]
+    if n:
+        return Esito(PROBLEMA, "Operazioni con data illeggibile",
+                     f"{n} operazioni hanno una data che non si legge e vengono ignorate: correggile o eliminale.")
+    return None
 
 
 def _movimenti(oggi: date, percorso=None) -> list[Esito]:
@@ -216,21 +318,46 @@ def _copie(oggi: date, copie: list | None) -> Esito:
 
 def controlla(percorso=None, oggi: date | None = None, copie: list | None = None) -> list[Esito]:
     """Tutte le verifiche, dalla più grave. Non modifica l'archivio e non usa la rete. copie: i file delle copie
-    automatiche (li trova l'interfaccia, che sa dove stanno)."""
+    automatiche (li trova l'interfaccia, che sa dove stanno). Se una verifica si blocca le altre continuano."""
     oggi = oggi or date.today()
     esiti = [_integrita(percorso)]
     if esiti[0].livello == PROBLEMA:
         return esiti
-    ops = _operazioni(percorso)
-    if len(ops):
-        esiti.append(_quantita_negative(ops))
-        esiti += _operazioni_strane(ops, oggi)
-        esiti += _prezzi(ops, oggi, percorso)
-        esiti.append(_cambi(percorso))
-        esiti.append(_stop(percorso))
-    else:
+
+    def prova(titolo: str, funzione, *argomenti):
+        try:
+            r = funzione(*argomenti)
+        except Exception as e:  # noqa: BLE001 — una verifica che si blocca non deve fermare le altre
+            esiti.append(Esito(PROBLEMA, f"Verifica non riuscita: {titolo}", f"{type(e).__name__}: {e}"))
+            return None
+        if r is None:
+            return None
+        esiti.extend(r if isinstance(r, list) else [r])
+        return r
+
+    prova("date", _date_illeggibili, percorso)
+    try:
+        ops = _operazioni(percorso)
+    except Exception as e:  # noqa: BLE001
+        ops = None
+        esiti.append(Esito(PROBLEMA, "Le operazioni non si leggono", f"{type(e).__name__}: {e}"))
+    if ops is not None and len(ops):
+        prova("quote", _quantita_negative, ops)
+        prova("operazioni", _operazioni_strane, ops, oggi)
+        prova("valute e tipi", _valute_e_tipi, ops, percorso)
+        prova("prezzi", _prezzi, ops, oggi, percorso)
+        prova("prezzi delle operazioni", _prezzi_delle_operazioni, ops, percorso)
+        try:
+            v = _valuta_senza_scrivere(percorso)
+        except Exception as e:  # noqa: BLE001
+            v = None
+            esiti.append(Esito(PROBLEMA, "Il portafoglio non si calcola", f"{type(e).__name__}: {e}"))
+        if v is not None:
+            prova("cambi", _cambi, v)
+            prova("stop", _stop, v)
+    elif ops is not None:
         esiti.append(Esito(OK, "Portafoglio", "Nessuna operazione salvata."))
-    esiti += _movimenti(oggi, percorso)
+    prova("movimenti", _movimenti, oggi, percorso)
     esiti.append(_copie(oggi, copie))
     ordine = {PROBLEMA: 0, ATTENZIONE: 1, OK: 2}
     return sorted(esiti, key=lambda e: ordine[e.livello])

@@ -22,6 +22,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +32,8 @@ from . import db, intraday, macro
 from .messaggi import per_utente
 from .numeri import DATA_MINIMA, VUOTI, deduci_formato, leggi_data, leggi_in_colonna, stile_colonna
 from .portafoglio import valuta_posizione
+
+log = logging.getLogger(__name__)
 
 TIPI = {"acquisto": "Acquisto", "vendita": "Vendita", "dividendo": "Dividendo", "iniziale": "Già posseduto"}
 COLONNE = ["uuid", "data", "ticker", "tipo", "quantita", "prezzo", "importo", "costi", "valuta", "conto", "nota",
@@ -50,7 +53,11 @@ def elenco(percorso=None) -> pd.DataFrame:
     with db.connessione(percorso) as c:
         df = pd.read_sql_query(
             f"SELECT {', '.join(COLONNE)} FROM operazioni WHERE eliminato IS NULL ORDER BY data, creato, rowid", c)
-    df["data"] = pd.to_datetime(df["data"]).dt.date
+    date_ = pd.to_datetime(df["data"], errors="coerce")
+    if date_.isna().any():   # una data illeggibile (archivio modificato a mano): la riga si ignora, il controllo
+        log.warning("%d operazioni con data illeggibile ignorate", int(date_.isna().sum()))   # dei dati la segnala
+        df, date_ = df[date_.notna()].reset_index(drop=True), date_[date_.notna()].reset_index(drop=True)
+    df["data"] = date_.dt.date
     for col in ("quantita", "prezzo", "importo", "costi"):
         df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
     df["costi"] = df["costi"].fillna(0.0)

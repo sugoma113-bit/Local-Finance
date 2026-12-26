@@ -403,6 +403,9 @@ def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
     s = quotazioni(ticker, percorso)
     t = titolo(ticker)
     info = db.strumento(ticker, percorso) or {}
+    lv = intraday.prezzo(ticker, percorso)
+    if len(s) and ticker.upper().endswith(".L") and lv and 50 <= float(s.iloc[-1]) / lv["prezzo"] <= 200:
+        s = s / 100   # chiusure di Londra in pence (fonti diverse da Yahoo): Yahoo dice il prezzo in sterline
     borsa = simboli.separa(ticker)[1]
     r = {"ticker": ticker, "nome": nome or (t.nome if t else "") or info.get("nome") or ticker,
          "tipo": tipo or (t.tipo if t else "") or info.get("tipo") or "",
@@ -418,7 +421,6 @@ def riga(ticker: str, nome: str = "", tipo: str = "", percorso=None) -> dict:
             r["oggi"] = float(s.iloc[-1] / s.iloc[-2] - 1)
         if len(s) >= 6 and s.iloc[-6] > 0:
             r["settimana"] = float(s.iloc[-1] / s.iloc[-6] - 1)
-    lv = intraday.prezzo(ticker, percorso)
     if lv and (r["data"] is None or lv["seduta"] > r["data"]) \
             and not (lv["valuta"] and r["valuta"] and lv["valuta"] != db.normalizza_valuta(r["valuta"])):
         # seduta in corso: ultimo prezzo (ritardo ~15 min) rispetto alla chiusura precedente data da Yahoo

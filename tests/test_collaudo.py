@@ -140,3 +140,52 @@ def test_isin_senza_nome_con_altri_titoli_non_blocca_l_app(qtbot):
     testi = [f.pagina_portafoglio.tabella.item(i, 0).text() for i in range(f.pagina_portafoglio.tabella.rowCount())]
     assert "IE00B4L5Y983" in testi and not any("nan" in x for x in testi)
     f.close()
+
+
+def test_cambi_mancanti_segnalati():
+    _op("AAPL", "acquisto", 30, 1, 150.0, "USD")
+    db.salva_prezzi("AAPL", pd.Series([150.0, 151.0], index=pd.date_range(
+        end=pd.Timestamp(OGGI - timedelta(days=1)), periods=2)), sostituisci=True, fonte="tiingo")
+    db.registra_strumento("AAPL", nome="Apple", fonte="tiingo", valuta="USD")
+    esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
+    assert "Cambi mancanti" in esiti and "AAPL" in esiti["Cambi mancanti"].voci
+
+
+def test_frazionamento_dal_prezzo_dell_operazione():
+    _op("NVDA.DE", "acquisto", 30, 1, 1200.0)                # comprata prima del frazionamento 10:1
+    _prezzi("NVDA.DE", [120.0] * 40)                         # storico già rettificato dalla fonte
+    esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
+    assert any("NVDA.DE" in v and "10:1" in v for v in esiti["Possibili frazionamenti non registrati"].voci)
+
+
+def test_valuta_tipi_dividendi_importi_e_date():
+    _op("IWDA.L", "acquisto", 30, 10, 100.0, "USD")
+    _prezzi("IWDA.L", [80.0] * 40)
+    db.registra_strumento("IWDA.L", nome="iShares World", fonte="stooq", valuta="GBP")
+    _diretta("ENEL.MI", 10, 0, 0.2, "dividendo")
+    _diretta("ISP.MI", 10, 1, 1.0, "regalo")
+    _diretta("ENI.MI", 10, 1e10, 1e3, "acquisto")
+    with db.connessione() as c:
+        c.execute("UPDATE operazioni SET data = 'boh' WHERE ticker = 'ISP.MI'")
+    esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
+    assert any("IWDA.L" in v for v in esiti["Valuta da confermare"].voci)
+    assert "ENEL.MI" in esiti["Dividendi di titoli mai comprati"].voci
+    assert any("ENI.MI" in v for v in esiti["Operazioni con importi enormi"].voci)
+    assert "Operazioni con data illeggibile" in esiti
+    assert len(operazioni.elenco()) >= 3                      # la riga illeggibile si ignora, l'app non cade
+
+
+def test_prezzi_di_londra_importati_in_pence():
+    _op("BP.L", "acquisto", 30, 100, 4.5, "GBP")
+    db.salva_prezzi("BP.L", pd.Series([450.0, 452.0], index=pd.date_range(
+        end=pd.Timestamp(OGGI - timedelta(days=1)), periods=2)), sostituisci=True, fonte="csv")
+    db.registra_strumento("BP.L", nome="BP", fonte="csv", valuta="GBP")
+    esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
+    assert "BP.L" in esiti["Prezzi di Londra importati in pence"].voci
+
+
+def test_una_verifica_che_si_blocca_non_ferma_le_altre(monkeypatch):
+    _op("ENI.MI", "acquisto", 30, 10)
+    monkeypatch.setattr(collaudo, "_prezzi_delle_operazioni", lambda *a: 1 / 0)
+    esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
+    assert "Verifica non riuscita: prezzi delle operazioni" in esiti and "Archivio integro" in esiti

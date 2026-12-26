@@ -102,9 +102,20 @@ def ultimo_rilascio(timeout: float = 15) -> Rilascio:
         if "Non ci sono ancora" not in str(e):
             raise
         dati = _leggi_json(f"{_base()}/repos/{RISERVA}/releases/latest", timeout)
-    assets = dati.get("assets") or []
-    setup = next((a for a in assets if re.match(r"LocalFinance-Setup-.*\.exe$", a.get("name", ""))), None)
-    if setup is None:
+    try:
+        return _rilascio_da(dati)
+    except (AttributeError, KeyError, TypeError, ValueError) as e:
+        raise ErroreAggiornamento("Risposta non valida da GitHub.") from e
+
+
+def _rilascio_da(dati: dict) -> Rilascio:
+    if not isinstance(dati, dict):
+        raise ValueError("non è un oggetto")
+    if dati.get("prerelease") or dati.get("draft"):
+        raise ErroreAggiornamento("Non ci sono ancora versioni pubblicate.")
+    assets = [a for a in (dati.get("assets") or []) if isinstance(a, dict)]
+    setup = next((a for a in assets if re.match(r"LocalFinance-Setup-.*\.exe$", str(a.get("name", "")))), None)
+    if setup is None or not str(setup.get("browser_download_url", "")).startswith(("https://", "http://")):
         raise ErroreAggiornamento("La versione pubblicata non contiene il Setup.")
     sha = None
     digest = str(setup.get("digest") or "")
@@ -125,8 +136,10 @@ def ultimo_rilascio(timeout: float = 15) -> Rilascio:
 
 
 def controlla(timeout: float = 15) -> Rilascio | None:
-    """La versione da proporre, o None se l'app è già aggiornata."""
+    """La versione da proporre, o None se l'app è già aggiornata. Mai una versione di prova («0.18.0-prova»)."""
     r = ultimo_rilascio(timeout)
+    if not re.fullmatch(r"\d+(\.\d+){1,3}", r.versione or ""):
+        return None
     return r if piu_recente(r.versione) else None
 
 

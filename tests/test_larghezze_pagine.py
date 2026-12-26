@@ -47,7 +47,7 @@ def _sporgenza(pagina) -> int:
 def test_nessuna_pagina_esce_a_destra_a_980(qtbot, carattere_ripristinato, dimensione):
     f = _finestra(qtbot, dimensione, 980)
     f.pagina["portafoglio"].alterna_demo()   # con le posizioni e i loro pulsanti
-    for chiave in ("panoramica", "portafoglio", "bilancio", "analisi", "mercati", "pianifica"):
+    for chiave in ("panoramica", "portafoglio", "bilancio", "analisi", "mercati", "pianifica", "dati", "assistente"):
         f.vai_a(chiave, salva=False)
         qtbot.wait(150)
         assert _sporgenza(f.pagina[chiave]) <= 0, (chiave, dimensione, _sporgenza(f.pagina[chiave]))

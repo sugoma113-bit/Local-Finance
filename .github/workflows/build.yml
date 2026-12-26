@@ -162,18 +162,23 @@ jobs:
           python strumenti/note_versione.py $versione installer\Output\note.md
           "nome=v$versione" >> $env:GITHUB_OUTPUT
       - name: Pubblicazione nella pagina dei rilasci
+        # Prima come bozza con i file, poi definitiva: l'app non vede mai una versione senza Setup. Il tag viene
+        # ricreato sul commit di questa build (la versione di prova con lo stesso nome viene sostituita), così
+        # Setup e codice del tag coincidono sempre.
         if: startsWith(github.ref, 'refs/heads/pubblica/')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.pubblica.outputs.nome }}
-          target_commitish: ${{ github.sha }}
-          name: Local Finance ${{ steps.pubblica.outputs.nome }}
-          body_path: installer/Output/note.md
-          prerelease: false
-          make_latest: "true"
-          files: |
-            installer/Output/LocalFinance-Setup-*.exe
-            installer/Output/LocalFinance-Setup-*.exe.sha256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.pubblica.outputs.nome }}"
+          $repo = "${{ github.repository }}"
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -eq 0) { gh release delete $tag --repo $repo --cleanup-tag --yes; if ($LASTEXITCODE -ne 0) { throw "Non riesco a togliere la versione di prova $tag" } }
+          $file = Get-ChildItem installer\Output\LocalFinance-Setup-*.exe, installer\Output\LocalFinance-Setup-*.exe.sha256 | ForEach-Object { $_.FullName }
+          gh release create $tag @file --repo $repo --target "${{ github.sha }}" --title "Local Finance $tag" --notes-file installer\Output\note.md --draft
+          if ($LASTEXITCODE -ne 0) { throw "Creazione della bozza non riuscita" }
+          gh release edit $tag --repo $repo --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw "Pubblicazione non riuscita" }
       - name: Copia nel repository pubblico dei soli rilasci
         if: startsWith(github.ref, 'refs/heads/pubblica/') && steps.pubblica.outputs.riserva == 'si'
         uses: softprops/action-gh-release@v2

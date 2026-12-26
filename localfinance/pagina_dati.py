@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QWidget,
     QApplication,
     QAbstractItemView,
     QComboBox,
@@ -36,6 +37,7 @@ from . import __version__
 from .lavori import Lavoro
 from .servizi import copie as srv_copie
 from .sezioni import PaginaBase, _etichetta, _riquadro
+from .widget_comuni import DueParti
 from .temi import TEMI, Tema
 
 
@@ -127,7 +129,6 @@ class PaginaDati(PaginaBase):
         self.corpo.addWidget(self.frase)
 
         f, lay = _riquadro()
-        pulsanti = QHBoxLayout()
         self.pulsante_aggiungi = QPushButton("Aggiungi strumento…")
         self.pulsante_aggiungi.setObjectName("principale")
         self.pulsante_aggiungi.clicked.connect(self.aggiungi)
@@ -137,10 +138,17 @@ class PaginaDati(PaginaBase):
         self.pulsante_aggiorna_uno.clicked.connect(self.aggiorna_selezionato)
         self.pulsante_elimina = QPushButton("Elimina lo strumento scelto")
         self.pulsante_elimina.clicked.connect(self.elimina_selezionato)
-        for b in (self.pulsante_aggiungi, self.pulsante_importa, self.pulsante_aggiorna_uno, self.pulsante_elimina):
-            pulsanti.addWidget(b)
-        pulsanti.addStretch(1)
-        lay.addLayout(pulsanti)
+        # due gruppi: con la finestra stretta o il testo grande il secondo va sotto invece di uscire a destra
+        gruppi = []
+        for coppia in ((self.pulsante_aggiungi, self.pulsante_importa),
+                       (self.pulsante_aggiorna_uno, self.pulsante_elimina)):
+            g = QWidget()
+            lg = QHBoxLayout(g)
+            lg.setContentsMargins(0, 0, 0, 0)
+            for b in coppia:
+                lg.addWidget(b)
+            gruppi.append(g)
+        lay.addWidget(DueParti(*gruppi, spazio=6, a_destra=False))
         self.vuoto = _etichetta(
             "Nessuno strumento ancora. Aggiungine uno con il simbolo (per esempio VWCE.DE o AAPL) o con il "
             "codice ISIN, oppure importa lo storico da un file.", "testoSecondario")
