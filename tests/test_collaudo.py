@@ -112,3 +112,12 @@ def test_pagina_dati_controllo(qtbot):
     assert "Vendite oltre le quote possedute" in p.esito_controllo.text()
     p.copia_rapporto()
     assert "Controllo dei dati di Local Finance" in QApplication.clipboard().text()
+
+
+def test_titolo_di_londra_in_pence_non_scrive_nell_archivio():
+    _op("VOD.L", "acquisto", 30, 100, 0.70, "GBP")
+    _prezzi("VOD.L", [71.0, 72.0])                           # in pence
+    prima = db.percorso_db().read_bytes()
+    esiti = _per_titolo(collaudo.controlla(oggi=OGGI, copie=[]))
+    assert "VOD.L" in esiti["Prezzi di Londra in pence"].voci
+    assert db.percorso_db().read_bytes() == prima

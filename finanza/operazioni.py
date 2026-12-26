@@ -496,6 +496,9 @@ def categoria(tipo: str | None, nome: str | None = "", ticker: str | None = None
     return "Altro"
 
 
+SOLO_LETTURA = {"attivo": False}   # il controllo dei dati valuta il portafoglio senza scrivere nell'archivio
+
+
 def _prezzi(ticker: str, percorso=None) -> pd.Series:
     s = db.carica_prezzi(ticker, percorso)
     s = s[s > 0]
@@ -503,7 +506,8 @@ def _prezzi(ticker: str, percorso=None) -> pd.Series:
     if len(s) and not info.get("valuta_fonte") and info.get("fonte") not in ("csv", FONTE_DEMO) \
             and db.sembra_in_pence(ticker, float(s.iloc[-1]), percorso):
         # prezzi di Londra salvati in pence: corretti una volta per tutte nell'archivio (grafici, Analisi, Pianifica)
-        db.correggi_pence(ticker, percorso)
+        if not SOLO_LETTURA["attivo"]:
+            db.correggi_pence(ticker, percorso)
         s = s / 100
         s.attrs["in_pence"] = True
     return s

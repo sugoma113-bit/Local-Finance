@@ -144,10 +144,18 @@ def _prezzi(ops: pd.DataFrame, oggi: date, percorso=None) -> list[Esito]:
     return esiti
 
 
-def _cambi(percorso=None) -> Esito:
+def _valuta_senza_scrivere(percorso=None):
     from . import operazioni
+    operazioni.SOLO_LETTURA["attivo"] = True
     try:
-        v = operazioni.valuta(percorso)
+        return operazioni.valuta(percorso)
+    finally:
+        operazioni.SOLO_LETTURA["attivo"] = False
+
+
+def _cambi(percorso=None) -> Esito:
+    try:
+        v = _valuta_senza_scrivere(percorso)
     except Exception as e:  # noqa: BLE001 — il controllo deve dire cosa non va, non fermarsi
         return Esito(PROBLEMA, "Il portafoglio non si calcola", f"Errore: {type(e).__name__}: {e}")
     mancanti = list(v.totali.get("valute_senza_cambio") or [])
@@ -158,9 +166,8 @@ def _cambi(percorso=None) -> Esito:
 
 
 def _stop(percorso=None) -> Esito:
-    from . import operazioni
     try:
-        v = operazioni.valuta(percorso)
+        v = _valuta_senza_scrivere(percorso)
     except Exception:  # noqa: BLE001
         return Esito(OK, "Stop", "Non controllati: il portafoglio non si calcola (vedi sopra).")
     sopra = [r["ticker"] for r in v.posizioni.to_dict("records")
