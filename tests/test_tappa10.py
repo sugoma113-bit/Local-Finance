@@ -470,3 +470,24 @@ def test_estratti_di_prova_sempre_mesi_interi(oggi, fine, tmp_path):
     assert es.fine_periodo(date.fromisoformat(oggi)) == date.fromisoformat(fine)
     m = es.movimenti(es.fine_periodo(date.fromisoformat(oggi)))
     assert sum("SAPORI DI MARE" in x.testo for x in m["poste"]) == 3  # un pranzo al mese, tre mesi interi
+
+
+# ------------------------------------------------------------------ aggiornamenti
+
+def test_aggiornamenti_dalla_pagina_dei_rilasci(github):
+    assert agg.REPOSITORY == "sugoma113-bit/Local-Finance"
+    github.pubblica("0.99.0")
+    assert agg.ultimo_rilascio(timeout=5).versione == "0.99.0"
+
+
+def test_se_il_repository_e_privato_usa_quello_dei_rilasci(github):
+    github.pubblica("0.99.0")
+    voce = github.rotte.pop(f"/repos/{agg.REPOSITORY}/releases/latest")
+    github.rotte[f"/repos/{agg.RISERVA}/releases/latest"] = voce
+    assert agg.ultimo_rilascio(timeout=5).versione == "0.99.0"
+    github.rotte.pop(f"/repos/{agg.RISERVA}/releases/latest")
+    try:
+        agg.ultimo_rilascio(timeout=5)
+        raise AssertionError("doveva dire che non ci sono versioni")
+    except agg.ErroreAggiornamento as e:
+        assert "Non ci sono ancora" in str(e)

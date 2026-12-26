@@ -78,7 +78,7 @@ def titoli_in_portafoglio(percorso=None) -> list[str]:
     with db.connessione(percorso) as c:
         righe = c.execute("SELECT ticker, SUM(CASE WHEN tipo IN ('acquisto', 'iniziale') THEN quantita "
                           "WHEN tipo = 'vendita' THEN -quantita ELSE 0 END) FROM operazioni "
-                          "GROUP BY ticker").fetchall()
+                          "WHERE eliminato IS NULL GROUP BY ticker").fetchall()
     return [t for t, q in righe if t and (q or 0) > 1e-9]
 
 

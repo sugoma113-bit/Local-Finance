@@ -55,18 +55,19 @@ prova con schermate di tutte le sezioni nei due temi e disinstallazione.
 ## Versioni di prova e versioni pubblicate
 
 - **Versione di prova**: un ramo `rilascio/<nome>` (es. `rilascio/v0.10.0-tappa10`) pubblica il Setup come
-  «pre-release» in questo repository privato.
+  «pre-release» nella pagina dei rilasci. L'app non la propone come aggiornamento.
 - **Versione pubblicata**: un ramo `pubblica/v<versione>` (deve coincidere con `localfinance/__init__.py`) pubblica
-  Setup, impronta `.sha256` e note (prese da `localfinance/aiuto.py`) nel repository **pubblico**
-  `sugoma113-bit/Local-Finance-rilasci`, da cui l'app controlla e scarica gli aggiornamenti. Il codice resta privato.
+  Setup, impronta `.sha256` e note (prese da `localfinance/aiuto.py`) come versione definitiva nella pagina dei
+  rilasci di questo repository: l'app la trova da sola (al massimo un controllo al giorno) e propone
+  l'aggiornamento, con copia di sicurezza prima di installare.
 
-Preparazione, una volta sola:
-1. Crea su GitHub il repository pubblico `Local-Finance-rilasci` spuntando «Add a README file» (serve almeno un
-   commit per poter creare le versioni).
+Se questo repository torna privato l'app non vede più le versioni: in quel caso serve il repository pubblico dei soli
+rilasci `sugoma113-bit/Local-Finance-rilasci`, che l'app controlla come riserva. Preparazione, una volta sola:
+1. Crea su GitHub il repository pubblico `Local-Finance-rilasci` spuntando «Add a README file».
 2. Crea un token «fine-grained» (Settings → Developer settings → Personal access tokens → Fine-grained tokens) con
    accesso al solo repository `Local-Finance-rilasci` e permesso **Contents: Read and write**.
-3. In questo repository privato: Settings → Secrets and variables → Actions → New repository secret, nome
-   `RILASCI_TOKEN`, valore il token.
+3. In questo repository: Settings → Secrets and variables → Actions → New repository secret, nome
+   `RILASCI_TOKEN`, valore il token. Da lì ogni versione pubblicata va anche nel repository dei rilasci.
 
 ## Riconoscimenti
 

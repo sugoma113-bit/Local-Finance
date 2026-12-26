@@ -1,8 +1,9 @@
 """Aggiornamenti dell'app: controllo della versione più recente, scaricamento verificato del Setup.
 
-Le versioni pubblicate stanno in un repository GitHub pubblico che contiene solo il Setup e le note
-(il codice resta privato). Il controllo è una semplice lettura: non viene inviato nessun dato
-dell'utente, solo la richiesta della pagina pubblica dei rilasci.
+Le versioni definitive stanno nella pagina dei rilasci del repository pubblico dell'app; se quel repository
+torna privato, l'app guarda il repository pubblico dei soli rilasci (Setup e note). Le versioni di prova
+non vengono proposte. Il controllo è una semplice lettura: non viene inviato nessun dato dell'utente, solo
+la richiesta della pagina pubblica dei rilasci.
 
 Ogni Setup è accompagnato dalla sua impronta SHA-256: se il file scaricato non corrisponde viene
 cancellato e l'aggiornamento non parte.
@@ -25,7 +26,8 @@ from pathlib import Path
 
 from .. import NOME_APP, __version__
 
-REPOSITORY = "sugoma113-bit/Local-Finance-rilasci"
+REPOSITORY = "sugoma113-bit/Local-Finance"
+RISERVA = "sugoma113-bit/Local-Finance-rilasci"   # repository dei soli rilasci, se il codice torna privato
 API = "https://api.github.com"
 PAGINA_RILASCI = f"https://github.com/{REPOSITORY}/releases"
 OGNI_ORE = 24  # al massimo un controllo automatico al giorno
@@ -93,8 +95,13 @@ def _leggi_json(url: str, timeout: float) -> dict:
 
 
 def ultimo_rilascio(timeout: float = 15) -> Rilascio:
-    """L'ultima versione pubblicata (le versioni di prova sono escluse)."""
-    dati = _leggi_json(f"{_base()}/repos/{REPOSITORY}/releases/latest", timeout)
+    """L'ultima versione pubblicata (le versioni di prova sono escluse da GitHub in «latest»)."""
+    try:
+        dati = _leggi_json(f"{_base()}/repos/{REPOSITORY}/releases/latest", timeout)
+    except ErroreAggiornamento as e:
+        if "Non ci sono ancora" not in str(e):
+            raise
+        dati = _leggi_json(f"{_base()}/repos/{RISERVA}/releases/latest", timeout)
     assets = dati.get("assets") or []
     setup = next((a for a in assets if re.match(r"LocalFinance-Setup-.*\.exe$", a.get("name", ""))), None)
     if setup is None:

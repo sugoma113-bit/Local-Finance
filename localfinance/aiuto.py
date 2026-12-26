@@ -120,6 +120,10 @@ GUIDA: dict[str, tuple[str, list[str]]] = {
             "«Verifica tra fonti» confronta gli ultimi prezzi di fonti diverse.",
             "In «Mostra dettagli», «Prova le connessioni» controlla BCE, ESMA e GitHub e dice, per ognuno, se "
             "risponde o perché no (rete, certificato, servizio lento).",
+            "«Controlla i miei dati» fa un giro di verifiche sull'archivio, senza rete e senza cambiare nulla: "
+            "vendite oltre le quote possedute, operazioni doppie o con data futura, titoli senza prezzi o con prezzi "
+            "vecchi, salti di prezzo sospetti (frazionamenti), prezzi di Londra in pence, cambi mancanti, copie di "
+            "sicurezza vecchie. «Copia il rapporto» copia un testo senza importi, quantità, prezzi né nomi dei conti.",
         ],
     ),
     "impostazioni": (
@@ -149,6 +153,16 @@ SCORCIATOIE: list[tuple[str, str]] = [
 # ------------------------------------------------------------------ novità
 # Dalla più recente. La prima voce deve corrispondere alla versione dell'app (c'è un test).
 NOVITA: list[tuple[str, list[str]]] = [
+    ("0.17.0", [
+        "Dati › «Controlla i miei dati»: un collaudo dell'archivio sul tuo PC, senza rete e senza cambiare nulla. "
+        "Trova vendite oltre le quote possedute, operazioni doppie o con data futura, titoli senza prezzi o fermi, "
+        "salti di prezzo sospetti, prezzi di Londra in pence, cambi mancanti e copie di sicurezza vecchie. Il "
+        "rapporto da copiare non contiene importi.",
+        "Aggiornamenti automatici: l'app controlla al massimo una volta al giorno la pagina dei rilasci di "
+        "GitHub e, se c'è una versione definitiva nuova, la propone; prima di installare fa una copia di sicurezza "
+        "e controlla l'impronta del Setup.",
+        "Durante la seduta non si contano più fra i titoli da aggiornare quelli di operazioni eliminate.",
+    ]),
     ("0.16.0", [
         "Prezzi durante la seduta: con Yahoo acceso, a borsa aperta portafoglio, preferiti e titoli principali si "
         "aggiornano ogni 5 minuti, con l'ora e la scritta «ritardo ~15 min». Il Portafoglio mostra valore e «Oggi» "

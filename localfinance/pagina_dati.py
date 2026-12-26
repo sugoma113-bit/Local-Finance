@@ -4,11 +4,13 @@ importazione di file e, su richiesta, stato delle fonti."""
 from __future__ import annotations
 
 from datetime import date, datetime
+import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QApplication,
     QAbstractItemView,
     QComboBox,
     QDialog,
@@ -27,10 +29,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from finanza import aggiornamento, dati, db, diagnostica
+from finanza import aggiornamento, collaudo, dati, db, diagnostica
 from finanza.fonti.http import ErroreFonte
 
+from . import __version__
 from .lavori import Lavoro
+from .servizi import copie as srv_copie
 from .sezioni import PaginaBase, _etichetta, _riquadro
 from .temi import TEMI, Tema
 
@@ -169,6 +173,7 @@ class PaginaDati(PaginaBase):
         self.esito_rete.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.esito_rete)
         self._prova_rete: Lavoro | None = None
+        self._costruisci_controllo()
         self.dettagli.setVisible(False)
         self.corpo.addWidget(self.dettagli)
         self.corpo.addStretch(1)
@@ -184,6 +189,66 @@ class PaginaDati(PaginaBase):
         self.pulsante_dettagli.setText("Nascondi dettagli" if attivo else "Mostra dettagli")
         if attivo:
             self._aggiorna_fonti()
+
+    # ------------------------------------------------------------------ controllo dei dati (collaudo)
+    def _costruisci_controllo(self) -> None:
+        f, lay = _riquadro()
+        lay.addWidget(_etichetta("Controllo dei dati", "titoloRiquadro"))
+        lay.addWidget(_etichetta(
+            "Un giro di verifiche sull'archivio sul tuo PC, senza rete e senza cambiare nulla: operazioni "
+            "incoerenti, prezzi mancanti o vecchi, cambi mancanti, salti di prezzo strani, copie di sicurezza. "
+            "Il rapporto da copiare non contiene importi, quantità, prezzi né nomi dei conti.", "testoSecondario"))
+        self.pulsante_controllo = QPushButton("Controlla i miei dati")
+        self.pulsante_controllo.clicked.connect(self.controlla_dati)
+        self.pulsante_copia_controllo = QPushButton("Copia il rapporto (senza importi)")
+        self.pulsante_copia_controllo.clicked.connect(self.copia_rapporto)
+        self.pulsante_copia_controllo.setEnabled(False)
+        lay.addLayout(_riga_sinistra(self.pulsante_controllo, self.pulsante_copia_controllo))
+        self.esito_controllo = _etichetta("", "testoSecondario")
+        self.esito_controllo.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(self.esito_controllo)
+        self._controllo: Lavoro | None = None
+        self._esiti_controllo: list = []
+        self.corpo.addWidget(f)
+
+    def controlla_dati(self) -> Lavoro | None:
+        if self._controllo is not None:
+            return None
+        self.pulsante_controllo.setEnabled(False)
+        self.esito_controllo.setText("Controllo in corso…")
+        copie = srv_copie.copie_automatiche(db.percorso_db())
+        lavoro = Lavoro(collaudo.controlla, copie=copie, parent=self)
+        lavoro.finito.connect(self.mostra_controllo)
+        lavoro.errore.connect(lambda testo: self.esito_controllo.setText(f"Controllo non riuscito: {testo}"))
+        lavoro.finished.connect(self._fine_controllo)
+        self._controllo = lavoro
+        lavoro.start()
+        return lavoro
+
+    def _fine_controllo(self) -> None:
+        self._controllo = None
+        self.pulsante_controllo.setEnabled(True)
+
+    def mostra_controllo(self, esiti: list) -> None:
+        t = self._tema
+        self._esiti_controllo = list(esiti)
+        colore = {collaudo.OK: t.verde, collaudo.ATTENZIONE: t.giallo, collaudo.PROBLEMA: t.rosso}
+        righe = []
+        for e in esiti:
+            voci = (": " + html.escape(", ".join(e.voci[:12])) + (" …" if len(e.voci) > 12 else "")) if e.voci else ""
+            righe.append(f"<span style='color:{colore[e.livello]}'>●</span> <b>{html.escape(e.titolo)}</b> — "
+                         f"{html.escape(e.dettaglio)}{voci}")
+        problemi = sum(e.livello == collaudo.PROBLEMA for e in esiti)
+        attenzioni = sum(e.livello == collaudo.ATTENZIONE for e in esiti)
+        righe.append(f"<br>{problemi} problemi, {attenzioni} cose da guardare.")
+        self.esito_controllo.setText("<br>".join(righe))
+        self.pulsante_copia_controllo.setEnabled(True)
+
+    def copia_rapporto(self) -> None:
+        if not self._esiti_controllo:
+            return
+        QApplication.clipboard().setText(collaudo.rapporto(self._esiti_controllo, __version__))
+        self.avviso.emit("Rapporto copiato: puoi incollarlo in un messaggio (non contiene importi).")
 
     def prova_connessioni(self) -> Lavoro | None:
         if self._prova_rete is not None:

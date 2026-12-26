@@ -143,8 +143,9 @@ jobs:
             Windows può mostrare «Windows ha protetto il PC»: clicca **Ulteriori informazioni** e poi **Esegui comunque** (il programma non è firmato digitalmente).
           files: installer/Output/*.exe
       - name: Versione da pubblicare
-        # Un ramo «pubblica/v<versione>» pubblica la versione definitiva nel repository pubblico dei rilasci,
-        # da cui l'app scarica gli aggiornamenti. La versione del ramo deve coincidere con quella dell'app.
+        # Un ramo «pubblica/v<versione>» pubblica la versione definitiva nella pagina dei rilasci di questo
+        # repository (da cui l'app scarica gli aggiornamenti) e, se c'è il segreto RILASCI_TOKEN, anche nel
+        # repository pubblico dei soli rilasci. La versione del ramo deve coincidere con quella dell'app.
         if: startsWith(github.ref, 'refs/heads/pubblica/')
         id: pubblica
         shell: pwsh
@@ -154,14 +155,27 @@ jobs:
           $nome = "${{ github.ref_name }}".Substring("pubblica/".Length)
           $versione = $nome.TrimStart("v")
           if ($versione -ne "${{ steps.versione.outputs.valore }}") { throw "Il ramo dice $versione ma l'app è ${{ steps.versione.outputs.valore }}" }
-          if (-not $env:RILASCI_TOKEN) { throw "Manca il segreto RILASCI_TOKEN (vedi README)" }
+          if ($env:RILASCI_TOKEN) { "riserva=si" >> $env:GITHUB_OUTPUT }
           $setup = Get-ChildItem installer\Output\LocalFinance-Setup-*.exe | Select-Object -First 1
           $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
           [IO.File]::WriteAllText("$($setup.FullName).sha256", "$hash  $($setup.Name)`n")
           python strumenti/note_versione.py $versione installer\Output\note.md
           "nome=v$versione" >> $env:GITHUB_OUTPUT
-      - name: Pubblicazione nel repository pubblico dei rilasci
+      - name: Pubblicazione nella pagina dei rilasci
         if: startsWith(github.ref, 'refs/heads/pubblica/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pubblica.outputs.nome }}
+          target_commitish: ${{ github.sha }}
+          name: Local Finance ${{ steps.pubblica.outputs.nome }}
+          body_path: installer/Output/note.md
+          prerelease: false
+          make_latest: "true"
+          files: |
+            installer/Output/LocalFinance-Setup-*.exe
+            installer/Output/LocalFinance-Setup-*.exe.sha256
+      - name: Copia nel repository pubblico dei soli rilasci
+        if: startsWith(github.ref, 'refs/heads/pubblica/') && steps.pubblica.outputs.riserva == 'si'
         uses: softprops/action-gh-release@v2
         with:
           repository: sugoma113-bit/Local-Finance-rilasci
