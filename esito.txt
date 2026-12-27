@@ -1,0 +1,15 @@
+OK
+cassaforte: ok
+esportazione Excel e CSV: ok
+copia con password e ripristino: ok
+BCE dal vivo: ok (cambio euro-dollaro 1.0695 del 24/12/2026)
+BCE BCE_DFR: 70 valori, ultimo 23/12/2026 (FM.B.U2.EUR.4F.KR.DFR.LEV)
+BCE BCE_ESTR: 1853 valori, ultimo 23/12/2026 (EST.B.EU000A2X2A25.WT)
+BCE BCE_EURIBOR3M: 335 valori, ultimo 30/11/2026 (FM.M.U2.EUR.RT.MM.EURIBOR3MD_.HSTA)
+BCE BCE_HICP: 335 valori, ultimo 30/11/2026 (HICP.M.U2.N.000000.4D0.ANR)
+BCE BCE_REND10: 5702 valori, ultimo 23/12/2026 (YC.B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y)
+BCE BCE_BTP10: 335 valori, ultimo 30/11/2026 (IRS.M.IT.L.L40.CI.0000.EUR.N.Z)
+ESMA «Vanguard FTSE»: non verificata, registro non disponibile (Il registro ESMA ha un problema temporaneo (errore 504): riprova più tardi.)
+ESMA «Ferrari»: saltata, registro non disponibile
+ESMA «IE00BK5BQT80»: saltata, registro non disponibile
+ESMA «MSCI World»: saltata, registro non disponibile
